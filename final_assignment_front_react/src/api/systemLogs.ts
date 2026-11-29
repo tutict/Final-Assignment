@@ -58,14 +58,10 @@ export async function listRecentOperationLogs(limit = 10): Promise<unknown[]> {
 export async function getRequestHistory(
   historyId: string | number
 ): Promise<SysRequestHistory | null> {
-  try {
-    const response = await api.get<SysRequestHistory>(
-      API_PATHS.REQUEST_HISTORY_BY_ID(historyId)
-    );
-    return response.data || null;
-  } catch {
-    return null;
-  }
+  const response = await api.get<SysRequestHistory>(
+    API_PATHS.REQUEST_HISTORY_BY_ID(historyId)
+  );
+  return response.data || null;
 }
 
 const FIELD_PARAMS: Record<

@@ -11,6 +11,7 @@ import PageLayout from '../../components/PageLayout';
 import DataTable from '../../components/DataTable';
 import ErrorStateView from '../../components/ErrorStateView';
 import Modal from '../../components/Modal';
+import SearchFilterBar from '../../components/SearchFilterBar';
 import {
   searchRequestHistory,
   getRequestHistory,
@@ -63,7 +64,6 @@ export default function RequestHistoryPage() {
   const [startTime, setStartTime] = useState('');
   const [endTime, setEndTime] = useState('');
   const [page, setPage] = useState(1);
-  const [rangeError, setRangeError] = useState('');
   const [submitted, setSubmitted] = useState<{
     field: RequestHistorySearchField;
     value: string;
@@ -82,21 +82,26 @@ export default function RequestHistoryPage() {
     return value.trim();
   };
 
-  const handleSubmit = (nextPage = 1) => {
-    if (isTimeRange && (!startTime || !endTime)) {
-      setRangeError('请同时选择开始日期和结束日期。');
-      return;
-    }
-    setRangeError('');
+  const handleSubmit = () => {
     const searchValue = buildSearchValue();
-    setPage(nextPage);
-    setSubmitted({
+    setPage(1);
+    const next = {
       field,
       value: searchValue,
       startTime,
       endTime,
-      page: nextPage,
-    });
+      page: 1,
+    };
+    if (submitted?.field === field && submitted.value === searchValue && submitted.page === 1) {
+      void query.refetch();
+    } else {
+      setSubmitted(next);
+    }
+  };
+
+  const handlePageChange = (nextPage: number) => {
+    setPage(nextPage);
+    setSubmitted((previous) => previous ? { ...previous, page: nextPage } : previous);
   };
 
   const handleReset = () => {
@@ -104,7 +109,6 @@ export default function RequestHistoryPage() {
     setStartTime('');
     setEndTime('');
     setSubmitted(null);
-    setRangeError('');
     setPage(1);
   };
 
@@ -120,90 +124,61 @@ export default function RequestHistoryPage() {
   const [detailId, setDetailId] = useState<string | number | null>(null);
   const detailQuery = useQuery({
     queryKey: ['requestHistory', 'detail', detailId],
-    queryFn: () => getRequestHistory(detailId as string | number),
+    queryFn: async () => {
+      const record = await getRequestHistory(detailId as string | number);
+      if (!record) throw new Error('未找到请求历史记录');
+      return record;
+    },
     enabled: detailId !== null,
   });
-
-  const currentOption = FIELD_OPTIONS.find((option) => option.value === field);
 
   return (
     <PageLayout title="请求历史检索" subtitle="按幂等键 / 方法 / URL / 业务 / 状态 / 用户 / IP / 时间检索链路">
       <div className="panel">
-        <div className="request-search-bar">
-          <select
-            value={field}
-            onChange={(event) => {
-              setField(event.target.value as RequestHistorySearchField);
-              setValue('');
-              setStartTime('');
-              setEndTime('');
-            }}
-          >
-            {FIELD_OPTIONS.map((option) => (
-              <option key={option.value} value={option.value}>
-                {option.label}
-              </option>
-            ))}
-          </select>
-
-          {isTimeRange ? (
-            <div className="request-date-range">
-              <input
-                type="date"
-                value={startTime}
-                onChange={(event) => setStartTime(event.target.value)}
-                aria-label="开始日期"
-              />
-              <span>至</span>
-              <input
-                type="date"
-                value={endTime}
-                onChange={(event) => setEndTime(event.target.value)}
-                aria-label="结束日期"
-              />
-            </div>
-          ) : (
-            <input
-              type="text"
-              value={value}
-              placeholder={currentOption?.hint || '输入检索值'}
-              onChange={(event) => setValue(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter') handleSubmit(1);
-              }}
-            />
-          )}
-
-          <button type="button" className="primary" onClick={() => handleSubmit(1)}>
-            检索
-          </button>
-          <button type="button" className="ghost" onClick={handleReset}>
-            重置
-          </button>
-        </div>
-        {rangeError ? <p className="form-error">{rangeError}</p> : null}
+        <SearchFilterBar
+          options={FIELD_OPTIONS}
+          selectedType={field}
+          onTypeChange={(nextField) => {
+            setField(nextField as RequestHistorySearchField);
+            setValue('');
+            setStartTime('');
+            setEndTime('');
+          }}
+          textValue={value}
+          hasAppliedFilter={submitted !== null}
+          onTextChange={setValue}
+          startDate={startTime}
+          endDate={endTime}
+          onStartDateChange={setStartTime}
+          onEndDateChange={setEndTime}
+          onSearch={handleSubmit}
+          onClear={handleReset}
+          requireDateRange
+        />
       </div>
 
       {query.isError ? (
         <ErrorStateView message="请求历史检索失败，请重试" onRetry={() => query.refetch()} />
       ) : null}
+      {query.isFetching ? <div className="placeholder" role="status">检索中...</div> : null}
 
-      <DataTable
+      {!query.isLoading && !query.isError ? <DataTable
         columns={COLUMNS}
         rows={(query.data || []).map((item) => item as unknown as Record<string, unknown>)}
         onView={(row) => {
           const id = row.id;
           if (id !== undefined && id !== null) setDetailId(id as string | number);
         }}
-      />
+        emptyMessage={submitted ? '没有匹配的请求记录，可调整条件重试。' : '选择检索字段并输入条件后，点击检索。'}
+      /> : null}
 
       {submitted && query.data ? (
         <div className="request-pagination">
           <button
             type="button"
             className="ghost"
-            onClick={() => handleSubmit(Math.max(1, page - 1))}
-            disabled={page <= 1 || query.isLoading}
+            onClick={() => handlePageChange(Math.max(1, page - 1))}
+            disabled={page <= 1 || query.isFetching}
           >
             上一页
           </button>
@@ -211,8 +186,8 @@ export default function RequestHistoryPage() {
           <button
             type="button"
             className="ghost"
-            onClick={() => handleSubmit(page + 1)}
-            disabled={query.data.length < PAGE_SIZE || query.isLoading}
+            onClick={() => handlePageChange(page + 1)}
+            disabled={query.data.length < PAGE_SIZE || query.isFetching}
           >
             下一页
           </button>

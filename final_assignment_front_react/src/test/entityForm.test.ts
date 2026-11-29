@@ -13,6 +13,18 @@ describe('validateEntityForm', () => {
     expect(validateEntityForm(fields, {})).toEqual({});
   });
 
+  it('rejects whitespace-only required text while retaining valid zero and false values', () => {
+    const fields: EntityField[] = [
+      { name: 'licensePlate', label: '车牌号', validation: { required: true } },
+      { name: 'count', validation: { required: true } },
+      { name: 'enabled', validation: { required: true } },
+    ];
+    const errors = validateEntityForm(fields, { licensePlate: ' \t　 ', count: 0, enabled: false });
+    expect(errors.licensePlate).toBeTruthy();
+    expect(errors.count).toBeUndefined();
+    expect(errors.enabled).toBeUndefined();
+  });
+
   it('validates patterns and stops at the first failure per field', () => {
     const fields: EntityField[] = [
       {

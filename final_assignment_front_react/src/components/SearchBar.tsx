@@ -13,6 +13,7 @@ export default function SearchBar({ value, onChange, placeholder, actions }: Sea
         value={value}
         onChange={(event) => onChange(event.target.value)}
         placeholder={placeholder || '搜索...'}
+        aria-label={placeholder || '搜索'}
       />
       <div className="search-actions">{actions}</div>
     </div>

@@ -32,7 +32,7 @@ export default function Sidebar({ collapsed, mobile, onNavigate }: SidebarProps)
   }, [userRole]);
 
   return (
-    <aside className="sidebar" aria-label="主导航">
+    <aside className="sidebar" aria-label="主导航" id="primary-navigation">
       <div className="sidebar-brand">
         <div className="brand-mark">{staff ? '管' : '办'}</div>
         {collapsed && !mobile ? null : (

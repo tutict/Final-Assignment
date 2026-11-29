@@ -3,7 +3,7 @@
  * 字段下拉检索（用户名/登录结果/时间范围）+ 服务端检索端点。
  * 时间范围为空时退回全量列表 + 客户端过滤（对齐 Flutter _applyFilters）。
  */
-import { useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import PageLayout from '../../components/PageLayout';
 import DataTable from '../../components/DataTable';
@@ -20,6 +20,7 @@ import { buildColumns } from '../../utils/buildColumns';
 import { getErrorMessage } from '../../utils/errorMessages';
 import { toLocalDateEnd, toLocalDateStart } from '../../utils/format';
 import type { EntityField } from '../../config/entityTypes';
+import { useSubmittedSearch } from '../../hooks/useSubmittedSearch';
 
 const SEARCH_OPTIONS: SearchTypeOption[] = [
   { value: 'username', label: '按用户名', hint: '前缀匹配用户名' },
@@ -59,33 +60,30 @@ const EMPTY_SEARCH: SearchState = {
 
 export default function LoginLogPage() {
   const columns = useMemo(() => buildColumns(LOG_FIELDS), []);
-  const [search, setSearch] = useState<SearchState>(EMPTY_SEARCH);
+  const { search, setSearch, appliedSearch, submit, clear, changeType } = useSubmittedSearch(EMPTY_SEARCH);
 
   const query = useQuery<LoginLog[]>({
-    queryKey: ['loginLogs', search.type, search.text, search.startDate, search.endDate, search.submitted],
+    queryKey: ['loginLogs', appliedSearch.type, appliedSearch.text, appliedSearch.startDate, appliedSearch.endDate, appliedSearch.submitted],
     queryFn: async () => {
-      if (!search.submitted) return listLoginLogs();
-      if (search.type === 'username' && search.text.trim()) {
-        return searchLoginLogsByUsername(search.text.trim());
+      if (!appliedSearch.submitted) return listLoginLogs();
+      if (appliedSearch.type === 'username' && appliedSearch.text) {
+        return searchLoginLogsByUsername(appliedSearch.text);
       }
-      if (search.type === 'result' && search.text.trim()) {
-        return searchLoginLogsByResult(search.text.trim());
+      if (appliedSearch.type === 'result' && appliedSearch.text) {
+        return searchLoginLogsByResult(appliedSearch.text);
       }
-      if (search.type === 'time-range' && search.startDate && search.endDate) {
+      if (appliedSearch.type === 'time-range' && appliedSearch.startDate && appliedSearch.endDate) {
         // 后端 LocalDateTime.parse 要求秒级本地时间，结束日取 23:59:59 纳入整天
         return searchLoginLogsByTimeRange(
-          toLocalDateStart(search.startDate),
-          toLocalDateEnd(search.endDate)
+          toLocalDateStart(appliedSearch.startDate),
+          toLocalDateEnd(appliedSearch.endDate)
         );
       }
       return listLoginLogs();
     },
   });
 
-  const handleSearch = () => setSearch((prev) => ({ ...prev, submitted: true }));
-  const handleClear = () => setSearch({ ...EMPTY_SEARCH, submitted: true });
-  const handleTypeChange = (type: string) =>
-    setSearch((prev) => ({ ...prev, type, text: '', startDate: '', endDate: '', submitted: false }));
+  const handleSearch = () => submit(() => query.refetch());
 
   const rows = (query.data || []).map((item) => item as unknown as Record<string, unknown>);
 
@@ -95,24 +93,25 @@ export default function LoginLogPage() {
         <SearchFilterBar
           options={SEARCH_OPTIONS}
           selectedType={search.type}
-          onTypeChange={handleTypeChange}
+          onTypeChange={changeType}
           textValue={search.text}
+          hasAppliedFilter={appliedSearch.submitted && Boolean(appliedSearch.text || appliedSearch.startDate || appliedSearch.endDate)}
           onTextChange={(value) => setSearch((prev) => ({ ...prev, text: value }))}
           startDate={search.startDate}
           endDate={search.endDate}
           onStartDateChange={(value) => setSearch((prev) => ({ ...prev, startDate: value }))}
           onEndDateChange={(value) => setSearch((prev) => ({ ...prev, endDate: value }))}
           onSearch={handleSearch}
-          onClear={handleClear}
+          onClear={clear}
         />
       </div>
 
       {query.isError ? (
         <ErrorStateView message={getErrorMessage(query.error)} onRetry={() => query.refetch()} />
       ) : null}
-      {query.isLoading ? <div className="placeholder">加载中...</div> : null}
+      {query.isFetching ? <div className="placeholder" role="status">检索中...</div> : null}
 
-      <DataTable columns={columns} rows={rows} idField="logId" />
+      {!query.isLoading && !query.isError ? <DataTable columns={columns} rows={rows} idField="logId" /> : null}
     </PageLayout>
   );
 }

@@ -7,6 +7,7 @@ import { AuthProvider } from './auth/AuthContext';
 import { AgentWindowProvider } from './layouts/AgentWindowContext';
 import { ThemeProvider } from './theme/ThemeContext';
 import { BusinessEventProvider } from './realtime/BusinessEventContext';
+import ErrorBoundary from './components/ErrorBoundary';
 import './styles/global.css';
 import './styles/tokens.css';
 
@@ -24,6 +25,7 @@ const queryClient = new QueryClient({
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
+    <ErrorBoundary>
     <QueryClientProvider client={queryClient}>
       <BrowserRouter>
         <ThemeProvider>
@@ -37,5 +39,6 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
         </ThemeProvider>
       </BrowserRouter>
     </QueryClientProvider>
+    </ErrorBoundary>
   </React.StrictMode>
 );

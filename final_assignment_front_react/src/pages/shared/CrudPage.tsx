@@ -1,4 +1,4 @@
-import { useDeferredValue, useEffect, useMemo, useState } from 'react';
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query';
 import PageLayout from '../../components/PageLayout';
 import DataTable from '../../components/DataTable';
@@ -42,6 +42,8 @@ interface CrudPageProps {
 export default function CrudPage({ config }: CrudPageProps) {
   const [search, setSearch] = useState('');
   const [viewing, setViewing] = useState<Record<string, unknown> | null>(null);
+  const detailRef = useRef<HTMLElement>(null);
+  const detailTriggerRef = useRef<HTMLElement | null>(null);
   const [formData, setFormData] = useState<Record<string, unknown>>({});
   const [formError, setFormError] = useState('');
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
@@ -52,6 +54,18 @@ export default function CrudPage({ config }: CrudPageProps) {
     close,
   } = useModalState();
   const deferredSearch = useDeferredValue(search);
+
+  useEffect(() => {
+    if (viewing && detailRef.current) {
+      detailTriggerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      detailRef.current.focus({ preventScroll: true });
+      detailRef.current.scrollIntoView({ block: 'start' });
+    } else {
+      const trigger = detailTriggerRef.current;
+      detailTriggerRef.current = null;
+      if (trigger?.isConnected) trigger.focus();
+    }
+  }, [viewing]);
 
   const allFields = useMemo(() => normalizeFields(config), [config]);
   const displayFields = useMemo(
@@ -230,7 +244,7 @@ export default function CrudPage({ config }: CrudPageProps) {
       subtitle={config.subtitle || '数据管理与业务操作'}
       headerActions={
         showCreate ? (
-          <button type="button" className="primary" onClick={handleOpenCreate}>
+          <button type="button" className="primary" onClick={handleOpenCreate} disabled={saveLoading || deleteLoading}>
             新增
           </button>
         ) : null
@@ -300,6 +314,7 @@ export default function CrudPage({ config }: CrudPageProps) {
         onRowClick={setViewing}
         emptyMessage={deferredSearch.trim() ? '没有符合筛选的记录。清除筛选后再看，或新增一条。' : (showCreate ? '暂无记录。可以使用页面上的主操作新增。' : '暂无记录。')}
         getRowErrorMessage={config.errorRowMessage}
+        actionsDisabled={saveLoading || deleteLoading}
       />
       ) : null}
       {cards && !isLoading && !error && pagedRows.length === 0 ? (
@@ -319,7 +334,7 @@ export default function CrudPage({ config }: CrudPageProps) {
         </div>
       ) : null}
       {viewing ? (
-        <aside className="detail-drawer" aria-label="记录详情">
+        <aside className="detail-drawer" aria-label="记录详情" ref={detailRef} tabIndex={-1}>
           <h2>记录详情</h2>
           {displayFields.map((field) => (
             <p key={field.name}>

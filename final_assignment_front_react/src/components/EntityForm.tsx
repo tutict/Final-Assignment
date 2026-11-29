@@ -33,7 +33,7 @@ export function validateEntityForm(
     const value = values?.[field.name];
     const isEmpty = value === undefined || value === null || value === '';
 
-    if (validation.required && isEmpty) {
+    if (validation.required && (isEmpty || (typeof value === 'string' && !value.trim()))) {
       errors[field.name] = `${label}为必填项`;
       return;
     }

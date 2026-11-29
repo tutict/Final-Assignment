@@ -189,7 +189,7 @@
 
 body {
   font-family: 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei UI', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Source Han Sans SC', 'WenQuanYi Micro Hei', 'SimHei', 'SimSun', sans-serif;
-  font-size: 16px;
+  font-size: 1rem;
   line-height: 1.5;
   background: var(--bg);
   color: var(--text);
@@ -198,7 +198,8 @@ body {
 .skip-link {
   position: absolute;
   left: 8px;
-  top: -40px;
+  top: 8px;
+  transform: translateY(calc(-100% - 8px));
   z-index: 50;
   background: var(--button-bg);
   color: var(--button-fg);
@@ -207,7 +208,7 @@ body {
 }
 
 .skip-link:focus {
-  top: 8px;
+  transform: none;
 }
 
 :focus-visible {
@@ -216,9 +217,10 @@ body {
 }
 
 .app-shell {
-  height: 100vh;
+  height: 100dvh;
   min-height: 0;
   background: var(--bg);
+  flex-direction: row;
 }
 
 .sidebar {
@@ -236,32 +238,12 @@ body {
   padding-inline: 8px;
 }
 
-.app-shell.is-mobile .sidebar {
-  position: fixed;
-  inset: 0 auto 0 0;
-  z-index: 40;
-  transform: translateX(-105%);
-  transition: transform 180ms ease;
-}
-
-.app-shell.is-mobile.nav-open .sidebar {
-  transform: none;
-}
-
-.nav-backdrop {
-  position: fixed;
-  inset: 0;
-  background: rgba(15, 23, 42, 0.4);
-  z-index: 30;
-  border: 0;
-}
-
 .sidebar-nav {
   gap: 4px;
 }
 
 .nav-group-label {
-  font-size: 13px;
+  font-size: 0.875rem;
   font-weight: 600;
   color: var(--text-muted);
   letter-spacing: 0;
@@ -274,15 +256,17 @@ body {
   border: 0;
   width: calc(100% - 16px);
   cursor: pointer;
-  padding: 0;
+  padding: 4px 0;
+  min-height: 44px;
 }
 
 .sidebar-link {
-  height: 48px;
+  min-height: 48px;
+  height: auto;
   border-radius: 10px;
   color: var(--text-muted);
   gap: 12px;
-  padding: 0 16px;
+  padding: 12px 16px;
   transition: background-color 180ms ease, color 180ms ease;
 }
 
@@ -303,6 +287,7 @@ body {
   border-radius: 10px;
   background: var(--button-bg);
   color: var(--button-fg);
+  flex: none;
 }
 
 .app-header {
@@ -310,16 +295,18 @@ body {
   padding: 16px 24px;
   box-shadow: none;
   background: var(--panel);
+  flex-wrap: wrap;
+  gap: 12px 20px;
 }
 
 .header-title {
-  font-size: 24px;
+  font-size: 1.5rem;
   font-weight: 700;
   line-height: 1.2;
 }
 
 .header-subtitle {
-  font-size: 13px;
+  font-size: 0.875rem;
 }
 
 .app-content {
@@ -328,13 +315,13 @@ body {
 
 .page-header h1,
 .header-title {
-  font-size: 24px;
+  font-size: 1.5rem;
   font-weight: 700;
 }
 
 .panel h3,
 .page-header h2 {
-  font-size: 18px;
+  font-size: 1.125rem;
   font-weight: 700;
 }
 
@@ -343,6 +330,28 @@ body {
   color: var(--button-fg);
   border-radius: 10px;
   min-height: 40px;
+}
+
+.primary,
+.ghost,
+.danger,
+.icon-button,
+.link-button {
+  min-height: 44px;
+}
+
+.icon-button {
+  min-width: 44px;
+}
+
+.primary:hover:not(:disabled) {
+  filter: brightness(0.94);
+}
+
+.ghost:hover:not(:disabled),
+.icon-button:hover:not(:disabled),
+.link-button:hover:not(:disabled) {
+  background: var(--panel-muted);
 }
 
 .ghost,
@@ -375,13 +384,13 @@ body {
   top: 0;
   z-index: 1;
   background: var(--panel-muted);
-  font-size: 14px;
+  font-size: 0.875rem;
 }
 
 .table-card th,
 .table-card td {
   height: 44px;
-  font-size: 14px;
+  font-size: 0.875rem;
 }
 
 .table-pager {
@@ -390,6 +399,7 @@ body {
   align-items: center;
   gap: 12px;
   margin-top: 12px;
+  flex-wrap: wrap;
 }
 
 .form-field input,
@@ -398,12 +408,20 @@ body {
 .search-bar input {
   border-color: var(--border-strong);
   border-radius: 10px;
-  font-size: 16px;
+  font-size: 1rem;
+  width: 100%;
+  min-width: 0;
+}
+
+input::placeholder,
+textarea::placeholder {
+  color: var(--text-muted);
+  opacity: 1;
 }
 
 .status-pill {
   gap: 4px;
-  font-size: 12px;
+  font-size: 0.875rem;
   font-weight: 600;
   border-radius: 10px;
 }
@@ -538,6 +556,7 @@ body {
   right: 0;
   top: calc(100% + 8px);
   min-width: 180px;
+  max-width: calc(100vw - 32px);
   background: var(--panel);
   border: 1px solid var(--border);
   border-radius: 12px;
@@ -546,6 +565,15 @@ body {
   display: flex;
   flex-direction: column;
   gap: 4px;
+}
+
+.account-menu-info {
+  display: none;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 12px 12px;
+  border-bottom: 1px solid var(--border);
+  overflow-wrap: anywhere;
 }
 
 .account-menu-panel a,
@@ -595,6 +623,67 @@ body {
 
 .login-page {
   background: var(--bg);
+  min-height: 100dvh;
+  padding: 24px 16px;
+}
+
+.login-brand {
+  align-items: flex-start;
+}
+
+.login-brand h1 {
+  font-size: 1.5rem;
+  margin: 0;
+}
+
+.login-brand p {
+  color: var(--text-muted);
+  margin: 6px 0 0;
+}
+
+.login-card {
+  max-width: 100%;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  box-shadow: none;
+}
+
+.login-form input {
+  font-size: 1rem;
+  width: 100%;
+  min-width: 0;
+  border-color: var(--border-strong);
+  min-height: 44px;
+}
+
+.navigation-modal {
+  position: fixed;
+  inset: 0 auto 0 0;
+  margin: 0;
+  width: min(320px, calc(100vw - 32px));
+  max-width: calc(100vw - 32px);
+  height: 100dvh;
+  max-height: 100dvh;
+  padding: 0;
+  border: 0;
+  border-right: 1px solid var(--border);
+  border-radius: 0;
+}
+
+.navigation-modal .modal-header {
+  padding: 12px 16px;
+  margin: 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.navigation-modal .sidebar {
+  width: 100%;
+  border: 0;
+  overflow: visible;
+}
+
+.navigation-modal .modal-body {
+  padding: 0;
 }
 
 @media (max-width: 1099px) {
@@ -606,6 +695,18 @@ body {
 @media (max-width: 699px) {
   .app-content { padding: 12px; }
   .progress-split { grid-template-columns: 1fr; }
+  .page-header { flex-wrap: wrap; }
+  .header-actions { flex: 1 1 100%; }
+  .header-user > span { display: none; }
+  .account-menu-info { display: flex; }
+  .account-menu-panel { width: min(280px, calc(100vw - 32px)); }
+  .search-filter-bar > select,
+  .search-filter-bar > input,
+  .search-date-range { flex-basis: 100%; width: 100%; }
+  .search-date-range { flex-wrap: wrap; }
+  .search-date-range input { flex-basis: 100%; width: 100%; }
+  .search-date-range > span { padding-inline: 4px; }
+  .login-card { padding: 24px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -634,7 +735,7 @@ body {
 .header-role {
   background: var(--info-bg);
   color: var(--info-fg);
-  font-size: 12px;
+  font-size: 0.875rem;
   border-radius: 10px;
 }
 
@@ -651,9 +752,9 @@ body {
   border-radius: 10px;
   background: var(--info-bg);
   color: var(--info-fg);
-  font-size: 12px;
+  font-size: 0.875rem;
   font-weight: 700;
-  line-height: 16px;
+  line-height: 1.25;
   text-align: center;
 }
 

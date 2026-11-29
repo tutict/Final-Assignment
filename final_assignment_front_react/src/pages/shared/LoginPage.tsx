@@ -210,6 +210,7 @@ export default function LoginPage() {
               value={form.username}
               onChange={(event) => handleChange('username', event.target.value)}
               placeholder="请输入邮箱或用户名"
+              autoComplete="username"
             />
           </label>
           {isRecover ? null : (
@@ -220,6 +221,7 @@ export default function LoginPage() {
                 value={form.password}
                 onChange={(event) => handleChange('password', event.target.value)}
                 placeholder="请输入密码"
+                autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
               />
             </label>
           )}
@@ -231,11 +233,12 @@ export default function LoginPage() {
                 value={form.confirmPassword}
                 onChange={(event) => handleChange('confirmPassword', event.target.value)}
                 placeholder="再次输入密码"
+                autoComplete="new-password"
               />
             </label>
           ) : null}
-          {error ? <div className="form-error">{error}</div> : null}
-          {success ? <div className="form-success">{success}</div> : null}
+          {error ? <div className="form-error" role="alert">{error}</div> : null}
+          {success ? <div className="form-success" role="status">{success}</div> : null}
           <button type="submit" className="primary" disabled={loading || resetSaving}>
             {loading || resetSaving ? '处理中...' : submitLabel}
           </button>

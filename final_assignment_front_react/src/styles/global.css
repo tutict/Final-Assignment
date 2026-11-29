@@ -14,6 +14,23 @@ a {
   text-decoration: none;
 }
 
+button,
+input,
+select,
+textarea {
+  font: inherit;
+}
+
+input,
+textarea {
+  caret-color: var(--accent);
+}
+
+::selection {
+  background: var(--selected-bg);
+  color: var(--selected-fg);
+}
+
 .app-shell {
   display: flex;
   min-height: 100vh;
@@ -55,7 +72,7 @@ a {
 }
 
 .brand-sub {
-  font-size: 12px;
+  font-size: 0.875rem;
   color: var(--text-muted);
 }
 
@@ -142,7 +159,22 @@ a {
 .header-actions {
   display: flex;
   align-items: center;
-  gap: 16px;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  min-width: 0;
+}
+
+.header-heading {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.header-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .header-user {
@@ -152,7 +184,10 @@ a {
   background: var(--panel-muted);
   padding: 6px 10px;
   border-radius: 12px;
-  font-size: 13px;
+  font-size: 0.875rem;
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+  min-height: 44px;
 }
 
 .header-role {
@@ -225,6 +260,8 @@ a {
 .page-actions {
   display: flex;
   gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
 }
 
 .primary,
@@ -266,6 +303,14 @@ a {
   overflow: auto;
   border: 1px solid var(--border);
   box-shadow: 0 12px 30px var(--shadow);
+  max-width: 100%;
+  min-width: 0;
+  max-height: 65dvh;
+  scrollbar-color: var(--border-strong) var(--panel);
+}
+
+.table-card:focus-visible {
+  outline-offset: -2px;
 }
 
 .table-card table {
@@ -283,6 +328,13 @@ a {
 
 .table-card th {
   background: var(--panel-muted);
+  white-space: nowrap;
+}
+
+.table-cell-content {
+  width: max-content;
+  max-width: 32rem;
+  overflow-wrap: anywhere;
 }
 
 .table-empty {
@@ -293,6 +345,8 @@ a {
 .table-actions {
   display: flex;
   gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
 }
 
 .link-button {
@@ -304,6 +358,12 @@ a {
 
 .link-button.danger {
   color: var(--danger);
+  background: transparent;
+}
+
+.link-button:disabled {
+  cursor: not-allowed;
+  color: var(--text-muted);
 }
 
 .search-bar {
@@ -311,6 +371,7 @@ a {
   align-items: center;
   gap: 12px;
   margin-bottom: 16px;
+  flex-wrap: wrap;
 }
 
 .search-bar input {
@@ -320,11 +381,13 @@ a {
   border: 1px solid var(--border);
   background: var(--panel);
   color: var(--text);
+  min-width: 0;
 }
 
 .search-actions {
   display: flex;
   gap: 8px;
+  flex-wrap: wrap;
 }
 
 .search-hint {
@@ -333,35 +396,43 @@ a {
   white-space: nowrap;
 }
 
-.modal-backdrop {
-  position: fixed;
-  inset: 0;
-  background: rgba(0, 0, 0, 0.5);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: 1000;
+.modal::backdrop {
+  background: rgba(15, 23, 42, 0.45);
+}
+
+body:has(dialog[open]) {
+  overflow: hidden;
+}
+
+.modal:not([open]) {
+  display: none;
 }
 
 .modal {
   background: var(--panel);
-  border-radius: 18px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  color: var(--text);
   padding: 20px;
-  width: 520px;
-  max-height: 80vh;
+  width: min(520px, calc(100vw - 32px));
+  max-width: calc(100vw - 32px);
+  max-height: calc(100dvh - 32px);
   display: flex;
   flex-direction: column;
-  overflow: hidden;
+  overflow: auto;
   box-shadow: 0 20px 40px var(--shadow);
 }
 
 .modal-body {
-  min-height: 0;
+  min-height: min(4rem, 30dvh);
   overflow-y: auto;
+  min-width: 0;
+  flex: 1 1 auto;
+  overscroll-behavior: contain;
 }
 
 .modal-wide {
-  width: min(900px, 90vw);
+  width: min(900px, calc(100vw - 32px));
 }
 
 .modal-header {
@@ -369,28 +440,45 @@ a {
   justify-content: space-between;
   align-items: center;
   margin-bottom: 12px;
+  flex: none;
+  gap: 12px;
+}
+
+.modal-header h3 {
+  margin: 0;
+  font-size: 1.125rem;
+  overflow-wrap: anywhere;
+}
+
+.modal-header .icon-button {
+  flex: none;
 }
 
 .modal-footer {
   margin-top: 20px;
   display: flex;
   justify-content: flex-end;
+  flex-wrap: wrap;
+  flex: none;
+  gap: 8px;
 }
 
 .modal-actions {
   display: flex;
   gap: 10px;
+  flex-wrap: wrap;
 }
 
 .form-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
   gap: 16px;
 }
 
 .form-field {
   display: flex;
   flex-direction: column;
+  min-width: 0;
   gap: 6px;
   font-size: 13px;
 }
@@ -1204,8 +1292,8 @@ button.chip:hover {
 
 .chat-bubble.user {
   align-self: flex-end;
-  background: var(--accent);
-  color: #fff;
+  background: var(--button-bg);
+  color: var(--button-fg);
 }
 
 .chat-bubble.assistant {
@@ -1444,45 +1532,13 @@ button.chip:hover {
   grid-column: 1 / -1;
 }
 
-.request-search-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px;
-}
-
-.request-search-bar select,
-.request-search-bar input {
-  border-radius: 10px;
-  border: 1px solid var(--border);
-  padding: 8px 10px;
-  background: var(--panel);
-  color: var(--text);
-}
-
-.request-search-bar input {
-  flex: 1;
-  min-width: 200px;
-}
-
-.request-date-range {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex: 1;
-  min-width: 260px;
-}
-
-.request-date-range input {
-  flex: 1;
-}
-
 .request-pagination {
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 12px;
   margin-top: 12px;
+  flex-wrap: wrap;
 }
 
 .request-page-info {
@@ -1512,15 +1568,17 @@ button.chip:hover {
 .search-filter-bar select,
 .search-filter-bar input {
   border-radius: 10px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-strong);
   padding: 8px 10px;
   background: var(--panel);
   color: var(--text);
+  min-height: 44px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .search-filter-bar input {
-  flex: 1;
-  min-width: 200px;
+  flex: 1 1 200px;
 }
 
 .search-date-range {
@@ -1528,32 +1586,23 @@ button.chip:hover {
   align-items: center;
   gap: 8px;
   flex: 1;
-  min-width: 260px;
+  min-width: 0;
 }
 
 .search-date-range input {
   flex: 1;
+  width: 0;
 }
 
 .search-filter-actions {
   display: flex;
   gap: 8px;
+  flex-wrap: wrap;
 }
 
-@media (max-width: 1024px) {
-  .app-shell {
-    flex-direction: column;
-  }
-
-  .sidebar {
-    width: 100%;
-    flex-direction: row;
-    overflow-x: auto;
-  }
-
-  .app-content {
-    padding: 20px;
-  }
+.search-filter-error {
+  flex-basis: 100%;
+  margin: 0;
 }
 
 /* ===== AI 助手窗口（对齐 Flutter dashboard chat drawer / side panel） ===== */

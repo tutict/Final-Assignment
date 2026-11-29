@@ -12,8 +12,17 @@ export const PALETTES: PaletteId[] = ['Basic', 'Traffic', 'Ionic', 'Material'];
 const STYLE_KEY = 'selectedStyle';
 const MODE_KEY = 'isDarkMode';
 
+function readPreference(key: string): string | null {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    // Theme preferences are optional; unavailable storage must not block the UI.
+    return null;
+  }
+}
+
 function readPalette(): PaletteId {
-  const stored = localStorage.getItem(STYLE_KEY);
+  const stored = readPreference(STYLE_KEY);
   if (stored === 'Basic' || stored === 'Traffic' || stored === 'Ionic' || stored === 'Material') {
     return stored;
   }
@@ -21,10 +30,10 @@ function readPalette(): PaletteId {
 }
 
 function readMode(): ThemeMode {
-  const stored = localStorage.getItem(MODE_KEY);
+  const stored = readPreference(MODE_KEY);
   if (stored === 'true' || stored === 'Dark') return 'dark';
   if (stored === 'false' || stored === 'Light') return 'light';
-  const legacy = localStorage.getItem('appTheme');
+  const legacy = readPreference('appTheme');
   if (legacy === 'dark' || legacy === 'light') return legacy;
   if (typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: dark)').matches) {
     return 'dark';
@@ -49,9 +58,13 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
     document.documentElement.setAttribute('data-palette', palette.toLowerCase());
-    localStorage.setItem(MODE_KEY, theme === 'dark' ? 'true' : 'false');
-    localStorage.setItem(STYLE_KEY, palette);
-    localStorage.setItem('appTheme', theme);
+    try {
+      localStorage.setItem(MODE_KEY, theme === 'dark' ? 'true' : 'false');
+      localStorage.setItem(STYLE_KEY, palette);
+      localStorage.setItem('appTheme', theme);
+    } catch {
+      // Apply changes in-session even when the browser cannot persist preferences.
+    }
   }, [theme, palette]);
 
   const setTheme = useCallback((mode: ThemeMode) => setThemeState(mode), []);

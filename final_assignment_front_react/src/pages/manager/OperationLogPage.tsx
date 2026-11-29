@@ -20,6 +20,7 @@ import { buildColumns } from '../../utils/buildColumns';
 import { getErrorMessage } from '../../utils/errorMessages';
 import { toLocalDateEnd, toLocalDateStart } from '../../utils/format';
 import type { EntityField } from '../../config/entityTypes';
+import { useSubmittedSearch } from '../../hooks/useSubmittedSearch';
 
 const SEARCH_OPTIONS: SearchTypeOption[] = [
   { value: 'userId', label: '按用户ID', hint: '精确匹配用户 ID（数字）' },
@@ -61,34 +62,38 @@ const EMPTY_SEARCH: SearchState = {
 
 export default function OperationLogPage() {
   const columns = useMemo(() => buildColumns(LOG_FIELDS), []);
-  const [search, setSearch] = useState<SearchState>(EMPTY_SEARCH);
+  const { search, setSearch, appliedSearch, submit, clear, changeType } = useSubmittedSearch(EMPTY_SEARCH);
+  const [searchError, setSearchError] = useState('');
 
   const query = useQuery<OperationLog[]>({
-    queryKey: ['operationLogs', search.type, search.text, search.startDate, search.endDate, search.submitted],
+    queryKey: ['operationLogs', appliedSearch.type, appliedSearch.text, appliedSearch.startDate, appliedSearch.endDate, appliedSearch.submitted],
     queryFn: async () => {
-      if (!search.submitted) return listOperationLogs();
-      if (search.type === 'userId' && search.text.trim()) {
-        const userId = Number(search.text.trim());
-        if (!Number.isNaN(userId)) return searchOperationLogsByUser(userId);
+      if (!appliedSearch.submitted) return listOperationLogs();
+      if (appliedSearch.type === 'userId' && appliedSearch.text) {
+        return searchOperationLogsByUser(appliedSearch.text);
       }
-      if (search.type === 'operationResult' && search.text.trim()) {
-        return searchOperationLogsByResult(search.text.trim());
+      if (appliedSearch.type === 'operationResult' && appliedSearch.text) {
+        return searchOperationLogsByResult(appliedSearch.text);
       }
-      if (search.type === 'time-range' && search.startDate && search.endDate) {
+      if (appliedSearch.type === 'time-range' && appliedSearch.startDate && appliedSearch.endDate) {
         // 后端 LocalDateTime.parse 要求秒级本地时间，结束日取 23:59:59 纳入整天
         return searchOperationLogsByTimeRange(
-          toLocalDateStart(search.startDate),
-          toLocalDateEnd(search.endDate)
+          toLocalDateStart(appliedSearch.startDate),
+          toLocalDateEnd(appliedSearch.endDate)
         );
       }
       return listOperationLogs();
     },
   });
 
-  const handleSearch = () => setSearch((prev) => ({ ...prev, submitted: true }));
-  const handleClear = () => setSearch({ ...EMPTY_SEARCH, submitted: true });
-  const handleTypeChange = (type: string) =>
-    setSearch((prev) => ({ ...prev, type, text: '', startDate: '', endDate: '', submitted: false }));
+  const handleSearch = () => {
+    if (search.type === 'userId' && search.text.trim() && !/^\d+$/.test(search.text.trim())) {
+      setSearchError('用户 ID 只能包含数字。');
+      return;
+    }
+    setSearchError('');
+    submit(() => query.refetch());
+  };
 
   const rows = (query.data || []).map((item) => item as unknown as Record<string, unknown>);
 
@@ -98,24 +103,26 @@ export default function OperationLogPage() {
         <SearchFilterBar
           options={SEARCH_OPTIONS}
           selectedType={search.type}
-          onTypeChange={handleTypeChange}
+          onTypeChange={(type) => { setSearchError(''); changeType(type); }}
           textValue={search.text}
-          onTextChange={(value) => setSearch((prev) => ({ ...prev, text: value }))}
+          hasAppliedFilter={appliedSearch.submitted && Boolean(appliedSearch.text || appliedSearch.startDate || appliedSearch.endDate)}
+          onTextChange={(value) => { setSearchError(''); setSearch((prev) => ({ ...prev, text: value })); }}
           startDate={search.startDate}
           endDate={search.endDate}
           onStartDateChange={(value) => setSearch((prev) => ({ ...prev, startDate: value }))}
           onEndDateChange={(value) => setSearch((prev) => ({ ...prev, endDate: value }))}
           onSearch={handleSearch}
-          onClear={handleClear}
+          onClear={() => { setSearchError(''); clear(); }}
         />
+        {searchError ? <p className="form-error" role="alert">{searchError}</p> : null}
       </div>
 
       {query.isError ? (
         <ErrorStateView message={getErrorMessage(query.error)} onRetry={() => query.refetch()} />
       ) : null}
-      {query.isLoading ? <div className="placeholder">加载中...</div> : null}
+      {query.isFetching ? <div className="placeholder" role="status">检索中...</div> : null}
 
-      <DataTable columns={columns} rows={rows} idField="logId" />
+      {!query.isLoading && !query.isError ? <DataTable columns={columns} rows={rows} idField="logId" /> : null}
     </PageLayout>
   );
 }

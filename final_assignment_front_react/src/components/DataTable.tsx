@@ -44,6 +44,7 @@ interface DataTableProps {
   onRowClick?: (row: Record<string, unknown>) => void;
   emptyMessage?: string;
   getRowErrorMessage?: (row: Record<string, unknown>) => string | null | undefined;
+  actionsDisabled?: boolean;
 }
 
 export default function DataTable({
@@ -56,22 +57,24 @@ export default function DataTable({
   onRowClick,
   emptyMessage = '暂无记录。可以调整筛选，或使用页面上的主操作新增。',
   getRowErrorMessage,
+  actionsDisabled = false,
 }: DataTableProps) {
-  const actionCount = [onEdit, onDelete, onView].filter(Boolean).length;
+  const viewAction = onView ?? onRowClick;
+  const actionCount = [onEdit, onDelete, viewAction].filter(Boolean).length;
   const hasActions = actionCount > 0;
   const useMenu = actionCount > 2;
   const colSpan = columns.length + (hasActions ? 1 : 0);
   const rowKeys = buildRowKeys(rows, idField);
 
   return (
-    <div className="table-card">
+    <div className="table-card" role="region" aria-label="数据表格" tabIndex={0}>
       <table>
         <thead>
           <tr>
             {columns.map((col) => (
-              <th key={col.key}>{col.label}</th>
+              <th key={col.key} scope="col">{col.label}</th>
             ))}
-            {hasActions ? <th>操作</th> : null}
+            {hasActions ? <th scope="col">操作</th> : null}
           </tr>
         </thead>
         <tbody>
@@ -100,25 +103,29 @@ export default function DataTable({
                 <tr key={rowKey} onClick={onRowClick ? () => onRowClick(row) : undefined} style={onRowClick ? { cursor: 'pointer' } : undefined}>
                   {columns.map((col) => (
                     <td key={col.key}>
-                      {col.render ? col.render(row) : (row[col.key] as React.ReactNode)}
+                      <div className="table-cell-content">
+                        {col.render ? col.render(row) : (row[col.key] as React.ReactNode)}
+                      </div>
                     </td>
                   ))}
                   {hasActions ? (
-                    <td className="table-actions" onClick={(event) => event.stopPropagation()}>
+                    <td onClick={(event) => event.stopPropagation()}>
+                      <div className="table-actions">
                       {useMenu ? (
                         <details className="row-menu">
                           <summary>操作</summary>
-                          {onView ? <button type="button" className="link-button" onClick={() => onView(row)}>详情</button> : null}
-                          {onEdit ? <button type="button" className="link-button" onClick={() => onEdit(row)}>编辑</button> : null}
-                          {onDelete ? <button type="button" className="link-button danger" onClick={() => onDelete(row)}>删除</button> : null}
+                          {viewAction ? <button type="button" className="link-button" onClick={() => viewAction(row)}>详情</button> : null}
+                          {onEdit ? <button type="button" className="link-button" onClick={() => onEdit(row)} disabled={actionsDisabled}>编辑</button> : null}
+                          {onDelete ? <button type="button" className="link-button danger" onClick={() => onDelete(row)} disabled={actionsDisabled}>删除</button> : null}
                         </details>
                       ) : (
                         <>
-                          {onView ? <button type="button" className="link-button" onClick={() => onView(row)}>详情</button> : null}
-                          {onEdit ? <button type="button" className="link-button" onClick={() => onEdit(row)}>编辑</button> : null}
-                          {onDelete ? <button type="button" className="link-button danger" onClick={() => onDelete(row)}>删除</button> : null}
+                          {viewAction ? <button type="button" className="link-button" onClick={() => viewAction(row)}>详情</button> : null}
+                          {onEdit ? <button type="button" className="link-button" onClick={() => onEdit(row)} disabled={actionsDisabled}>编辑</button> : null}
+                          {onDelete ? <button type="button" className="link-button danger" onClick={() => onDelete(row)} disabled={actionsDisabled}>删除</button> : null}
                         </>
                       )}
+                      </div>
                     </td>
                   ) : null}
                 </tr>

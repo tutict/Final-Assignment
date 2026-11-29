@@ -13,6 +13,7 @@ import EntityForm, { validateEntityForm } from '../../components/EntityForm';
 import ErrorStateView from '../../components/ErrorStateView';
 import { useConfirm } from '../../hooks/useConfirm';
 import { useModalState } from '../../hooks/useModalState';
+import { useSubmittedSearch } from '../../hooks/useSubmittedSearch';
 import { buildColumns } from '../../utils/buildColumns';
 import { getErrorMessage } from '../../utils/errorMessages';
 import { formatDate } from '../../utils/format';
@@ -116,20 +117,20 @@ const EMPTY_SEARCH: SearchState = { type: 'username', text: '', submitted: false
 export default function UserManagementPage() {
   const queryClient = useQueryClient();
   const columns = useMemo(() => buildColumns(TABLE_FIELDS), []);
-  const [search, setSearch] = useState<SearchState>(EMPTY_SEARCH);
+  const { search, setSearch, appliedSearch, submit, clear, changeType } = useSubmittedSearch(EMPTY_SEARCH);
   const [formData, setFormData] = useState<Record<string, unknown>>({});
   const [formError, setFormError] = useState('');
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const { isOpen: isModalOpen, activeRow: editing, open, close } = useModalState();
 
   const query = useQuery<ManagedUser[]>({
-    queryKey: ['users', search.type, search.text, search.submitted],
+    queryKey: ['users', appliedSearch.type, appliedSearch.text, appliedSearch.submitted],
     queryFn: async () => {
-      const keyword = search.text.trim();
-      if (!search.submitted || !keyword) {
+      const keyword = appliedSearch.text;
+      if (!appliedSearch.submitted || !keyword) {
         return listUsers();
       }
-      switch (search.type) {
+      switch (appliedSearch.type) {
         case 'username':
           return searchUsersByUsernamePrefix(keyword);
         case 'real-name':
@@ -148,15 +149,15 @@ export default function UserManagementPage() {
 
   const rows = useMemo(() => {
     const users = query.data || [];
-    if (search.submitted && search.type === 'email') {
-      const keyword = search.text.trim().toLowerCase();
+    if (appliedSearch.submitted && appliedSearch.type === 'email') {
+      const keyword = appliedSearch.text.toLowerCase();
       if (!keyword) return users;
       return users.filter((user) =>
         String(user.email ?? '').toLowerCase().includes(keyword)
       );
     }
     return users;
-  }, [query.data, search.submitted, search.type, search.text]);
+  }, [query.data, appliedSearch.submitted, appliedSearch.type, appliedSearch.text]);
 
   const refresh = () => queryClient.invalidateQueries({ queryKey: ['users'] });
 
@@ -255,18 +256,14 @@ export default function UserManagementPage() {
     handleConfirmSave();
   };
 
-  const handleSearch = () =>
-    setSearch((prev) => ({ ...prev, submitted: true }));
-  const handleClear = () => setSearch({ ...EMPTY_SEARCH, submitted: true });
-  const handleTypeChange = (type: string) =>
-    setSearch((prev) => ({ ...prev, type, text: '', submitted: false }));
+  const handleSearch = () => submit(() => query.refetch());
 
   return (
     <PageLayout
       title="用户管理"
       subtitle="系统账号资料、状态与登录安全信息"
       headerActions={
-        <button type="button" className="primary" onClick={handleOpenCreate}>
+        <button type="button" className="primary" onClick={handleOpenCreate} disabled={saveLoading || deleteLoading}>
           创建新用户
         </button>
       }
@@ -275,30 +272,32 @@ export default function UserManagementPage() {
         <SearchFilterBar
           options={SEARCH_OPTIONS}
           selectedType={search.type}
-          onTypeChange={handleTypeChange}
+          onTypeChange={changeType}
           textValue={search.text}
+          hasAppliedFilter={appliedSearch.submitted && Boolean(appliedSearch.text)}
           onTextChange={(value) => setSearch((prev) => ({ ...prev, text: value }))}
           startDate=""
           endDate=""
           onStartDateChange={() => {}}
           onEndDateChange={() => {}}
           onSearch={handleSearch}
-          onClear={handleClear}
+          onClear={clear}
         />
       </div>
 
       {query.isError ? (
         <ErrorStateView message={getErrorMessage(query.error)} onRetry={() => query.refetch()} />
       ) : null}
-      {query.isLoading ? <div className="placeholder">加载中...</div> : null}
+      {query.isFetching ? <div className="placeholder" role="status">检索中...</div> : null}
 
-      <DataTable
+      {!query.isLoading && !query.isError ? <DataTable
         columns={columns}
         rows={rows as Record<string, unknown>[]}
         idField="userId"
         onEdit={handleOpenEdit}
         onDelete={handleConfirmDelete}
-      />
+        actionsDisabled={saveLoading || deleteLoading}
+      /> : null}
 
       <Modal
         isOpen={isModalOpen}
