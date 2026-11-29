@@ -1,3 +1,5 @@
+import 'package:final_assignment_front/config/themes/app_theme.dart';
+import 'package:final_assignment_front/core/theme/app_colors.dart';
 import 'package:flutter/material.dart';
 
 class ManagerBusinessPageChrome extends StatelessWidget {
@@ -42,38 +44,52 @@ class ManagerBusinessPageChrome extends StatelessWidget {
     final scheme = theme.colorScheme;
     final dark = theme.brightness == Brightness.dark;
 
-    final body = Padding(
-      padding: const EdgeInsets.all(16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          _ManagerBusinessHeader(
-            icon: icon,
-            title: title,
-            subtitle: subtitle,
-            totalCount: totalCount,
-            visibleCount: visibleCount,
-          ),
-          const SizedBox(height: 12),
-          DecoratedBox(
-            decoration: BoxDecoration(
-              color: scheme.surfaceContainerHighest.withValues(
-                alpha: dark ? 0.24 : 0.52,
-              ),
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(
-                color: scheme.outlineVariant.withValues(
-                  alpha: dark ? 0.34 : 0.48,
+    final showingStatus =
+        isLoading || _hasError || emptyMessage.trim().isNotEmpty;
+    final body = CustomScrollView(
+      physics: const AlwaysScrollableScrollPhysics(),
+      slivers: [
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+          sliver: SliverToBoxAdapter(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _ManagerBusinessHeader(
+                  icon: icon,
+                  title: title,
+                  subtitle: subtitle,
+                  totalCount: totalCount,
+                  visibleCount: visibleCount,
                 ),
-              ),
-            ),
-            child: Padding(
-              padding: const EdgeInsets.all(12),
-              child: searchBar,
+                const SizedBox(height: 12),
+                DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: scheme.surfaceContainerHighest.withValues(
+                      alpha: dark ? 0.24 : 0.52,
+                    ),
+                    borderRadius:
+                        BorderRadius.circular(ThemeStyles.cardBorderRadius),
+                    border: Border.all(
+                      color: scheme.outlineVariant.withValues(
+                        alpha: dark ? 0.34 : 0.48,
+                      ),
+                    ),
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: searchBar,
+                  ),
+                ),
+                const SizedBox(height: 12),
+              ],
             ),
           ),
-          const SizedBox(height: 12),
-          Expanded(
+        ),
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+          sliver: SliverFillRemaining(
+            hasScrollBody: !showingStatus,
             child: _ManagerBusinessContentPanel(
               isLoading: isLoading,
               errorMessage: errorMessage,
@@ -84,8 +100,8 @@ class ManagerBusinessPageChrome extends StatelessWidget {
               child: child,
             ),
           ),
-        ],
-      ),
+        ),
+      ],
     );
 
     if (onRefresh == null || isLoading || _hasError) {
@@ -94,6 +110,8 @@ class ManagerBusinessPageChrome extends StatelessWidget {
 
     return RefreshIndicator(
       onRefresh: onRefresh!,
+      notificationPredicate: (notification) =>
+          notification.metrics.axis == Axis.vertical,
       color: scheme.primary,
       backgroundColor: scheme.surfaceContainer,
       child: body,
@@ -126,7 +144,7 @@ class _ManagerBusinessHeader extends StatelessWidget {
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: scheme.surface.withValues(alpha: dark ? 0.82 : 0.98),
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: BorderRadius.circular(ThemeStyles.cardBorderRadius),
         border: Border.all(
           color: scheme.outlineVariant.withValues(alpha: dark ? 0.36 : 0.52),
         ),
@@ -143,7 +161,8 @@ class _ManagerBusinessHeader extends StatelessWidget {
                   color: scheme.primary.withValues(alpha: dark ? 0.22 : 0.12),
                   borderRadius: BorderRadius.circular(8),
                 ),
-                child: Icon(icon, color: scheme.primary, size: 23),
+                child: Icon(icon,
+                    color: ThemeStyles.controlForeground(scheme), size: 23),
               ),
               const SizedBox(width: 14),
               Expanded(
@@ -241,13 +260,13 @@ class _ManagerBusinessContentPanel extends StatelessWidget {
     return DecoratedBox(
       decoration: BoxDecoration(
         color: scheme.surface.withValues(alpha: dark ? 0.82 : 0.98),
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: BorderRadius.circular(ThemeStyles.cardBorderRadius),
         border: Border.all(
           color: scheme.outlineVariant.withValues(alpha: dark ? 0.36 : 0.52),
         ),
       ),
       child: ClipRRect(
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: BorderRadius.circular(ThemeStyles.cardBorderRadius),
         child: Builder(
           builder: (context) {
             if (isLoading) {
@@ -323,11 +342,15 @@ class ManagerBusinessStateView extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
+    final statusColors = theme.extension<AppColors>() ??
+        (theme.brightness == Brightness.dark
+            ? AppColors.dark
+            : AppColors.light);
     final color = switch (tone) {
-      ManagerBusinessStateTone.neutral => scheme.primary,
-      ManagerBusinessStateTone.warning => const Color(0xFFEAB45C),
+      ManagerBusinessStateTone.neutral => ThemeStyles.controlForeground(scheme),
+      ManagerBusinessStateTone.warning => statusColors.warning,
       ManagerBusinessStateTone.error => scheme.error,
-      ManagerBusinessStateTone.success => const Color(0xFF41B86A),
+      ManagerBusinessStateTone.success => statusColors.success,
     };
 
     return Center(
@@ -343,7 +366,8 @@ class ManagerBusinessStateView extends StatelessWidget {
                 height: 56,
                 decoration: BoxDecoration(
                   color: color.withValues(alpha: 0.13),
-                  borderRadius: BorderRadius.circular(8),
+                  borderRadius:
+                      BorderRadius.circular(ThemeStyles.cardBorderRadius),
                   border: Border.all(color: color.withValues(alpha: 0.32)),
                 ),
                 child: busy

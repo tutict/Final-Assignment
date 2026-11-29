@@ -5,6 +5,7 @@ import 'package:final_assignment_front/features/dashboard/views/shared/widgets/d
 import 'package:final_assignment_front/features/dashboard/views/shared/widgets/motion.dart';
 import 'package:final_assignment_front/features/dashboard/views/shared/widgets/skeleton.dart';
 import 'package:final_assignment_front/config/navigation/shell_navigation.dart';
+import 'package:final_assignment_front/config/themes/app_theme.dart';
 import 'package:flutter/material.dart';
 
 enum DashboardPageType { manager, user, custom }
@@ -57,6 +58,12 @@ class DashboardPageTemplate extends StatelessWidget {
   final FloatingActionButton? floatingActionButton;
   final bool reading;
 
+  bool get _usesDefaultStatus {
+    if (isLoading) return loadingWidget == null;
+    if (errorMessage?.trim().isNotEmpty ?? false) return true;
+    return showEmptyState && emptyState == null;
+  }
+
   @override
   Widget build(BuildContext context) {
     final pageAppBar = appBar ?? _buildAppBar();
@@ -68,7 +75,7 @@ class DashboardPageTemplate extends StatelessWidget {
       content = Padding(padding: resolvedPadding, child: content);
     }
 
-    if (!bodyIsScrollable) {
+    if (!bodyIsScrollable || _usesDefaultStatus) {
       final scrolled = reading
           ? Align(
               alignment: Alignment.topCenter,
@@ -230,9 +237,8 @@ class _StatusFrame extends StatelessWidget {
   Widget build(BuildContext context) {
     final height = MediaQuery.sizeOf(context).height * minHeightFactor;
     final constrainedHeight = height.clamp(260.0, 520.0).toDouble();
-    return SizedBox(
-      width: double.infinity,
-      height: constrainedHeight,
+    return ConstrainedBox(
+      constraints: BoxConstraints(minHeight: constrainedHeight),
       child: Center(child: child),
     );
   }
@@ -273,17 +279,10 @@ class _PageStatusSurface extends StatelessWidget {
         padding: const EdgeInsets.all(22),
         decoration: BoxDecoration(
           color: scheme.surface.withValues(alpha: dark ? 0.92 : 0.98),
-          borderRadius: BorderRadius.circular(8),
+          borderRadius: BorderRadius.circular(ThemeStyles.cardBorderRadius),
           border: Border.all(
             color: scheme.outlineVariant.withValues(alpha: dark ? 0.38 : 0.55),
           ),
-          boxShadow: [
-            BoxShadow(
-              color: theme.shadowColor.withValues(alpha: dark ? 0.18 : 0.08),
-              blurRadius: 18,
-              offset: const Offset(0, 10),
-            ),
-          ],
         ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -293,7 +292,8 @@ class _PageStatusSurface extends StatelessWidget {
               height: 50,
               decoration: BoxDecoration(
                 color: accent.withValues(alpha: dark ? 0.20 : 0.10),
-                borderRadius: BorderRadius.circular(8),
+                borderRadius:
+                    BorderRadius.circular(ThemeStyles.inputBorderRadius),
               ),
               child: Icon(icon, color: accent, size: 26),
             ),

@@ -1,3 +1,4 @@
+import 'package:final_assignment_front/core/utils/app_logger.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -14,7 +15,7 @@ class ThemeController extends GetxController {
   static const String kPrefKey = 'isDarkMode';
 
   final Rx<ThemeMode> _themeMode = ThemeMode.light.obs;
-  bool _loaded = false;
+  Future<void>? _loadFuture;
 
   Rx<ThemeMode> get themeMode => _themeMode;
   bool get isDark => _themeMode.value == ThemeMode.dark;
@@ -27,12 +28,22 @@ class ThemeController extends GetxController {
 
   /// Loads the persisted preference. Safe to call from `main()` before
   /// `runApp` to avoid a cold-start theme flash; idempotent otherwise.
-  Future<void> load() async {
-    if (_loaded) return;
-    _loaded = true;
-    final prefs = await SharedPreferences.getInstance();
-    final dark = prefs.getBool(kPrefKey) ?? false;
-    _themeMode.value = dark ? ThemeMode.dark : ThemeMode.light;
+  Future<void> load() => _loadFuture ??= _loadPreference();
+
+  Future<void> _loadPreference() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final dark = prefs.getBool(kPrefKey) ?? false;
+      _themeMode.value = dark ? ThemeMode.dark : ThemeMode.light;
+    } catch (error, stackTrace) {
+      // Appearance preferences are optional. Keep the usable current theme;
+      // a later explicit load may retry after storage becomes available.
+      _loadFuture = null;
+      AppLogger.error(
+        'Theme preference load failed (${error.runtimeType}); keeping current theme.',
+        stackTrace: stackTrace,
+      );
+    }
   }
 
   Future<void> toggle() async {

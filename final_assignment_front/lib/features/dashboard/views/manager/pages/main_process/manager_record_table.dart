@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:final_assignment_front/config/themes/app_theme.dart';
 import 'package:flutter/material.dart';
 
 class ManagerRecordAction {
@@ -57,27 +58,38 @@ class ManagerTablePager extends StatelessWidget {
     final canNext = pageCount != null ? page < pageCount! : hasNext;
     final label = pageCount == null ? '第 $page 页' : '第 $page / $pageCount 页';
     final style = TextButton.styleFrom(
-      foregroundColor: scheme.primary,
+      foregroundColor: ThemeStyles.controlForeground(scheme),
       disabledForegroundColor: scheme.onSurface,
     );
 
     return Padding(
       padding: const EdgeInsets.only(top: 8),
-      child: Row(
-        children: [
-          Text(label, style: Theme.of(context).textTheme.bodyMedium),
-          const Spacer(),
-          TextButton(
-            onPressed: canPrev ? () => onPage(page - 1) : null,
-            style: style,
-            child: const Text('上一页'),
-          ),
-          TextButton(
-            onPressed: canNext ? () => onPage(page + 1) : null,
-            style: style,
-            child: const Text('下一页'),
-          ),
-        ],
+      child: SizedBox(
+        width: double.infinity,
+        child: Wrap(
+          spacing: 12,
+          runSpacing: 4,
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Text(label, style: Theme.of(context).textTheme.bodyMedium),
+            Wrap(
+              spacing: 4,
+              children: [
+                TextButton(
+                  onPressed: canPrev ? () => onPage(page - 1) : null,
+                  style: style,
+                  child: const Text('上一页'),
+                ),
+                TextButton(
+                  onPressed: canNext ? () => onPage(page + 1) : null,
+                  style: style,
+                  child: const Text('下一页'),
+                ),
+              ],
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -117,7 +129,8 @@ class _ManagerRecordTableState extends State<ManagerRecordTable> {
         ? widget.rows.first.cells.map((cell) => cell.label).toList()
         : widget.columns;
     final controlled = widget.controlled;
-    final pageCount = math.max(1, (widget.rows.length / widget.pageSize).ceil());
+    final pageCount =
+        math.max(1, (widget.rows.length / widget.pageSize).ceil());
     final page = controlled ? widget.page! : _page.clamp(1, pageCount);
     final start = controlled ? 0 : (page - 1) * widget.pageSize;
     final visible = controlled
@@ -132,6 +145,9 @@ class _ManagerRecordTableState extends State<ManagerRecordTable> {
     return LayoutBuilder(
       builder: (context, constraints) {
         final wide = constraints.maxWidth >= 720;
+        if (!wide && selected != null) {
+          return _DetailPanel(row: selected, onClose: _clearSelection);
+        }
         final table = Column(
           children: [
             Expanded(
@@ -160,8 +176,6 @@ class _ManagerRecordTableState extends State<ManagerRecordTable> {
                 });
               },
             ),
-            if (!wide && selected != null)
-              SizedBox(height: 280, child: _DetailPanel(row: selected, onClose: _clearSelection)),
           ],
         );
 
@@ -204,7 +218,8 @@ class _TableSheet extends StatelessWidget {
     final scheme = theme.colorScheme;
     return LayoutBuilder(
       builder: (context, constraints) {
-        final width = math.max(constraints.maxWidth, labels.length * 148.0 + 96);
+        final width =
+            math.max(constraints.maxWidth, labels.length * 148.0 + 96);
         return Scrollbar(
           child: SingleChildScrollView(
             scrollDirection: Axis.horizontal,
@@ -226,11 +241,14 @@ class _TableSheet extends StatelessWidget {
                           onTap: () => onRow(absolute),
                           child: Container(
                             constraints: const BoxConstraints(minHeight: 44),
-                            color: selected ? scheme.primary.withValues(alpha: 0.08) : null,
+                            color: selected
+                                ? scheme.primary.withValues(alpha: 0.08)
+                                : null,
                             padding: const EdgeInsets.symmetric(horizontal: 12),
                             decoration: BoxDecoration(
                               border: Border(
-                                bottom: BorderSide(color: scheme.outlineVariant),
+                                bottom:
+                                    BorderSide(color: scheme.outlineVariant),
                               ),
                             ),
                             child: Row(
@@ -238,13 +256,16 @@ class _TableSheet extends StatelessWidget {
                                 for (final cell in row.cells)
                                   Expanded(
                                     child: Padding(
-                                      padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
+                                      padding: const EdgeInsets.symmetric(
+                                          vertical: 8, horizontal: 4),
                                       child: cell.child ??
                                           Text(
                                             cell.value,
                                             maxLines: 2,
                                             overflow: TextOverflow.ellipsis,
-                                            style: theme.textTheme.bodyMedium?.copyWith(fontSize: 14, height: 1.4),
+                                            style: theme.textTheme.bodyMedium
+                                                ?.copyWith(
+                                                    fontSize: 14, height: 1.4),
                                           ),
                                     ),
                                   ),
@@ -330,19 +351,23 @@ class _RowActions extends StatelessWidget {
 
     return SizedBox(
       width: 148,
-      child: Row(
-      mainAxisAlignment: MainAxisAlignment.end,
-      children: [
-        for (final action in actions)
-          TextButton(
-            onPressed: action.onPressed,
-            style: TextButton.styleFrom(
-              foregroundColor: action.danger ? Theme.of(context).colorScheme.error : null,
-              minimumSize: const Size(0, 44),
+      child: Wrap(
+        alignment: WrapAlignment.end,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 4,
+        runSpacing: 4,
+        children: [
+          for (final action in actions)
+            TextButton(
+              onPressed: action.onPressed,
+              style: TextButton.styleFrom(
+                foregroundColor:
+                    action.danger ? Theme.of(context).colorScheme.error : null,
+                minimumSize: const Size(0, 44),
+              ),
+              child: Text(action.label),
             ),
-            child: Text(action.label),
-          ),
-      ],
+        ],
       ),
     );
   }
@@ -373,7 +398,8 @@ class _DetailPanel extends StatelessWidget {
                 Expanded(
                   child: Text(
                     '记录详情',
-                    style: theme.textTheme.titleMedium?.copyWith(fontSize: 18, fontWeight: FontWeight.w700),
+                    style: theme.textTheme.titleMedium
+                        ?.copyWith(fontSize: 18, fontWeight: FontWeight.w700),
                   ),
                 ),
                 IconButton(
@@ -390,16 +416,21 @@ class _DetailPanel extends StatelessWidget {
               padding: const EdgeInsets.all(16),
               children: [
                 for (final cell in row.cells) ...[
-                  Text(cell.label, style: theme.textTheme.bodySmall?.copyWith(fontSize: 13)),
+                  Text(cell.label,
+                      style: theme.textTheme.bodySmall?.copyWith(fontSize: 13)),
                   const SizedBox(height: 4),
-                  Text(cell.value, style: theme.textTheme.bodyMedium?.copyWith(fontSize: 16, height: 1.5)),
+                  Text(cell.value,
+                      style: theme.textTheme.bodyMedium
+                          ?.copyWith(fontSize: 16, height: 1.5)),
                   const SizedBox(height: 12),
                 ],
                 Wrap(
                   spacing: 8,
                   children: [
                     for (final action in row.actions)
-                      TextButton(onPressed: action.onPressed, child: Text(action.label)),
+                      TextButton(
+                          onPressed: action.onPressed,
+                          child: Text(action.label)),
                   ],
                 ),
               ],

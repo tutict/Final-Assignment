@@ -1,6 +1,13 @@
 import 'dart:async';
 
+import 'package:final_assignment_front/config/themes/app_theme.dart';
 import 'package:flutter/material.dart';
+
+String _defaultDateRangeText(DateTime start, DateTime end) {
+  String format(DateTime date) =>
+      '${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
+  return '${format(start)} 至 ${format(end)}';
+}
 
 class SearchFilterOption {
   const SearchFilterOption({
@@ -20,7 +27,7 @@ typedef SearchSuggestionsBuilder = FutureOr<Iterable<String>> Function(
 
 typedef DateRangeTextBuilder = String Function(DateTime start, DateTime end);
 
-class SearchFilterBar extends StatelessWidget {
+class SearchFilterBar extends StatefulWidget {
   const SearchFilterBar({
     super.key,
     required this.onSearch,
@@ -49,11 +56,11 @@ class SearchFilterBar extends StatelessWidget {
     this.lastDate,
     this.wrapInCard = false,
     this.cardElevation = 0,
-    this.cardBorderRadius = 8,
+    this.cardBorderRadius = ThemeStyles.cardBorderRadius,
     this.cardColor,
     this.cardPadding = const EdgeInsets.all(14),
     this.padding = const EdgeInsets.symmetric(vertical: 8),
-    this.inputBorderRadius = 8,
+    this.inputBorderRadius = ThemeStyles.inputBorderRadius,
     this.inputBorderless = false,
     this.fillColor,
   });
@@ -93,92 +100,65 @@ class SearchFilterBar extends StatelessWidget {
   final Color? fillColor;
 
   @override
-  Widget build(BuildContext context) {
+  State<SearchFilterBar> createState() => _SearchFilterBarState();
+
+  Widget _build(
+    BuildContext context,
+    TextEditingController textController,
+    FocusNode focusNode,
+  ) {
     final theme = Theme.of(context);
     final dark = theme.brightness == Brightness.dark;
     final hasDateRange = startDate != null && endDate != null;
-    String two(int value) => value.toString().padLeft(2, '0');
-    String fmt(DateTime value) => '${value.year}-${two(value.month)}-${two(value.day)}';
     final rangeLabel = !hasDateRange
         ? ''
         : (dateRangeTextBuilder != null
             ? dateRangeTextBuilder!(startDate!, endDate!)
-            : '${fmt(startDate!)} 至 ${fmt(endDate!)}');
+            : _defaultDateRangeText(startDate!, endDate!));
     final content = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Row(
-          children: [
-            Expanded(
-              child: _SearchAutocompleteField(
-                controller: controller,
-                enabled: searchEnabled,
-                hintText: _resolvedHintText(),
-                showClearForDateRange:
-                    clearButtonIncludesDateRange && hasDateRange,
-                suggestions: suggestions,
-                inputBorderRadius: inputBorderRadius,
-                inputBorderless: inputBorderless,
-                fillColor: fillColor,
-                onChanged: onChanged ?? onSearch,
-                onSubmitted: onSubmitted ?? onSearch,
-                onSelected: onSelected ?? onSearch,
-                onClear: () {
-                  controller?.clear();
-                  if (onClear != null) {
-                    onClear!();
-                  } else {
-                    onSearch('');
-                  }
-                },
-              ),
-            ),
-            if (searchTypes != null && searchTypes!.isNotEmpty) ...[
-              const SizedBox(width: 8),
-              Container(
-                height: 48,
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                decoration: BoxDecoration(
-                  color: theme.colorScheme.surfaceContainerHighest.withValues(
-                    alpha: dark ? 0.22 : 0.52,
-                  ),
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(
-                    color: theme.colorScheme.outlineVariant.withValues(
-                      alpha: dark ? 0.34 : 0.48,
-                    ),
-                  ),
-                ),
-                child: DropdownButtonHideUnderline(
-                  child: DropdownButton<String>(
-                    value: selectedSearchType,
-                    onChanged: (value) {
-                      if (value != null) onTypeChanged?.call(value);
-                    },
-                    items: searchTypes!
-                        .map(
-                          (option) => DropdownMenuItem<String>(
-                            value: option.value,
-                            child: Text(
-                              option.label,
-                              style: TextStyle(
-                                color: theme.colorScheme.onSurface,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                          ),
-                        )
-                        .toList(),
-                    dropdownColor: theme.colorScheme.surfaceContainerHigh,
-                    icon: Icon(
-                      Icons.arrow_drop_down,
-                      color: theme.colorScheme.primary,
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ],
+        LayoutBuilder(
+          builder: (context, constraints) {
+            final searchField = _SearchAutocompleteField(
+              controller: textController,
+              focusNode: focusNode,
+              enabled: searchEnabled,
+              hintText: _resolvedHintText(),
+              showClearForDateRange:
+                  clearButtonIncludesDateRange && hasDateRange,
+              suggestions: suggestions,
+              inputBorderRadius: inputBorderRadius,
+              inputBorderless: inputBorderless,
+              fillColor: fillColor,
+              onChanged: onChanged ?? onSearch,
+              onSubmitted: onSubmitted ?? onSearch,
+              onSelected: onSelected ?? onSearch,
+              onClear: () => _clearQuery(textController),
+            );
+            if (searchTypes == null || searchTypes!.isEmpty) return searchField;
+
+            final selector = _buildTypeSelector(context);
+            final textScale = MediaQuery.textScalerOf(context).scale(16) / 16;
+            if (constraints.maxWidth < 560 * textScale.clamp(1, 1.5)) {
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  searchField,
+                  const SizedBox(height: 10),
+                  selector,
+                ],
+              );
+            }
+
+            return Row(
+              children: [
+                Expanded(child: searchField),
+                const SizedBox(width: 12),
+                SizedBox(width: 190, child: selector),
+              ],
+            );
+          },
         ),
         if (showDateRange && onDateRangeChanged != null) ...[
           const SizedBox(height: 8),
@@ -195,30 +175,31 @@ class SearchFilterBar extends StatelessWidget {
             onChanged: onDateRangeChanged!,
           ),
         ],
-        if ((controller?.text.trim().isNotEmpty ?? false) || hasDateRange)
+        if (textController.text.trim().isNotEmpty || hasDateRange)
           Padding(
             padding: const EdgeInsets.only(top: 8),
             child: Wrap(
               spacing: 8,
               runSpacing: 8,
               children: [
-                if ((controller?.text.trim().isNotEmpty ?? false))
-                  InputChip(
-                    label: Text('筛选：${controller!.text.trim()}'),
+                if (textController.text.trim().isNotEmpty)
+                  Chip(
+                    label: Text(
+                      '筛选：${textController.text.trim()}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                     labelStyle: TextStyle(color: theme.colorScheme.onSurface),
                     deleteIconColor: theme.colorScheme.onSurface,
-                    onDeleted: () {
-                      controller?.clear();
-                      if (onClear != null) {
-                        onClear!();
-                      } else {
-                        onSearch('');
-                      }
-                    },
+                    onDeleted: () => _clearQuery(textController),
                   ),
                 if (hasDateRange)
-                  InputChip(
-                    label: Text('日期：$rangeLabel'),
+                  Chip(
+                    label: Text(
+                      '日期：$rangeLabel',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                     labelStyle: TextStyle(color: theme.colorScheme.onSurface),
                     deleteIconColor: theme.colorScheme.onSurface,
                     onDeleted: () => onDateRangeChanged?.call(null),
@@ -262,6 +243,63 @@ class SearchFilterBar extends StatelessWidget {
     );
   }
 
+  void _clearQuery(TextEditingController textController) {
+    textController.clear();
+    if (onClear != null) {
+      onClear!();
+    } else {
+      onSearch('');
+    }
+  }
+
+  Widget _buildTypeSelector(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final dark = theme.brightness == Brightness.dark;
+    return Container(
+      constraints: const BoxConstraints(minHeight: 48),
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+      decoration: BoxDecoration(
+        color: fillColor ??
+            scheme.surfaceContainerHighest
+                .withValues(alpha: dark ? 0.22 : 0.52),
+        borderRadius: BorderRadius.circular(inputBorderRadius),
+        border: Border.all(color: scheme.outline),
+      ),
+      child: DropdownButtonHideUnderline(
+        child: DropdownButton<String>(
+          value: selectedSearchType,
+          isExpanded: true,
+          borderRadius: BorderRadius.circular(ThemeStyles.cardBorderRadius),
+          onChanged: (value) {
+            if (value != null) onTypeChanged?.call(value);
+          },
+          items: searchTypes!
+              .map((option) => DropdownMenuItem<String>(
+                    value: option.value,
+                    child: Tooltip(
+                      message: option.label,
+                      excludeFromSemantics: true,
+                      child: Text(
+                        option.label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          color: scheme.onSurface,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ))
+              .toList(),
+          dropdownColor: scheme.surfaceContainerHigh,
+          icon: Icon(Icons.expand_more_rounded,
+              color: ThemeStyles.controlForeground(scheme), size: 20),
+        ),
+      ),
+    );
+  }
+
   String? _resolvedHintText() {
     if (hintText != null) return hintText;
     if (searchTypes == null || searchTypes!.isEmpty) return null;
@@ -271,6 +309,44 @@ class SearchFilterBar extends StatelessWidget {
       }
     }
     return searchTypes!.first.hintText;
+  }
+}
+
+class _SearchFilterBarState extends State<SearchFilterBar> {
+  late TextEditingController _controller;
+  final FocusNode _focusNode = FocusNode();
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = widget.controller ?? TextEditingController();
+  }
+
+  @override
+  void didUpdateWidget(covariant SearchFilterBar oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller) {
+      final previousValue = _controller.value;
+      if (oldWidget.controller == null) _controller.dispose();
+      _controller =
+          widget.controller ?? TextEditingController.fromValue(previousValue);
+    }
+  }
+
+  @override
+  void dispose() {
+    _focusNode.dispose();
+    if (widget.controller == null) _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<TextEditingValue>(
+      valueListenable: _controller,
+      builder: (context, value, child) =>
+          widget._build(context, _controller, _focusNode),
+    );
   }
 }
 
@@ -308,58 +384,55 @@ class DateRangeFilter extends StatelessWidget {
     return Row(
       children: [
         Expanded(
-          child: Text(
-            hasRange
-                ? textBuilder?.call(startDate!, endDate!) ??
-                    '${startDate!.toLocal()} 至 ${endDate!.toLocal()}'
-                : placeholder,
-            style: theme.textTheme.bodyMedium?.copyWith(
-              color: hasRange
-                  ? theme.colorScheme.onSurface
-                  : theme.colorScheme.onSurfaceVariant,
+          child: Tooltip(
+            message: tooltip,
+            child: OutlinedButton.icon(
+              icon: const Icon(Icons.date_range_rounded, size: 20),
+              style: OutlinedButton.styleFrom(
+                alignment: Alignment.centerLeft,
+                minimumSize: const Size.fromHeight(48),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              ),
+              label: Text(
+                hasRange
+                    ? textBuilder?.call(startDate!, endDate!) ??
+                        _defaultDateRangeText(startDate!, endDate!)
+                    : placeholder,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: hasRange
+                      ? theme.colorScheme.onSurface
+                      : theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+              onPressed: () async {
+                final picked = await showDateRangePicker(
+                  context: context,
+                  firstDate: firstDate ?? DateTime(2000),
+                  lastDate: lastDate ?? DateTime.now(),
+                  initialDateRange: hasRange
+                      ? DateTimeRange(start: startDate!, end: endDate!)
+                      : null,
+                  locale: const Locale('zh', 'CN'),
+                  helpText: helpText,
+                  cancelText: '取消',
+                  confirmText: '确定',
+                  fieldStartHintText: '开始日期',
+                  fieldEndHintText: '结束日期',
+                  builder: (context, child) =>
+                      Theme(data: theme, child: child!),
+                );
+                if (picked != null && context.mounted) {
+                  onChanged(picked);
+                }
+              },
             ),
           ),
         ),
-        IconButton(
-          icon: Icon(Icons.date_range, color: theme.colorScheme.primary),
-          tooltip: tooltip,
-          onPressed: () async {
-            final picked = await showDateRangePicker(
-              context: context,
-              firstDate: firstDate ?? DateTime(2000),
-              lastDate: lastDate ?? DateTime.now(),
-              initialDateRange: hasRange
-                  ? DateTimeRange(start: startDate!, end: endDate!)
-                  : null,
-              locale: const Locale('zh', 'CN'),
-              helpText: helpText,
-              cancelText: '取消',
-              confirmText: '确定',
-              fieldStartHintText: '开始日期',
-              fieldEndHintText: '结束日期',
-              builder: (context, child) {
-                return Theme(
-                  data: theme.copyWith(
-                    colorScheme: theme.colorScheme.copyWith(
-                      primary: theme.colorScheme.primary,
-                      onPrimary: theme.colorScheme.onPrimary,
-                    ),
-                    textButtonTheme: TextButtonThemeData(
-                      style: TextButton.styleFrom(
-                        foregroundColor: theme.colorScheme.primary,
-                      ),
-                    ),
-                  ),
-                  child: child!,
-                );
-              },
-            );
-            if (picked != null) {
-              onChanged(picked);
-            }
-          },
-        ),
-        if (hasRange)
+        if (hasRange) ...[
+          const SizedBox(width: 8),
           IconButton(
             icon: Icon(
               Icons.clear,
@@ -368,6 +441,7 @@ class DateRangeFilter extends StatelessWidget {
             tooltip: clearTooltip,
             onPressed: () => onChanged(null),
           ),
+        ],
       ],
     );
   }
@@ -375,6 +449,8 @@ class DateRangeFilter extends StatelessWidget {
 
 class _SearchAutocompleteField extends StatelessWidget {
   const _SearchAutocompleteField({
+    required this.controller,
+    required this.focusNode,
     required this.enabled,
     required this.hintText,
     required this.showClearForDateRange,
@@ -385,11 +461,11 @@ class _SearchAutocompleteField extends StatelessWidget {
     required this.onSubmitted,
     required this.onSelected,
     required this.onClear,
-    this.controller,
     this.fillColor,
   });
 
-  final TextEditingController? controller;
+  final TextEditingController controller;
+  final FocusNode focusNode;
   final bool enabled;
   final String? hintText;
   final bool showClearForDateRange;
@@ -406,8 +482,11 @@ class _SearchAutocompleteField extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final dark = theme.brightness == Brightness.dark;
+    var selectedOnSubmit = false;
 
     return Autocomplete<String>(
+      textEditingController: controller,
+      focusNode: focusNode,
       optionsBuilder: (textEditingValue) async {
         if (!enabled || textEditingValue.text.isEmpty || suggestions == null) {
           return const Iterable<String>.empty();
@@ -415,17 +494,11 @@ class _SearchAutocompleteField extends StatelessWidget {
         return await suggestions!(textEditingValue.text);
       },
       onSelected: (selection) {
-        controller?.text = selection;
+        selectedOnSubmit = true;
         onSelected(selection);
       },
-      fieldViewBuilder: (context, textController, focusNode, _) {
-        if (controller != null && controller!.text != textController.text) {
-          textController.value = TextEditingValue(
-            text: controller!.text,
-            selection: TextSelection.collapsed(offset: controller!.text.length),
-          );
-        }
-
+      fieldViewBuilder:
+          (context, textController, focusNode, submitAutocomplete) {
         return ValueListenableBuilder<TextEditingValue>(
           valueListenable: textController,
           builder: (context, value, child) {
@@ -433,26 +506,25 @@ class _SearchAutocompleteField extends StatelessWidget {
               controller: textController,
               focusNode: focusNode,
               enabled: enabled,
+              textInputAction: TextInputAction.search,
               style: TextStyle(color: theme.colorScheme.onSurface),
               decoration: InputDecoration(
                 hintText: hintText,
                 hintStyle: TextStyle(
-                  color: theme.colorScheme.onSurface.withValues(alpha: 0.6),
+                  color: theme.colorScheme.onSurfaceVariant,
                 ),
                 prefixIcon: Icon(
                   Icons.search,
-                  color: theme.colorScheme.primary,
+                  color: ThemeStyles.controlForeground(theme.colorScheme),
                 ),
                 suffixIcon: value.text.isNotEmpty || showClearForDateRange
                     ? IconButton(
+                        tooltip: '清除搜索',
                         icon: Icon(
                           Icons.clear,
                           color: theme.colorScheme.onSurfaceVariant,
                         ),
-                        onPressed: () {
-                          textController.clear();
-                          onClear();
-                        },
+                        onPressed: onClear,
                       )
                     : null,
                 border: OutlineInputBorder(
@@ -460,24 +532,19 @@ class _SearchAutocompleteField extends StatelessWidget {
                   borderSide:
                       inputBorderless ? BorderSide.none : const BorderSide(),
                 ),
-                enabledBorder: inputBorderless
-                    ? null
-                    : OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(inputBorderRadius),
-                        borderSide: BorderSide(
-                          color:
-                              theme.colorScheme.outline.withValues(alpha: 0.3),
-                        ),
-                      ),
-                focusedBorder: inputBorderless
-                    ? null
-                    : OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(inputBorderRadius),
-                        borderSide: BorderSide(
-                          color: theme.colorScheme.primary,
-                          width: 1.5,
-                        ),
-                      ),
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(inputBorderRadius),
+                  borderSide: inputBorderless
+                      ? BorderSide.none
+                      : BorderSide(color: theme.colorScheme.outline),
+                ),
+                focusedBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(inputBorderRadius),
+                  borderSide: BorderSide(
+                    color: ThemeStyles.controlForeground(theme.colorScheme),
+                    width: ThemeStyles.inputFocusedBorderWidth,
+                  ),
+                ),
                 filled: true,
                 fillColor: fillColor ??
                     theme.colorScheme.surfaceContainerHighest.withValues(
@@ -489,12 +556,12 @@ class _SearchAutocompleteField extends StatelessWidget {
                 ),
               ),
               onChanged: (value) {
-                controller?.text = value;
                 onChanged(value);
               },
               onSubmitted: (value) {
-                controller?.text = value;
-                onSubmitted(value);
+                selectedOnSubmit = false;
+                submitAutocomplete();
+                if (!selectedOnSubmit) onSubmitted(value);
               },
             );
           },

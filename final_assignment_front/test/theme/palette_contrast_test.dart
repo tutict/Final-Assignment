@@ -40,23 +40,63 @@ void main() {
 
   test('button text and input borders meet contrast floors', () {
     for (final palette in palettes) {
-      expect(contrast(palette.button, palette.onButton), greaterThanOrEqualTo(4.5));
-      expect(contrast(palette.inputBorder, palette.surface), greaterThanOrEqualTo(3));
-      expect(contrast(palette.onSelected, palette.selected), greaterThanOrEqualTo(4.5));
+      expect(contrast(palette.button, palette.onButton),
+          greaterThanOrEqualTo(4.5));
+      expect(contrast(palette.inputBorder, palette.surface),
+          greaterThanOrEqualTo(3));
+      expect(contrast(palette.onSelected, palette.selected),
+          greaterThanOrEqualTo(4.5));
     }
   });
 
   test('status colors stay independent of the pink brand', () {
     expect(AppColors.light.danger, const Color(0xFFB42318));
     expect(MaterialThemeColors.light.button, isNot(AppColors.light.danger));
-    expect(contrast(AppColors.light.warning, const Color(0xFFFFF4D6)), greaterThanOrEqualTo(4.5));
-    expect(contrast(AppColors.dark.warning, const Color(0xFF2A1D08)), greaterThanOrEqualTo(4.5));
+    expect(contrast(AppColors.light.warning, const Color(0xFFFFF4D6)),
+        greaterThanOrEqualTo(4.5));
+    expect(contrast(AppColors.dark.warning, const Color(0xFF2A1D08)),
+        greaterThanOrEqualTo(4.5));
   });
 
   test('danger actions stay on the fixed red, including Material', () {
-    expect(AppTheme.materialLightTheme.colorScheme.error, AppColors.light.danger);
+    expect(
+        AppTheme.materialLightTheme.colorScheme.error, AppColors.light.danger);
     expect(AppTheme.materialDarkTheme.colorScheme.error, AppColors.dark.danger);
     expect(AppTheme.basicLight.colorScheme.error, AppColors.light.danger);
-    expect(AppTheme.materialLightTheme.colorScheme.onError, AppColors.light.onDanger);
+    expect(AppTheme.materialLightTheme.colorScheme.onError,
+        AppColors.light.onDanger);
+  });
+
+  test('text and outlined actions remain readable on every theme surface', () {
+    for (final theme in [
+      AppTheme.trafficEnforcementLight,
+      AppTheme.trafficEnforcementDark,
+      AppTheme.basicLight,
+      AppTheme.basicDark,
+      AppTheme.ionicLightTheme,
+      AppTheme.ionicDarkTheme,
+      AppTheme.materialLightTheme,
+      AppTheme.materialDarkTheme,
+    ]) {
+      final text = theme.textButtonTheme.style!.foregroundColor!.resolve({})!;
+      final outlined =
+          theme.outlinedButtonTheme.style!.foregroundColor!.resolve({})!;
+      expect(
+          contrast(text, theme.colorScheme.surface), greaterThanOrEqualTo(4.5));
+      expect(contrast(outlined, theme.colorScheme.surface),
+          greaterThanOrEqualTo(4.5));
+    }
+  });
+
+  test(
+      'focused input borders and button rings remain visible in the dark traffic theme',
+      () {
+    final theme = AppTheme.trafficEnforcementDark;
+    final input = theme.inputDecorationTheme.focusedBorder!.borderSide.color;
+    final button = theme.textButtonTheme.style!.side!
+        .resolve({WidgetState.focused})!.color;
+    expect(contrast(input, theme.colorScheme.surface), greaterThanOrEqualTo(3));
+    expect(
+        contrast(button, theme.colorScheme.surface), greaterThanOrEqualTo(3));
   });
 }

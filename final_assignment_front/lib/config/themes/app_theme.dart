@@ -1,7 +1,6 @@
 import 'package:final_assignment_front/core/theme/app_colors.dart';
 import 'package:flutter/material.dart';
 
-
 class OffsetFocusBorder extends RoundedRectangleBorder {
   const OffsetFocusBorder({super.side, super.borderRadius});
 
@@ -15,7 +14,8 @@ ButtonStyle _withFocusRing(ButtonStyle style, ColorScheme scheme) {
   return style.copyWith(
     side: WidgetStateProperty.resolveWith((states) {
       if (states.contains(WidgetState.focused)) {
-        return BorderSide(color: scheme.primary, width: 2);
+        return BorderSide(
+            color: ThemeStyles.controlForeground(scheme), width: 2);
       }
       return style.side?.resolve(states);
     }),
@@ -45,6 +45,12 @@ class ThemeStyles {
   static const double defaultFontSize = 16.0;
   static const EdgeInsets pagePadding =
       EdgeInsets.symmetric(horizontal: 20, vertical: 16);
+
+  /// Brand foreground for controls painted on normal theme surfaces.
+  static Color controlForeground(ColorScheme scheme) =>
+      scheme.brightness == Brightness.dark
+          ? scheme.onPrimaryContainer
+          : scheme.primary;
 }
 
 class ThemePalette {
@@ -230,63 +236,129 @@ class AppTheme {
 
   static TextTheme _textTheme(Color textColor, Color mutedTextColor) {
     return TextTheme(
-      displayLarge: TextStyle(fontSize: 24, fontWeight: FontWeight.w700, height: 1.2, color: textColor),
-      displayMedium: TextStyle(fontSize: 24, fontWeight: FontWeight.w700, height: 1.2, color: textColor),
-      displaySmall: TextStyle(fontSize: 24, fontWeight: FontWeight.w700, height: 1.2, color: textColor),
-      headlineLarge: TextStyle(fontSize: 24, fontWeight: FontWeight.w700, height: 1.2, color: textColor),
-      headlineMedium: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, height: 1.3, color: textColor),
-      headlineSmall: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, height: 1.3, color: textColor),
-      titleLarge: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, height: 1.3, color: textColor),
-      titleMedium: TextStyle(fontSize: 16, fontWeight: FontWeight.w400, height: 1.5, color: textColor),
-      titleSmall: TextStyle(fontSize: 14, fontWeight: FontWeight.w400, height: 1.4, color: textColor),
-      bodyLarge: TextStyle(fontSize: 16, fontWeight: FontWeight.w400, height: 1.5, color: textColor),
-      bodyMedium: TextStyle(fontSize: 14, fontWeight: FontWeight.w400, height: 1.5, color: mutedTextColor),
-      bodySmall: TextStyle(fontSize: 13, fontWeight: FontWeight.w400, height: 1.45, color: mutedTextColor),
-      labelLarge: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, height: 1.2, color: textColor),
-      labelMedium: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, height: 1.2, color: mutedTextColor),
-      labelSmall: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, height: 1.2, color: mutedTextColor),
+      displayLarge: TextStyle(
+          fontSize: 24,
+          fontWeight: FontWeight.w700,
+          height: 1.2,
+          color: textColor),
+      displayMedium: TextStyle(
+          fontSize: 24,
+          fontWeight: FontWeight.w700,
+          height: 1.2,
+          color: textColor),
+      displaySmall: TextStyle(
+          fontSize: 24,
+          fontWeight: FontWeight.w700,
+          height: 1.2,
+          color: textColor),
+      headlineLarge: TextStyle(
+          fontSize: 24,
+          fontWeight: FontWeight.w700,
+          height: 1.2,
+          color: textColor),
+      headlineMedium: TextStyle(
+          fontSize: 18,
+          fontWeight: FontWeight.w700,
+          height: 1.3,
+          color: textColor),
+      headlineSmall: TextStyle(
+          fontSize: 18,
+          fontWeight: FontWeight.w700,
+          height: 1.3,
+          color: textColor),
+      titleLarge: TextStyle(
+          fontSize: 18,
+          fontWeight: FontWeight.w700,
+          height: 1.3,
+          color: textColor),
+      titleMedium: TextStyle(
+          fontSize: 16,
+          fontWeight: FontWeight.w400,
+          height: 1.5,
+          color: textColor),
+      titleSmall: TextStyle(
+          fontSize: 14,
+          fontWeight: FontWeight.w400,
+          height: 1.4,
+          color: textColor),
+      bodyLarge: TextStyle(
+          fontSize: 16,
+          fontWeight: FontWeight.w400,
+          height: 1.5,
+          color: textColor),
+      bodyMedium: TextStyle(
+          fontSize: 14,
+          fontWeight: FontWeight.w400,
+          height: 1.5,
+          color: mutedTextColor),
+      bodySmall: TextStyle(
+          fontSize: 13,
+          fontWeight: FontWeight.w400,
+          height: 1.45,
+          color: mutedTextColor),
+      labelLarge: TextStyle(
+          fontSize: 14,
+          fontWeight: FontWeight.w600,
+          height: 1.2,
+          color: textColor),
+      labelMedium: TextStyle(
+          fontSize: 13,
+          fontWeight: FontWeight.w600,
+          height: 1.2,
+          color: mutedTextColor),
+      labelSmall: TextStyle(
+          fontSize: 12,
+          fontWeight: FontWeight.w600,
+          height: 1.2,
+          color: mutedTextColor),
     );
   }
 
   static ElevatedButtonThemeData _elevatedButtonTheme(ColorScheme colorScheme) {
     return ElevatedButtonThemeData(
-      style: _withFocusRing(ElevatedButton.styleFrom(
-        backgroundColor: colorScheme.primary,
-        foregroundColor: colorScheme.onPrimary,
-        disabledBackgroundColor: colorScheme.surfaceContainerHighest,
-        disabledForegroundColor: colorScheme.onSurface,
-        elevation: ThemeStyles.buttonElevation,
-        minimumSize: const Size(0, 44),
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-        textStyle: const TextStyle(
-          fontSize: ThemeStyles.defaultFontSize,
-          fontWeight: FontWeight.w700,
-          letterSpacing: 0.2,
-        ),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(ThemeStyles.buttonBorderRadius),
-        ),
-      ), colorScheme),
+      style: _withFocusRing(
+          ElevatedButton.styleFrom(
+            backgroundColor: colorScheme.primary,
+            foregroundColor: colorScheme.onPrimary,
+            disabledBackgroundColor: colorScheme.surfaceContainerHighest,
+            disabledForegroundColor: colorScheme.onSurface,
+            elevation: ThemeStyles.buttonElevation,
+            minimumSize: const Size(0, 44),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+            textStyle: const TextStyle(
+              fontSize: ThemeStyles.defaultFontSize,
+              fontWeight: FontWeight.w700,
+              letterSpacing: 0.2,
+            ),
+            shape: RoundedRectangleBorder(
+              borderRadius:
+                  BorderRadius.circular(ThemeStyles.buttonBorderRadius),
+            ),
+          ),
+          colorScheme),
     );
   }
 
   static FilledButtonThemeData _filledButtonTheme(ColorScheme colorScheme) {
     return FilledButtonThemeData(
-      style: _withFocusRing(FilledButton.styleFrom(
-        backgroundColor: colorScheme.primaryContainer,
-        foregroundColor: colorScheme.onPrimaryContainer,
-        disabledBackgroundColor: colorScheme.surfaceContainerHighest,
-        disabledForegroundColor: colorScheme.onSurface,
-        minimumSize: const Size(0, 44),
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(ThemeStyles.buttonBorderRadius),
-        ),
-        textStyle: const TextStyle(
-          fontSize: ThemeStyles.defaultFontSize,
-          fontWeight: FontWeight.w700,
-        ),
-      ), colorScheme),
+      style: _withFocusRing(
+          FilledButton.styleFrom(
+            backgroundColor: colorScheme.primaryContainer,
+            foregroundColor: colorScheme.onPrimaryContainer,
+            disabledBackgroundColor: colorScheme.surfaceContainerHighest,
+            disabledForegroundColor: colorScheme.onSurface,
+            minimumSize: const Size(0, 44),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+            shape: RoundedRectangleBorder(
+              borderRadius:
+                  BorderRadius.circular(ThemeStyles.buttonBorderRadius),
+            ),
+            textStyle: const TextStyle(
+              fontSize: ThemeStyles.defaultFontSize,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          colorScheme),
     );
   }
 
@@ -294,38 +366,43 @@ class AppTheme {
     ColorScheme colorScheme,
   ) {
     return OutlinedButtonThemeData(
-      style: _withFocusRing(OutlinedButton.styleFrom(
-        foregroundColor: colorScheme.primary,
-        disabledForegroundColor: colorScheme.onSurface,
-        side: BorderSide(color: colorScheme.outlineVariant),
-        minimumSize: const Size(0, 44),
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(ThemeStyles.buttonBorderRadius),
-        ),
-        textStyle: const TextStyle(
-          fontSize: ThemeStyles.defaultFontSize,
-          fontWeight: FontWeight.w700,
-        ),
-      ), colorScheme),
+      style: _withFocusRing(
+          OutlinedButton.styleFrom(
+            foregroundColor: ThemeStyles.controlForeground(colorScheme),
+            disabledForegroundColor: colorScheme.onSurface,
+            side: BorderSide(color: colorScheme.outlineVariant),
+            minimumSize: const Size(0, 44),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+            shape: RoundedRectangleBorder(
+              borderRadius:
+                  BorderRadius.circular(ThemeStyles.buttonBorderRadius),
+            ),
+            textStyle: const TextStyle(
+              fontSize: ThemeStyles.defaultFontSize,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          colorScheme),
     );
   }
 
   static TextButtonThemeData _textButtonTheme(ColorScheme colorScheme) {
     return TextButtonThemeData(
-      style: _withFocusRing(TextButton.styleFrom(
-        foregroundColor: colorScheme.primary,
-        disabledForegroundColor: colorScheme.onSurface,
-        minimumSize: const Size(0, 46),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-        textStyle: const TextStyle(
-          fontSize: 15,
-          fontWeight: FontWeight.w700,
-        ),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(14),
-        ),
-      ), colorScheme),
+      style: _withFocusRing(
+          TextButton.styleFrom(
+            foregroundColor: ThemeStyles.controlForeground(colorScheme),
+            disabledForegroundColor: colorScheme.onSurface,
+            minimumSize: const Size(0, 46),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            textStyle: const TextStyle(
+              fontSize: 15,
+              fontWeight: FontWeight.w700,
+            ),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(14),
+            ),
+          ),
+          colorScheme),
     );
   }
 
@@ -355,7 +432,7 @@ class AppTheme {
         ThemeStyles.inputBorderWidth,
       ),
       focusedBorder: buildBorder(
-        colorScheme.primary,
+        ThemeStyles.controlForeground(colorScheme),
         ThemeStyles.inputFocusedBorderWidth,
       ),
       errorBorder: buildBorder(
@@ -367,7 +444,7 @@ class AppTheme {
         ThemeStyles.inputFocusedBorderWidth,
       ),
       hintStyle: TextStyle(
-        color: colorScheme.onSurfaceVariant.withValues(alpha: 0.72),
+        color: colorScheme.onSurfaceVariant,
         fontSize: 14,
         fontWeight: FontWeight.w500,
       ),
@@ -377,7 +454,7 @@ class AppTheme {
         fontWeight: FontWeight.w600,
       ),
       floatingLabelStyle: TextStyle(
-        color: colorScheme.primary,
+        color: ThemeStyles.controlForeground(colorScheme),
         fontSize: 14,
         fontWeight: FontWeight.w700,
       ),
@@ -390,7 +467,8 @@ class AppTheme {
     required Brightness brightness,
     required ThemePalette palette,
   }) {
-    final status = brightness == Brightness.light ? AppColors.light : AppColors.dark;
+    final status =
+        brightness == Brightness.light ? AppColors.light : AppColors.dark;
     final colorScheme = ColorScheme.fromSeed(
       seedColor: palette.seed,
       brightness: brightness,
@@ -636,13 +714,13 @@ class AppTheme {
         }),
       ),
       progressIndicatorTheme: ProgressIndicatorThemeData(
-        color: colorScheme.primary,
+        color: ThemeStyles.controlForeground(colorScheme),
         linearTrackColor: colorScheme.surfaceContainerHighest,
         circularTrackColor: colorScheme.surfaceContainerHighest,
       ),
       tabBarTheme: TabBarThemeData(
         dividerColor: Colors.transparent,
-        labelColor: colorScheme.primary,
+        labelColor: ThemeStyles.controlForeground(colorScheme),
         unselectedLabelColor: colorScheme.onSurfaceVariant,
         indicator: BoxDecoration(
           color: colorScheme.primaryContainer.withValues(alpha: 0.78),

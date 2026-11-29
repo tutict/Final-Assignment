@@ -129,7 +129,17 @@ class _ShimmerMaskState extends State<ShimmerMask>
     _controller = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 1400),
-    )..repeat();
+    );
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _controller.stop();
+    } else if (!_controller.isAnimating) {
+      _controller.repeat();
+    }
   }
 
   @override
@@ -140,6 +150,7 @@ class _ShimmerMaskState extends State<ShimmerMask>
 
   @override
   Widget build(BuildContext context) {
+    if (MediaQuery.disableAnimationsOf(context)) return widget.child;
     final pro = _ShimmerPalette.of(context);
     return AnimatedBuilder(
       animation: _controller,

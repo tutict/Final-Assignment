@@ -64,19 +64,14 @@ class MainApp extends StatelessWidget {
         themeMode: mode,
         // 全局平滑页面过渡：右侧滑入 + 淡出，替代默认的生硬切换。
         defaultTransition: Transition.cupertino,
-        transitionDuration: WidgetsBinding.instance.platformDispatcher.accessibilityFeatures.disableAnimations ? Duration.zero : const Duration(milliseconds: 180),
+        transitionDuration: WidgetsBinding.instance.platformDispatcher
+                .accessibilityFeatures.disableAnimations
+            ? Duration.zero
+            : const Duration(milliseconds: 180),
         routingCallback: (routing) {
           if (Get.isRegistered<AppLifecycleObserver>()) {
             Get.find<AppLifecycleObserver>().onRouteChanged(routing);
           }
-        },
-        builder: (context, child) {
-          return MediaQuery(
-            data: MediaQuery.of(context).copyWith(
-              textScaler: const TextScaler.linear(1.0), // Fixed scaling
-            ),
-            child: child ?? const SizedBox.shrink(),
-          );
         },
         locale: const Locale('zh', 'CN'),
         fallbackLocale: const Locale('en', 'US'),
