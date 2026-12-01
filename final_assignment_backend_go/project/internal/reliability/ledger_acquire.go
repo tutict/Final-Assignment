@@ -88,7 +88,7 @@ func borrowLedgerConn(db *gorm.DB) {
 	if _, started := db.InstanceGet("gorm:started_transaction"); started {
 		return
 	}
-	if _, isTx := db.Statement.ConnPool.(*sql.Tx); isTx {
+	if _, isTx := db.Statement.ConnPool.(gorm.TxCommitter); isTx {
 		return
 	}
 	conn, err := acquireLedgerConn(db)

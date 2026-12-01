@@ -26,16 +26,16 @@ func (s *OperationLogService) CreateLog(log *domain.OperationLog) error {
 func (s *OperationLogService) DB() *gorm.DB { return s.repo.DB() }
 
 func (s *OperationLogService) CheckAndInsertIdempotency(key string, logEntry *domain.OperationLog, operation string) error {
-	if err := shared.CheckIdempotency(key, "operation-log:"+operation); err != nil {
-		return err
-	}
-	if strings.EqualFold(operation, "create") {
-		if logEntry.OperationTime.IsZero() {
-			logEntry.OperationTime = time.Now()
+	return shared.WithIdempotency(s.DB(), key, "operation-log:"+operation, logEntry, func(tx *gorm.DB) error {
+		if strings.EqualFold(operation, "create") {
+			if logEntry.OperationTime.IsZero() {
+				logEntry.OperationTime = time.Now()
+			}
+			return tx.Create(logEntry).Error
 		}
-		return s.DB().Create(logEntry).Error
-	}
-	return s.DB().Save(logEntry).Error
+		return tx.Save(logEntry).Error
+
+	})
 }
 
 func (s *OperationLogService) GetOperationLog(id int) (*domain.OperationLog, error) {

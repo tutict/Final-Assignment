@@ -1,6 +1,8 @@
 package auth
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"final_assignment_backend_go/project/internal/service/admin"
 	"final_assignment_backend_go/project/internal/service/shared"
@@ -13,6 +15,7 @@ import (
 	"final_assignment_backend_go/project/internal/domain"
 
 	"golang.org/x/crypto/bcrypt"
+	"gorm.io/gorm"
 )
 
 type LoginRequest struct {
@@ -37,6 +40,7 @@ type AuthWsService struct {
 	loginGuard        sync.Mutex
 	failedAttempts    map[string]int
 	lockedUntilByUser map[string]time.Time
+	lastFailedAt      map[string]time.Time
 }
 
 func NewAuthWsService(users *admin.UserManagementService, tokenProvider *authcfg.TokenProvider) *AuthWsService {
@@ -45,6 +49,7 @@ func NewAuthWsService(users *admin.UserManagementService, tokenProvider *authcfg
 		tokenProvider:     tokenProvider,
 		failedAttempts:    map[string]int{},
 		lockedUntilByUser: map[string]time.Time{},
+		lastFailedAt:      map[string]time.Time{},
 	}
 }
 
@@ -104,42 +109,27 @@ func (s *AuthWsService) lookupSysUser(query string, args ...interface{}) (*authA
 }
 
 func (s *AuthWsService) lookupAuthAccount(username string) (*authAccount, error) {
-	if account, err := s.lookupSysUser("username = ? AND deleted_at IS NULL", username); err == nil {
-		return account, nil
-	}
-	user, err := s.users.GetUserByUsername(username)
-	if err != nil {
-		return nil, err
-	}
-	return accountFromUserManagement(user), nil
+	return s.lookupSysUser("username = ? AND deleted_at IS NULL", strings.TrimSpace(username))
 }
 
 func (s *AuthWsService) lookupAuthAccountByID(userID uint64) (*authAccount, error) {
-	if account, err := s.lookupSysUser("user_id = ? AND deleted_at IS NULL", userID); err == nil {
-		return account, nil
-	}
-	user, err := s.users.GetUserById(int(userID))
-	if err != nil {
-		return nil, err
-	}
-	return accountFromUserManagement(user), nil
+	return s.lookupSysUser("user_id = ? AND deleted_at IS NULL", userID)
 }
 
-func (s *AuthWsService) lookupAuthRoles(account *authAccount) []string {
+func (s *AuthWsService) lookupAuthRoles(account *authAccount) ([]string, error) {
 	var roles []string
-	_ = s.users.DB().Table("sys_role").
+	err := s.users.DB().Table("sys_role").
 		Select("sys_role.role_code").
 		Joins("JOIN sys_user_role ON sys_user_role.role_id = sys_role.role_id AND sys_user_role.deleted_at IS NULL").
 		Where("sys_user_role.user_id = ? AND sys_role.deleted_at IS NULL", account.UserID).
 		Pluck("sys_role.role_code", &roles).Error
+	if err != nil {
+		return nil, err
+	}
 	if len(roles) > 0 {
-		return roles
+		return roles, nil
 	}
-	legacy, err := s.users.GetRoleNamesForUser(int(account.UserID))
-	if err != nil || len(legacy) == 0 {
-		return []string{"USER"}
-	}
-	return legacy
+	return []string{"USER"}, nil
 }
 
 func (s *AuthWsService) Login(req LoginRequest) (map[string]interface{}, error) {
@@ -149,18 +139,24 @@ func (s *AuthWsService) Login(req LoginRequest) (map[string]interface{}, error) 
 	}
 	user, err := s.lookupAuthAccount(req.Username)
 	if err != nil {
+		if !errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, fmt.Errorf("%w: %w", ErrDependencyUnavailable, err)
+		}
 		s.recordFailedLogin(username)
-		return nil, errors.New("invalid credentials")
+		return nil, ErrInvalidCredentials
 	}
 	if !passwordMatches(user.Password, req.Password) {
 		s.recordFailedLogin(username)
-		return nil, errors.New("invalid credentials")
+		return nil, ErrInvalidCredentials
 	}
 	if !isActiveUser(user.Status) {
 		s.recordFailedLogin(username)
-		return nil, errors.New("account is disabled")
+		return nil, ErrAccountDisabled
 	}
-	roles := s.lookupAuthRoles(user)
+	roles, err := s.lookupAuthRoles(user)
+	if err != nil {
+		return nil, err
+	}
 	token, err := s.tokenProvider.CreateToken(user.Username, strings.Join(roles, ","))
 	if err != nil {
 		return nil, err
@@ -201,9 +197,18 @@ func (s *AuthWsService) Refresh(token string) (map[string]interface{}, error) {
 		}
 		user, uerr := s.lookupAuthAccountByID(userID)
 		if uerr != nil {
-			return nil, errors.New("refresh token user no longer exists")
+			if errors.Is(uerr, gorm.ErrRecordNotFound) {
+				return nil, ErrInvalidCredentials
+			}
+			return nil, uerr
 		}
-		roles := s.lookupAuthRoles(user)
+		if !isActiveUser(user.Status) {
+			return nil, ErrAccountDisabled
+		}
+		roles, err := s.lookupAuthRoles(user)
+		if err != nil {
+			return nil, err
+		}
 		newAccess, err := s.tokenProvider.CreateToken(user.Username, strings.Join(roles, ","))
 		if err != nil {
 			return nil, err
@@ -248,26 +253,29 @@ func (s *AuthWsService) Refresh(token string) (map[string]interface{}, error) {
 
 func (s *AuthWsService) Logout(username, bearerToken string) error {
 	if username == "" {
-		return errors.New("authenticated user is required")
+		return ErrInvalidCredentials
 	}
-	user, err := s.lookupAuthAccount(username)
-	if err != nil {
-		return errors.New("authenticated user no longer exists")
-	}
-	if s.refreshTokens != nil {
-		_ = s.refreshTokens.RevokeUserTokens(user.UserID)
-	}
+	var failures []error
 	if s.blacklist != nil {
-		raw := extractBearer(bearerToken)
-		if raw != "" {
+		if raw := extractBearer(bearerToken); raw != "" {
 			if err := s.blacklist.Blacklist(raw, s.tokenProvider.GetExpirationMs(raw)); err != nil {
-				// fail-closed：Redis 不可用且 fail-open 关闭时，登出应失败而非假装成功，
-				// 否则用户以为 token 已撤销实则未撤销。对齐 Cloud Java 端抛异常的语义。
-				return err
+				failures = append(failures, fmt.Errorf("%w: %w", ErrDependencyUnavailable, err))
 			}
 		}
 	}
-	return nil
+	user, err := s.lookupAuthAccount(username)
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			failures = append(failures, ErrInvalidCredentials)
+		} else {
+			failures = append(failures, fmt.Errorf("%w: %w", ErrDependencyUnavailable, err))
+		}
+	} else if s.refreshTokens != nil {
+		if err := s.refreshTokens.RevokeUserTokens(user.UserID); err != nil {
+			failures = append(failures, fmt.Errorf("%w: %w", ErrDependencyUnavailable, err))
+		}
+	}
+	return errors.Join(failures...)
 }
 
 // GetCurrentUserProfile 返回当前登录用户的档案（身份 + 角色 + 绑定的驾驶员）。
@@ -280,7 +288,10 @@ func (s *AuthWsService) GetCurrentUserProfile(username string) (map[string]inter
 	if err != nil {
 		return nil, errors.New("user not found: " + username)
 	}
-	roles := s.lookupAuthRoles(user)
+	roles, err := s.lookupAuthRoles(user)
+	if err != nil {
+		return nil, err
+	}
 	displayName := user.Username
 	driverID, driverName := s.lookupDriverProfile(user.UserID)
 	return map[string]interface{}{
@@ -418,16 +429,33 @@ func isActiveUser(status string) bool {
 func (s *AuthWsService) rejectIfLocked(username string) error {
 	s.loginGuard.Lock()
 	defer s.loginGuard.Unlock()
-	until := s.lockedUntilByUser[username]
+	key := loginStateKey(username)
+	now := time.Now()
+	for name, stamp := range s.lastFailedAt {
+		if now.Sub(stamp) >= 15*time.Minute && !now.Before(s.lockedUntilByUser[name]) {
+			delete(s.failedAttempts, name)
+			delete(s.lockedUntilByUser, name)
+			delete(s.lastFailedAt, name)
+		}
+	}
+	if _, exists := s.failedAttempts[key]; !exists && len(s.failedAttempts) >= 4096 {
+		return ErrDependencyUnavailable
+	}
+	until := s.lockedUntilByUser[key]
 	if until.IsZero() || time.Now().After(until) {
 		return nil
 	}
-	return errors.New("account temporarily locked")
+	return ErrAccountLocked
 }
 
 func (s *AuthWsService) recordFailedLogin(username string) {
 	s.loginGuard.Lock()
 	defer s.loginGuard.Unlock()
+	username = loginStateKey(username)
+	if _, exists := s.failedAttempts[username]; !exists && len(s.failedAttempts) >= 4096 {
+		return
+	}
+	s.lastFailedAt[username] = time.Now()
 	s.failedAttempts[username]++
 	if s.failedAttempts[username] >= 5 {
 		s.lockedUntilByUser[username] = time.Now().Add(15 * time.Minute)
@@ -437,8 +465,15 @@ func (s *AuthWsService) recordFailedLogin(username string) {
 func (s *AuthWsService) clearFailedLogin(username string) {
 	s.loginGuard.Lock()
 	defer s.loginGuard.Unlock()
+	username = loginStateKey(username)
 	delete(s.failedAttempts, username)
 	delete(s.lockedUntilByUser, username)
+	delete(s.lastFailedAt, username)
+}
+
+func loginStateKey(username string) string {
+	sum := sha256.Sum256([]byte(strings.ToLower(strings.TrimSpace(username))))
+	return hex.EncodeToString(sum[:])
 }
 
 // AuthService is the canonical auth application service name.

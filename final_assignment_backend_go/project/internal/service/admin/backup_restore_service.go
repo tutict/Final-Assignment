@@ -26,25 +26,25 @@ func (s *BackupRestoreService) CreateBackup(backup *domain.BackupRestore) error 
 func (s *BackupRestoreService) DB() *gorm.DB { return s.repo.DB() }
 
 func (s *BackupRestoreService) CheckAndInsertIdempotency(key string, backup *domain.BackupRestore, operation string) error {
-	if err := shared.CheckIdempotency(key, "backup:"+operation); err != nil {
-		return err
-	}
-	if strings.EqualFold(operation, "create") {
-		if backup.BackupTime.IsZero() {
-			backup.BackupTime = time.Now()
+	return shared.WithIdempotency(s.DB(), key, "backup:"+operation, backup, func(tx *gorm.DB) error {
+		if strings.EqualFold(operation, "create") {
+			if backup.BackupTime.IsZero() {
+				backup.BackupTime = time.Now()
+			}
+			if strings.TrimSpace(backup.BackupFilePath) == "" {
+				backup.BackupFilePath = backup.BackupFileName
+			}
+			if strings.TrimSpace(backup.BackupType) == "" {
+				backup.BackupType = "Full"
+			}
+			if strings.TrimSpace(backup.Status) == "" {
+				backup.Status = "Success"
+			}
+			return tx.Create(backup).Error
 		}
-		if strings.TrimSpace(backup.BackupFilePath) == "" {
-			backup.BackupFilePath = backup.BackupFileName
-		}
-		if strings.TrimSpace(backup.BackupType) == "" {
-			backup.BackupType = "Full"
-		}
-		if strings.TrimSpace(backup.Status) == "" {
-			backup.Status = "Success"
-		}
-		return s.DB().Create(backup).Error
-	}
-	return s.DB().Save(backup).Error
+		return tx.Save(backup).Error
+
+	})
 }
 
 func (s *BackupRestoreService) GetAllBackups() ([]domain.BackupRestore, error) {

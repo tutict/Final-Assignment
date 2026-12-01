@@ -76,13 +76,24 @@ func NewRuntime(conf config.RagConf) (*Runtime, error) {
 	if err != nil {
 		return nil, fmt.Errorf("get RAG SQL DB: %w", err)
 	}
+	existing := db.Migrator().HasTable(&domain.RagChunk{}) || db.Migrator().HasTable(&domain.RagEmbeddingTask{})
+	if existing && (!db.Migrator().HasColumn(&domain.RagChunk{}, "ProcessingGeneration") || !db.Migrator().HasColumn(&domain.RagEmbeddingTask{}, "LeaseOwner") || !db.Migrator().HasTable(&domain.RagProcessingCounter{})) {
+		_ = sqlDB.Close()
+		return nil, fmt.Errorf("RAG lease migration 000005 is required before starting upgraded workers")
+	}
 	if conf.AutoMigrate {
-		if err := db.AutoMigrate(&domain.RagDocument{}, &domain.RagChunk{}, &domain.RagEmbeddingTask{}); err != nil {
+		if err := db.AutoMigrate(&domain.RagDocument{}, &domain.RagChunk{}, &domain.RagEmbeddingTask{}, &domain.RagProcessingCounter{}); err != nil {
 			_ = sqlDB.Close()
 			return nil, fmt.Errorf("auto-migrate RAG tables: %w", err)
 		}
 	}
 
+	if conf.AutoMigrate && !existing {
+		if err := db.Create(&domain.RagProcessingCounter{ID: 1, Generation: 0}).Error; err != nil {
+			_ = sqlDB.Close()
+			return nil, err
+		}
+	}
 	documentRepo := repo.NewRagDocumentRepo(db)
 	chunkRepo := repo.NewRagChunkRepo(db)
 	taskRepo := repo.NewRagEmbeddingTaskRepo(db)
@@ -124,7 +135,7 @@ func NewRuntime(conf config.RagConf) (*Runtime, error) {
 	}
 	chunkService := service.NewRagChunkService(chunkRepo)
 	embeddingTaskService := service.NewRagEmbeddingTaskService(taskRepo, chunkRepo, serviceConfig).
-		WithProcessing(documentRepo, provider, indexManager)
+		WithProcessing(documentRepo, provider, indexManager, repo.NewRagProcessingRepo(db))
 	indexingService := service.NewRagIndexingService(
 		documentService,
 		chunkService,

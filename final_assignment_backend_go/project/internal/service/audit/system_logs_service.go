@@ -26,16 +26,16 @@ func (s *SystemLogsService) CreateLog(log *domain.SystemLogs) error {
 func (s *SystemLogsService) DB() *gorm.DB { return s.repo.DB() }
 
 func (s *SystemLogsService) CheckAndInsertIdempotency(key string, logEntry *domain.SystemLogs, operation string) error {
-	if err := shared.CheckIdempotency(key, "system-log:"+operation); err != nil {
-		return err
-	}
-	if strings.EqualFold(operation, "create") {
-		if logEntry.OperationTime.IsZero() {
-			logEntry.OperationTime = time.Now()
+	return shared.WithIdempotency(s.DB(), key, "system-log:"+operation, logEntry, func(tx *gorm.DB) error {
+		if strings.EqualFold(operation, "create") {
+			if logEntry.OperationTime.IsZero() {
+				logEntry.OperationTime = time.Now()
+			}
+			return tx.Create(logEntry).Error
 		}
-		return s.DB().Create(logEntry).Error
-	}
-	return s.DB().Save(logEntry).Error
+		return tx.Save(logEntry).Error
+
+	})
 }
 
 func (s *SystemLogsService) GetSystemLogByID(id string) (*domain.SystemLogs, error) {

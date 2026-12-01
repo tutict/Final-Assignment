@@ -26,29 +26,29 @@ func (s *RoleManagementService) CreateRole(role *domain.RoleManagement) error {
 func (s *RoleManagementService) DB() *gorm.DB { return s.repo.DB() }
 
 func (s *RoleManagementService) CheckAndInsertIdempotency(key string, role *domain.RoleManagement, operation string) error {
-	if err := shared.CheckIdempotency(key, "role:"+operation); err != nil {
-		return err
-	}
-	now := time.Now()
-	if strings.EqualFold(operation, "create") {
-		if strings.TrimSpace(role.RoleCode) == "" {
-			role.RoleCode = strings.ToUpper(strings.ReplaceAll(role.RoleName, " ", "_"))
+	return shared.WithIdempotency(s.DB(), key, "role:"+operation, role, func(tx *gorm.DB) error {
+		now := time.Now()
+		if strings.EqualFold(operation, "create") {
+			if strings.TrimSpace(role.RoleCode) == "" {
+				role.RoleCode = strings.ToUpper(strings.ReplaceAll(role.RoleName, " ", "_"))
+			}
+			if strings.TrimSpace(role.RoleType) == "" {
+				role.RoleType = "Business"
+			}
+			if strings.TrimSpace(role.DataScope) == "" {
+				role.DataScope = "Self"
+			}
+			if strings.TrimSpace(role.Status) == "" {
+				role.Status = "Active"
+			}
+			role.CreatedTime = shared.TimePtr(now)
+			role.ModifiedTime = shared.TimePtr(now)
+			return tx.Create(role).Error
 		}
-		if strings.TrimSpace(role.RoleType) == "" {
-			role.RoleType = "Business"
-		}
-		if strings.TrimSpace(role.DataScope) == "" {
-			role.DataScope = "Self"
-		}
-		if strings.TrimSpace(role.Status) == "" {
-			role.Status = "Active"
-		}
-		role.CreatedTime = shared.TimePtr(now)
 		role.ModifiedTime = shared.TimePtr(now)
-		return s.DB().Create(role).Error
-	}
-	role.ModifiedTime = shared.TimePtr(now)
-	return s.DB().Save(role).Error
+		return tx.Save(role).Error
+
+	})
 }
 
 func (s *RoleManagementService) GetRoleById(id string) (*domain.RoleManagement, error) {

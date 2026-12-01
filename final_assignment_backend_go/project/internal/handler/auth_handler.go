@@ -57,7 +57,7 @@ func (h *AuthHandler) Login(c *gin.Context) {
 	result, err := h.service.Login(req)
 	if err != nil {
 		h.logger.Error("Login failed for %s: %v", req.Username, err)
-		c.JSON(http.StatusUnauthorized, gin.H{"error": err.Error()})
+		writeAuthFailure(c, err)
 		return
 	}
 
@@ -112,7 +112,7 @@ func (h *AuthHandler) Refresh(c *gin.Context) {
 	}
 	result, err := h.service.Refresh(token)
 	if err != nil {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid refresh token"})
+		writeAuthFailure(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, result)
@@ -128,10 +128,19 @@ func (h *AuthHandler) Logout(c *gin.Context) {
 	bearer := c.GetHeader("Authorization")
 	if err := h.service.Logout(usernameStr, bearer); err != nil {
 		h.logger.Error("Logout failed for %s: %v", usernameStr, err)
-		c.JSON(http.StatusUnauthorized, gin.H{"error": err.Error()})
+		writeAuthFailure(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"status": "LOGGED_OUT"})
+}
+
+func writeAuthFailure(c *gin.Context, err error) {
+	if service.IsCredentialError(err) {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid credentials"})
+		return
+	}
+	c.Header("Retry-After", "1")
+	c.JSON(http.StatusServiceUnavailable, gin.H{"errorCode": "DEPENDENCY_TIMEOUT", "error": "authentication service unavailable"})
 }
 
 // GetCurrentUser GET /api/auth/me

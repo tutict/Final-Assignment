@@ -2,6 +2,8 @@ package rag
 
 import (
 	"context"
+	"errors"
+	"final_assignment_backend_go/project/internal/service/shared"
 	"strconv"
 	"time"
 
@@ -30,6 +32,9 @@ func (s *RagChunkService) UpsertChunk(ctx context.Context, document domain.RagDo
 	id := stableRagID("chk", document.ID, stringFromInt(chunk.ChunkNo), chunk.ContentHash)
 	ragChunk, err := s.chunks.FindByID(ctx, id)
 	if err != nil {
+		if !errors.Is(err, shared.ErrNotFound) {
+			return domain.RagChunk{}, err
+		}
 		ragChunk = &domain.RagChunk{
 			ID:        id,
 			CreatedAt: now,
@@ -43,7 +48,9 @@ func (s *RagChunkService) UpsertChunk(ctx context.Context, document domain.RagDo
 	ragChunk.TokenCount = chunk.TokenCount
 	ragChunk.CharCount = chunk.CharCount
 	ragChunk.SourceField = chunk.SourceField
-	ragChunk.Status = domain.RagChunkStatusPendingEmbedding
+	if ragChunk.Status == "" {
+		ragChunk.Status = domain.RagChunkStatusPendingEmbedding
+	}
 	ragChunk.UpdatedAt = now
 
 	if err := s.chunks.Save(ctx, ragChunk); err != nil {

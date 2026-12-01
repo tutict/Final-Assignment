@@ -31,6 +31,7 @@ type RagConfig struct {
 	MaxRequeueLimit      int
 	MaxEmbeddingAttempts int
 	RetryDelay           time.Duration
+	ProcessingLease      time.Duration
 	RetrievalTopK        int
 	VectorWeight         float64
 	BM25Weight           float64
@@ -53,6 +54,7 @@ func DefaultRagConfig() RagConfig {
 		MaxRequeueLimit:      5000,
 		MaxEmbeddingAttempts: 3,
 		RetryDelay:           30 * time.Second,
+		ProcessingLease:      2 * time.Minute,
 		RetrievalTopK:        10,
 		VectorWeight:         0.2,
 		BM25Weight:           0.8,
@@ -79,7 +81,6 @@ type RagChunkStore interface {
 	ListByDocumentID(ctx context.Context, documentID string) ([]domain.RagChunk, error)
 	ListForRequeue(ctx context.Context, limit int) ([]domain.RagChunk, error)
 	Count(ctx context.Context) (int64, error)
-	ResetEmbedding(ctx context.Context, chunkID, model string, now time.Time) (int64, error)
 }
 
 type RagEmbeddingTaskStore interface {
@@ -87,8 +88,14 @@ type RagEmbeddingTaskStore interface {
 	FindByID(ctx context.Context, id string) (*domain.RagEmbeddingTask, error)
 	ListRunnable(ctx context.Context, limit int, now time.Time) ([]domain.RagEmbeddingTask, error)
 	CountByStatus(ctx context.Context, status string) (int64, error)
-	ResetByChunkID(ctx context.Context, chunkID, provider, model string, now time.Time) (int64, error)
 	ListByChunkIDs(ctx context.Context, chunkIDs []string) ([]domain.RagEmbeddingTask, error)
+}
+
+type RagProcessingStore interface {
+	ClaimTask(context.Context, string, string, time.Time, time.Duration, int) (*domain.RagEmbeddingTask, error)
+	SaveClaim(context.Context, *domain.RagEmbeddingTask, *domain.RagChunk) error
+	CurrentClaim(context.Context, domain.RagEmbeddingTask) (bool, error)
+	RequeueChunk(context.Context, string, string, string, time.Time) (int64, int64, error)
 }
 
 type RagChunker interface {
@@ -134,14 +141,14 @@ type RagVectorStore interface {
 
 // RagChunkVectorDeleter 删除索引里的分块向量文档。
 type RagChunkVectorDeleter interface {
-	DeleteChunk(ctx context.Context, chunkID string) error
+	DeleteChunk(ctx context.Context, chunkID string, generation int64) error
 }
 
 // RagTreeDeletionStore 在一次事务里删除文档、分块与嵌入任务。
 //
 // 返回被删除的分块 ID，调用方据此清理索引里的向量文档。
 type RagTreeDeletionStore interface {
-	DeleteDocumentTree(ctx context.Context, documentID string) ([]string, map[string]int64, error)
+	DeleteDocumentTree(ctx context.Context, documentID string) ([]domain.RagChunkDeletion, map[string]int64, error)
 }
 
 type RagSearchBackend interface {
@@ -245,6 +252,7 @@ type RagBackfillRunResult struct {
 type RagEmbeddingBatchResult struct {
 	SelectedTasks  int  `json:"selectedTasks"`
 	SucceededTasks int  `json:"succeededTasks"`
+	SkippedTasks   int  `json:"skippedTasks"`
 	FailedTasks    int  `json:"failedTasks"`
 	Enabled        bool `json:"enabled"`
 	AlreadyRunning bool `json:"alreadyRunning"`
@@ -284,6 +292,9 @@ func normalizeRagConfig(config RagConfig) RagConfig {
 	}
 	if config.MaxEmbeddingAttempts <= 0 {
 		config.MaxEmbeddingAttempts = defaults.MaxEmbeddingAttempts
+	}
+	if config.ProcessingLease <= 0 {
+		config.ProcessingLease = defaults.ProcessingLease
 	}
 	if config.RetryDelay <= 0 {
 		config.RetryDelay = defaults.RetryDelay

@@ -67,30 +67,32 @@ func (s *SystemSettingsService) GetSystemSettings() (*domain.SystemSettings, err
 }
 
 func (s *SystemSettingsService) CheckAndInsertIdempotency(key string, settings *domain.SystemSettings) error {
-	if err := shared.CheckIdempotency(key, "system-settings:update"); err != nil {
-		return err
-	}
-	pairs := map[string]string{
-		"system.name":            settings.SystemName,
-		"system.version":         settings.SystemVersion,
-		"system.description":     settings.SystemDescription,
-		"system.copyright":       settings.CopyrightInfo,
-		"system.storage_path":    settings.StoragePath,
-		"system.login_timeout":   strconv.Itoa(settings.LoginTimeout),
-		"system.session_timeout": strconv.Itoa(settings.SessionTimeout),
-		"system.date_format":     settings.DateFormat,
-		"system.page_size":       strconv.Itoa(settings.PageSize),
-		"system.smtp_server":     settings.SMTPServer,
-		"system.email_account":   settings.EmailAccount,
-		"system.email_password":  settings.EmailPassword,
-	}
-	for settingKey, value := range pairs {
-		if strings.TrimSpace(settingKey) == "" {
-			continue
+	return shared.WithIdempotency(s.DB(), key, "system-settings:update", settings, func(tx *gorm.DB) error {
+		pairs := map[string]string{
+			"system.name":            settings.SystemName,
+			"system.version":         settings.SystemVersion,
+			"system.description":     settings.SystemDescription,
+			"system.copyright":       settings.CopyrightInfo,
+			"system.storage_path":    settings.StoragePath,
+			"system.login_timeout":   strconv.Itoa(settings.LoginTimeout),
+			"system.session_timeout": strconv.Itoa(settings.SessionTimeout),
+			"system.date_format":     settings.DateFormat,
+			"system.page_size":       strconv.Itoa(settings.PageSize),
+			"system.smtp_server":     settings.SMTPServer,
+			"system.email_account":   settings.EmailAccount,
+			"system.email_password":  settings.EmailPassword,
 		}
-		_ = s.DB().Model(&domain.SysSetting{}).Where("setting_key = ?", settingKey).Update("setting_value", value).Error
-	}
-	return nil
+		for settingKey, value := range pairs {
+			if strings.TrimSpace(settingKey) == "" {
+				continue
+			}
+			if err := tx.Model(&domain.SysSetting{}).Where("setting_key = ?", settingKey).Update("setting_value", value).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+
+	})
 }
 
 func (s *SystemSettingsService) current() *domain.SystemSettings {

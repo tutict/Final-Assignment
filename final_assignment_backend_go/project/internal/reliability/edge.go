@@ -14,10 +14,11 @@ import (
 )
 
 const (
-	loginAccountLimit = 8
-	loginIPLimit      = 40
-	loginWindow       = time.Minute
-	loginLock         = 2 * time.Minute
+	loginAccountLimit   = 8
+	loginIPLimit        = 40
+	loginWindow         = time.Minute
+	loginLock           = 2 * time.Minute
+	loginBucketCapacity = 4096
 )
 
 func Trace() gin.HandlerFunc {
@@ -48,17 +49,21 @@ func LoginRateLimit() gin.HandlerFunc {
 		}
 		username := loginUsername(c)
 		mu.Lock()
-		defer mu.Unlock()
+		pruneLoginBuckets(accounts, now)
+		pruneLoginBuckets(ips, now)
+		if retry := reserveLogin(ips, "ip:"+ip, loginIPLimit, now); retry > 0 {
+			mu.Unlock()
+			rejectLogin(c, retry)
+			return
+		}
 		if username != "" {
-			if retry := reserveLogin(accounts, "account:"+username, loginAccountLimit, now); retry > 0 {
+			if retry := reserveLogin(accounts, "account:"+Fingerprint(username), loginAccountLimit, now); retry > 0 {
+				mu.Unlock()
 				rejectLogin(c, retry)
 				return
 			}
 		}
-		if retry := reserveLogin(ips, "ip:"+ip, loginIPLimit, now); retry > 0 {
-			rejectLogin(c, retry)
-			return
-		}
+		mu.Unlock()
 		c.Next()
 	}
 }
@@ -66,6 +71,9 @@ func LoginRateLimit() gin.HandlerFunc {
 func reserveLogin(buckets map[string]*loginBucket, key string, limit int, now time.Time) int {
 	state := buckets[key]
 	if state == nil {
+		if len(buckets) >= loginBucketCapacity {
+			return 1
+		}
 		state = &loginBucket{}
 		buckets[key] = state
 	}
@@ -86,6 +94,17 @@ func reserveLogin(buckets map[string]*loginBucket, key string, limit int, now ti
 	}
 	state.stamps = append(state.stamps, now)
 	return 0
+}
+
+func pruneLoginBuckets(buckets map[string]*loginBucket, now time.Time) {
+	for key, state := range buckets {
+		if now.Before(state.lockedUntil) {
+			continue
+		}
+		if len(state.stamps) == 0 || now.Sub(state.stamps[len(state.stamps)-1]) >= loginWindow {
+			delete(buckets, key)
+		}
+	}
 }
 
 func retryAfterSeconds(remaining time.Duration) int {

@@ -2,7 +2,10 @@ package rag
 
 import (
 	"context"
+	"errors"
+	"final_assignment_backend_go/project/internal/service/shared"
 	"fmt"
+	"github.com/google/uuid"
 	"sync/atomic"
 	"time"
 
@@ -10,13 +13,14 @@ import (
 )
 
 type RagEmbeddingTaskService struct {
-	tasks     RagEmbeddingTaskStore
-	chunks    RagChunkStore
-	documents RagDocumentStore
-	provider  RagEmbeddingProvider
-	vectors   RagVectorStore
-	config    RagConfig
-	running   atomic.Bool
+	tasks      RagEmbeddingTaskStore
+	chunks     RagChunkStore
+	documents  RagDocumentStore
+	provider   RagEmbeddingProvider
+	vectors    RagVectorStore
+	config     RagConfig
+	running    atomic.Bool
+	processing RagProcessingStore
 }
 
 func NewRagEmbeddingTaskService(tasks RagEmbeddingTaskStore, chunks RagChunkStore, config RagConfig) *RagEmbeddingTaskService {
@@ -27,49 +31,31 @@ func NewRagEmbeddingTaskService(tasks RagEmbeddingTaskStore, chunks RagChunkStor
 	}
 }
 
-func (s *RagEmbeddingTaskService) WithProcessing(
-	documents RagDocumentStore,
-	provider RagEmbeddingProvider,
-	vectors RagVectorStore,
-) *RagEmbeddingTaskService {
+func (s *RagEmbeddingTaskService) WithProcessing(documents RagDocumentStore, provider RagEmbeddingProvider, vectors RagVectorStore, processing RagProcessingStore) *RagEmbeddingTaskService {
 	s.documents = documents
 	s.provider = provider
 	s.vectors = vectors
+	s.processing = processing
+	return s
+}
+
+func (s *RagEmbeddingTaskService) WithProcessingStore(processing RagProcessingStore) *RagEmbeddingTaskService {
+	s.processing = processing
 	return s
 }
 
 func (s *RagEmbeddingTaskService) EnsurePendingTask(ctx context.Context, chunk domain.RagChunk, now time.Time) (domain.RagEmbeddingTask, error) {
 	provider := defaultIfBlank(s.config.EmbeddingProvider, "unassigned")
 	model := defaultIfBlank(s.config.EmbeddingModel, "unassigned")
-	taskKey := stableRagID("emb", chunk.ID, provider, model)
-
-	task, err := s.tasks.FindByID(ctx, taskKey)
-	if err != nil {
-		task = &domain.RagEmbeddingTask{
-			ID:           taskKey,
-			ChunkID:      chunk.ID,
-			TaskKey:      taskKey,
-			Provider:     provider,
-			Model:        model,
-			Status:       domain.RagEmbeddingTaskStatusPending,
-			AttemptCount: 0,
-			CreatedAt:    now,
-			UpdatedAt:    now,
-		}
-		if err := s.tasks.Save(ctx, task); err != nil {
-			return domain.RagEmbeddingTask{}, err
-		}
+	key := stableRagID("emb", chunk.ID, provider, model)
+	task, err := s.tasks.FindByID(ctx, key)
+	if err == nil {
 		return *task, nil
 	}
-
-	if task.Status != domain.RagEmbeddingTaskStatusSucceeded {
-		task.Status = domain.RagEmbeddingTaskStatusPending
-		task.NextRetryAt = nil
-		task.LastError = ""
+	if !errors.Is(err, shared.ErrNotFound) {
+		return domain.RagEmbeddingTask{}, err
 	}
-	task.Provider = provider
-	task.Model = model
-	task.UpdatedAt = now
+	task = &domain.RagEmbeddingTask{ID: key, ChunkID: chunk.ID, TaskKey: key, Provider: provider, Model: model, Status: domain.RagEmbeddingTaskStatusPending, CreatedAt: now, UpdatedAt: now}
 	if err := s.tasks.Save(ctx, task); err != nil {
 		return domain.RagEmbeddingTask{}, err
 	}
@@ -105,14 +91,21 @@ func (s *RagEmbeddingTaskService) ProcessPendingBatch(ctx context.Context, limit
 	if len(tasks) == 0 {
 		return RagEmbeddingBatchResult{Enabled: true}, nil
 	}
-	if s.documents == nil || s.provider == nil || s.vectors == nil {
+	if s.documents == nil || s.provider == nil || s.vectors == nil || s.processing == nil {
 		return RagEmbeddingBatchResult{}, fmt.Errorf("rag embedding processor is not configured")
 	}
 
 	result := RagEmbeddingBatchResult{SelectedTasks: len(tasks), Enabled: true}
 	for _, task := range tasks {
+		if err := ctx.Err(); err != nil {
+			return result, err
+		}
 		if err := s.processTask(ctx, task); err != nil {
-			result.FailedTasks++
+			if errors.Is(err, domain.ErrRagLeaseBusy) || errors.Is(err, domain.ErrRagLeaseLost) {
+				result.SkippedTasks++
+			} else {
+				result.FailedTasks++
+			}
 			continue
 		}
 		result.SucceededTasks++
@@ -122,46 +115,56 @@ func (s *RagEmbeddingTaskService) ProcessPendingBatch(ctx context.Context, limit
 
 func (s *RagEmbeddingTaskService) processTask(ctx context.Context, task domain.RagEmbeddingTask) error {
 	now := time.Now().UTC()
-	task.Status = domain.RagEmbeddingTaskStatusRunning
+	claimed, err := s.processing.ClaimTask(ctx, task.ID, uuid.NewString(), now, s.config.ProcessingLease, s.config.MaxEmbeddingAttempts)
+	if err != nil {
+		return err
+	}
+	task = *claimed
 	task.Provider = s.provider.ProviderName()
 	task.Model = s.provider.ModelName()
-	task.AttemptCount++
-	task.NextRetryAt = nil
-	task.LastError = ""
-	task.UpdatedAt = now
-	if err := s.tasks.Save(ctx, &task); err != nil {
-		return err
-	}
-
-	chunk, err := s.chunks.FindByID(ctx, task.ChunkID)
+	workCtx, cancel := context.WithTimeout(ctx, s.config.ProcessingLease)
+	defer cancel()
+	chunk, err := s.chunks.FindByID(workCtx, task.ChunkID)
 	if err != nil {
-		return s.poisonTask(ctx, task, "RAG chunk does not exist: "+task.ChunkID)
+		if errors.Is(err, shared.ErrNotFound) {
+			return s.poisonTask(ctx, task, "RAG chunk does not exist: "+task.ChunkID)
+		}
+		return s.failTask(ctx, task, err)
 	}
-	document, err := s.documents.FindByID(ctx, chunk.DocumentID)
+	document, err := s.documents.FindByID(workCtx, chunk.DocumentID)
 	if err != nil {
-		return s.poisonTask(ctx, task, "RAG document does not exist: "+chunk.DocumentID)
+		if errors.Is(err, shared.ErrNotFound) {
+			return s.poisonTask(ctx, task, "RAG document does not exist: "+chunk.DocumentID)
+		}
+		return s.failTask(ctx, task, err)
 	}
-	vector, err := s.provider.Embed(ctx, chunk.Content)
+	vector, err := s.provider.Embed(workCtx, chunk.Content)
 	if err != nil {
 		return s.failTask(ctx, task, err)
 	}
-	if err := s.vectors.IndexChunk(ctx, *document, *chunk, vector, s.provider.ProviderName(), s.provider.ModelName()); err != nil {
+	current, err := s.processing.CurrentClaim(workCtx, task)
+	if err != nil {
 		return s.failTask(ctx, task, err)
 	}
-
+	if !current {
+		return domain.ErrRagLeaseLost
+	}
+	chunk.ProcessingGeneration = task.ProcessingGeneration
+	if err := s.vectors.IndexChunk(workCtx, *document, *chunk, vector, task.Provider, task.Model); err != nil {
+		return s.failTask(ctx, task, err)
+	}
 	chunk.Status = domain.RagChunkStatusEmbedded
-	chunk.EmbeddingModel = s.provider.ModelName()
-	chunk.EmbeddingHash = embeddingHash(*chunk, vector, s.provider.ProviderName(), s.provider.ModelName())
-	chunk.UpdatedAt = now
-	if err := s.chunks.Save(ctx, chunk); err != nil {
-		return err
-	}
-
+	chunk.EmbeddingModel = task.Model
+	chunk.EmbeddingHash = embeddingHash(*chunk, vector, task.Provider, task.Model)
+	chunk.UpdatedAt = time.Now().UTC()
 	task.Status = domain.RagEmbeddingTaskStatusSucceeded
 	task.LastError = ""
 	task.NextRetryAt = nil
-	task.UpdatedAt = now
-	return s.tasks.Save(ctx, &task)
+	task.UpdatedAt = chunk.UpdatedAt
+	if err := s.processing.SaveClaim(ctx, &task, chunk); err != nil {
+		return s.failTask(ctx, task, err)
+	}
+	return nil
 }
 
 func (s *RagEmbeddingTaskService) failTask(ctx context.Context, task domain.RagEmbeddingTask, failure error) error {
@@ -176,8 +179,8 @@ func (s *RagEmbeddingTaskService) failTask(ctx context.Context, task domain.RagE
 	}
 	task.LastError = clipString(failure.Error(), 2000)
 	task.UpdatedAt = now
-	if err := s.tasks.Save(ctx, &task); err != nil {
-		return err
+	if err := s.processing.SaveClaim(ctx, &task, nil); err != nil {
+		return errors.Join(err, errors.New(task.LastError))
 	}
 	return failure
 }
@@ -188,36 +191,35 @@ func (s *RagEmbeddingTaskService) poisonTask(ctx context.Context, task domain.Ra
 	task.LastError = clipString(message, 2000)
 	task.NextRetryAt = nil
 	task.UpdatedAt = now
-	if err := s.tasks.Save(ctx, &task); err != nil {
-		return err
+	if err := s.processing.SaveClaim(ctx, &task, nil); err != nil {
+		return errors.Join(err, errors.New(task.LastError))
 	}
 	return fmt.Errorf("%s", message)
 }
 
 func (s *RagEmbeddingTaskService) RequeueChunk(ctx context.Context, chunkID string, now time.Time) (RagRequeueResult, error) {
+	if s.processing == nil {
+		return RagRequeueResult{}, fmt.Errorf("RAG processing store is not configured")
+	}
 	provider := defaultIfBlank(s.config.EmbeddingProvider, "unassigned")
 	model := defaultIfBlank(s.config.EmbeddingModel, "unassigned")
-
-	requeuedChunks, err := s.chunks.ResetEmbedding(ctx, chunkID, model, now)
+	chunks, tasks, err := s.processing.RequeueChunk(ctx, chunkID, provider, model, now)
 	if err != nil {
 		return RagRequeueResult{}, err
 	}
-	requeuedTasks, err := s.tasks.ResetByChunkID(ctx, chunkID, provider, model, now)
-	if err != nil {
-		return RagRequeueResult{}, err
+	result := RagRequeueResult{RequeuedChunks: int(chunks), RequeuedTasks: int(tasks)}
+	if chunks == 0 || tasks > 0 {
+		return result, nil
 	}
-	if requeuedTasks > 0 {
-		return RagRequeueResult{RequeuedChunks: int(requeuedChunks), RequeuedTasks: int(requeuedTasks)}, nil
-	}
-
 	chunk, err := s.chunks.FindByID(ctx, chunkID)
 	if err != nil {
-		return RagRequeueResult{RequeuedChunks: int(requeuedChunks)}, nil
+		return RagRequeueResult{}, err
 	}
 	if _, err := s.EnsurePendingTask(ctx, *chunk, now); err != nil {
 		return RagRequeueResult{}, err
 	}
-	return RagRequeueResult{RequeuedChunks: int(requeuedChunks), CreatedTasks: 1}, nil
+	result.CreatedTasks = 1
+	return result, nil
 }
 
 func (s *RagEmbeddingTaskService) RequeueChunks(ctx context.Context, limit int, now time.Time) (RagRequeueResult, error) {

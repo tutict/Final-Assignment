@@ -144,7 +144,7 @@ func TestRagEmbeddingTaskServiceProcessesPendingBatch(t *testing.T) {
 
 	vectorStore := &memoryRagVectorStore{}
 	taskService := NewRagEmbeddingTaskService(tasks, chunks, config).
-		WithProcessing(documents, &memoryRagEmbeddingProvider{}, vectorStore)
+		WithProcessing(documents, &memoryRagEmbeddingProvider{}, vectorStore, newMemoryRagProcessingStore(tasks, chunks))
 	if _, err := taskService.EnsurePendingTask(ctx, domain.RagChunk{ID: "chunk-1"}, now); err != nil {
 		t.Fatalf("EnsurePendingTask() error = %v", err)
 	}
@@ -182,7 +182,7 @@ func TestRagIndexMigrationServiceRequeuesChunks(t *testing.T) {
 		t.Fatalf("save chunk: %v", err)
 	}
 
-	taskService := NewRagEmbeddingTaskService(tasks, chunks, DefaultRagConfig())
+	taskService := NewRagEmbeddingTaskService(tasks, chunks, DefaultRagConfig()).WithProcessingStore(newMemoryRagProcessingStore(tasks, chunks))
 	indexService := NewRagIndexMigrationService(
 		NewRagIndexManagerService(&memoryVectorIndexManager{}),
 		taskService,
@@ -303,19 +303,6 @@ func (s *memoryRagChunkStore) Count(context.Context) (int64, error) {
 	return int64(len(s.items)), nil
 }
 
-func (s *memoryRagChunkStore) ResetEmbedding(_ context.Context, chunkID, model string, now time.Time) (int64, error) {
-	chunk, ok := s.items[chunkID]
-	if !ok {
-		return 0, nil
-	}
-	chunk.Status = domain.RagChunkStatusPendingEmbedding
-	chunk.EmbeddingModel = model
-	chunk.EmbeddingHash = ""
-	chunk.UpdatedAt = now
-	s.items[chunkID] = chunk
-	return 1, nil
-}
-
 type memoryRagEmbeddingTaskStore struct {
 	items map[string]domain.RagEmbeddingTask
 }
@@ -354,24 +341,6 @@ func (s *memoryRagEmbeddingTaskStore) CountByStatus(_ context.Context, status st
 	var count int64
 	for _, task := range s.items {
 		if task.Status == status {
-			count++
-		}
-	}
-	return count, nil
-}
-
-func (s *memoryRagEmbeddingTaskStore) ResetByChunkID(_ context.Context, chunkID, provider, model string, now time.Time) (int64, error) {
-	var count int64
-	for id, task := range s.items {
-		if task.ChunkID == chunkID {
-			task.Provider = provider
-			task.Model = model
-			task.Status = domain.RagEmbeddingTaskStatusPending
-			task.AttemptCount = 0
-			task.NextRetryAt = nil
-			task.LastError = ""
-			task.UpdatedAt = now
-			s.items[id] = task
 			count++
 		}
 	}

@@ -9,6 +9,7 @@ import (
 	"final_assignment_backend_go/project/internal/domain"
 	"final_assignment_backend_go/project/internal/repo"
 
+	"final_assignment_backend_go/project/internal/reliability"
 	"gorm.io/gorm"
 )
 
@@ -29,18 +30,25 @@ var ErrOffenseTypeDuplicate = errors.New("duplicate offense type request")
 
 // CheckAndInsertIdempotency 幂等检查 + 落库，沿用 Go 后端统一的幂等账本。
 func (s *OffenseTypeDictService) CheckAndInsertIdempotency(key string, dict *domain.OffenseTypeDict, operation string) error {
-	if err := shared.CheckIdempotency(key, "offense_type:"+operation); err != nil {
+	err := shared.WithIdempotency(s.DB(), key, "offense_type:"+operation, dict, func(tx *gorm.DB) error {
+		if strings.EqualFold(operation, "create") {
+			_, err := createDict(tx, dict)
+			return err
+		}
+		return updateDict(tx, dict)
+	})
+	if errors.Is(err, reliability.ErrReplay) {
 		return ErrOffenseTypeDuplicate
 	}
-	if strings.EqualFold(operation, "create") {
-		_, err := s.CreateDict(dict)
-		return err
-	}
-	return s.UpdateDict(dict)
+	return err
 }
 
 // CreateDict 创建违法类型，缺省补齐状态与时间戳。
 func (s *OffenseTypeDictService) CreateDict(dict *domain.OffenseTypeDict) (*domain.OffenseTypeDict, error) {
+	return createDict(s.DB(), dict)
+}
+
+func createDict(db *gorm.DB, dict *domain.OffenseTypeDict) (*domain.OffenseTypeDict, error) {
 	if dict == nil {
 		return nil, errors.New("offense type must not be null")
 	}
@@ -60,7 +68,7 @@ func (s *OffenseTypeDictService) CreateDict(dict *domain.OffenseTypeDict) (*doma
 	if strings.TrimSpace(dict.Status) == "" {
 		dict.Status = "Active"
 	}
-	if err := s.repo.Create(dict); err != nil {
+	if err := db.Create(dict).Error; err != nil {
 		return nil, err
 	}
 	return dict, nil
@@ -68,12 +76,16 @@ func (s *OffenseTypeDictService) CreateDict(dict *domain.OffenseTypeDict) (*doma
 
 // UpdateDict 更新违法类型。
 func (s *OffenseTypeDictService) UpdateDict(dict *domain.OffenseTypeDict) error {
+	return updateDict(s.DB(), dict)
+}
+
+func updateDict(db *gorm.DB, dict *domain.OffenseTypeDict) error {
 	if dict == nil || dict.TypeID <= 0 {
 		return errors.New("type ID must be greater than zero")
 	}
 	now := time.Now()
 	dict.UpdatedAt = &now
-	return s.DB().Save(dict).Error
+	return db.Save(dict).Error
 }
 
 // DeleteDict 删除违法类型（软删除）。

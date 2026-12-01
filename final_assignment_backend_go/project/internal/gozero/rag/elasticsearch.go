@@ -184,6 +184,12 @@ func (m *ElasticsearchIndexManager) IndexChunk(
 		Body:       bytes.NewReader(source),
 		Refresh:    "false",
 	}
+	if chunk.ProcessingGeneration <= 0 {
+		return fmt.Errorf("RAG chunk processing generation is required")
+	}
+	version := int(chunk.ProcessingGeneration)
+	req.Version = &version
+	req.VersionType = "external"
 	resp, err := req.Do(ctx, m.client)
 	if err != nil {
 		return fmt.Errorf("index RAG chunk %s into Elasticsearch: %w", chunk.ID, err)
@@ -198,7 +204,7 @@ func (m *ElasticsearchIndexManager) IndexChunk(
 // DeleteChunk 删除索引里的向量文档。
 //
 // 文档不存在时按成功处理：删除必须幂等，重复删除不能报错。
-func (m *ElasticsearchIndexManager) DeleteChunk(ctx context.Context, chunkID string) error {
+func (m *ElasticsearchIndexManager) DeleteChunk(ctx context.Context, chunkID string, generation int64) error {
 	if m == nil || m.client == nil {
 		return fmt.Errorf("Elasticsearch client is not configured")
 	}
@@ -206,17 +212,23 @@ func (m *ElasticsearchIndexManager) DeleteChunk(ctx context.Context, chunkID str
 	if chunkID == "" {
 		return nil
 	}
+	if generation <= 0 {
+		return fmt.Errorf("RAG deletion generation is required")
+	}
+	version := int(generation)
 	req := esapi.DeleteRequest{
-		Index:      m.config.AliasName,
-		DocumentID: chunkID,
-		Refresh:    "false",
+		Index:       m.config.AliasName,
+		DocumentID:  chunkID,
+		Refresh:     "false",
+		Version:     &version,
+		VersionType: "external",
 	}
 	resp, err := req.Do(ctx, m.client)
 	if err != nil {
 		return fmt.Errorf("delete RAG chunk %s from Elasticsearch: %w", chunkID, err)
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusNotFound {
+	if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusConflict {
 		return nil
 	}
 	if resp.IsError() {

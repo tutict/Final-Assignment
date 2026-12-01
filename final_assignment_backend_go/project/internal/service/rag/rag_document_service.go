@@ -154,13 +154,13 @@ func (s *RagDocumentService) DeleteDocumentTree(ctx context.Context, documentID 
 	return counts, nil
 }
 
-func (s *RagDocumentService) removeChunksFromIndex(ctx context.Context, chunkIDs []string) {
+func (s *RagDocumentService) removeChunksFromIndex(ctx context.Context, chunkIDs []domain.RagChunkDeletion) {
 	if s.vectors == nil {
 		return
 	}
 	for _, chunkID := range chunkIDs {
-		if err := s.vectors.DeleteChunk(ctx, chunkID); err != nil {
-			log.Printf("[RAG] failed to delete chunk %s from the index: %v", chunkID, err)
+		if err := s.vectors.DeleteChunk(ctx, chunkID.ID, chunkID.Generation); err != nil {
+			log.Printf("[RAG] failed to delete chunk %s from the index: %v", chunkID.ID, err)
 		}
 	}
 }

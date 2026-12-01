@@ -38,7 +38,7 @@ func TestDeleteChunkRemovesDocumentFromAlias(t *testing.T) {
 		_, _ = w.Write([]byte(`{"result":"deleted"}`))
 	}))
 
-	if err := manager.DeleteChunk(context.Background(), "chunk-1"); err != nil {
+	if err := manager.DeleteChunk(context.Background(), "chunk-1", 2); err != nil {
 		t.Fatalf("DeleteChunk() error = %v", err)
 	}
 	if method != http.MethodDelete {
@@ -55,7 +55,7 @@ func TestDeleteChunkTreatsMissingDocumentAsSuccess(t *testing.T) {
 		_, _ = w.Write([]byte(`{"error":{"type":"document_missing_exception"}}`))
 	}))
 
-	if err := manager.DeleteChunk(context.Background(), "chunk-missing"); err != nil {
+	if err := manager.DeleteChunk(context.Background(), "chunk-missing", 2); err != nil {
 		t.Fatalf("DeleteChunk() error = %v, want nil for a missing document", err)
 	}
 }
@@ -66,7 +66,7 @@ func TestDeleteChunkReportsServerFailure(t *testing.T) {
 		_, _ = w.Write([]byte(`{"error":"boom"}`))
 	}))
 
-	err := manager.DeleteChunk(context.Background(), "chunk-1")
+	err := manager.DeleteChunk(context.Background(), "chunk-1", 2)
 	if err == nil {
 		t.Fatal("expected DeleteChunk() to report the failure")
 	}
@@ -80,7 +80,7 @@ func TestDeleteChunkIgnoresBlankChunkID(t *testing.T) {
 		t.Fatalf("unexpected request for a blank chunk id: %s", r.URL.Path)
 	}))
 
-	if err := manager.DeleteChunk(context.Background(), "  "); err != nil {
+	if err := manager.DeleteChunk(context.Background(), "  ", 2); err != nil {
 		t.Fatalf("DeleteChunk() error = %v", err)
 	}
 }

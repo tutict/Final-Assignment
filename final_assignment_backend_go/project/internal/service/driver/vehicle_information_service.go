@@ -63,13 +63,13 @@ func (s *VehicleService) GetVehicleTypeGlobally(prefix string) []string {
 }
 
 func (s *VehicleService) CreateVehicle(key string, vehicle *domain.VehicleInformation) error {
-	if err := shared.CheckIdempotency(key, "vehicle:create"); err != nil {
-		return err
-	}
-	if strings.TrimSpace(vehicle.PlateColor) == "" {
-		vehicle.PlateColor = "Blue"
-	}
-	return s.DB().Create(vehicle).Error
+	return shared.WithIdempotency(s.DB(), key, "vehicle:create", vehicle, func(tx *gorm.DB) error {
+		if strings.TrimSpace(vehicle.PlateColor) == "" {
+			vehicle.PlateColor = "Blue"
+		}
+		return tx.Create(vehicle).Error
+
+	})
 }
 
 func (s *VehicleService) GetById(id int) (*domain.VehicleInformation, error) {
@@ -120,10 +120,10 @@ func (s *VehicleService) GetByStatus(status string) []domain.VehicleInformation 
 }
 
 func (s *VehicleService) UpdateVehicle(key string, vehicle *domain.VehicleInformation) error {
-	if err := shared.CheckIdempotency(key, "vehicle:update"); err != nil {
-		return err
-	}
-	return s.DB().Save(vehicle).Error
+	return shared.WithIdempotency(s.DB(), key, "vehicle:update", vehicle, func(tx *gorm.DB) error {
+		return tx.Save(vehicle).Error
+
+	})
 }
 
 func (s *VehicleService) DeleteById(id int) error {

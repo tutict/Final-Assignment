@@ -37,37 +37,39 @@ func (s *PaymentRecordService) DB() *gorm.DB { return s.repo.DB() }
 
 // CheckAndInsertIdempotency 幂等检查 + 落库，沿用 Go 后端统一的幂等账本。
 func (s *PaymentRecordService) CheckAndInsertIdempotency(key string, payment *domain.PaymentRecord, operation string) error {
-	fingerprint := reliability.Fingerprint(fmt.Sprintf("%d|%v|%s|%s|%s", payment.FineID, payment.PaymentAmount, payment.PaymentMethod, payment.PayerName, payment.PaymentStatus))
-	if err := reliability.Reserve(s.DB(), key, "PAYMENT_"+strings.ToUpper(operation), "POST", "/api/payments", fingerprint, nil); err != nil {
-		if errors.Is(err, reliability.ErrReplay) {
-			return ErrPaymentDuplicate
-		}
+	fingerprint, err := reliability.PayloadFingerprint(payment)
+	if err != nil {
 		return err
 	}
-	var writeErr error
-	if strings.EqualFold(operation, "create") {
-		writeErr = s.CreatePayment(payment)
-	} else {
-		writeErr = s.UpdatePayment(payment)
+	method, path := "POST", "/api/payments"
+	if !strings.EqualFold(operation, "create") {
+		method = "PUT"
+		path = fmt.Sprintf("/api/payments/%d", payment.PaymentID)
 	}
-	if writeErr != nil {
-		_ = reliability.MarkFailed(s.DB(), strings.TrimSpace(key), writeErr.Error())
-		return writeErr
-	}
-	if payment.PaymentID > 0 {
-		if err := reliability.MarkSuccess(s.DB(), strings.TrimSpace(key), payment.PaymentID); err != nil {
-			return err
-		}
+	err = reliability.Run(s.DB(), key, "PAYMENT_"+strings.ToUpper(operation), method, path, fingerprint, func(tx *gorm.DB) (int64, error) {
+		var err error
 		if strings.EqualFold(operation, "create") {
-			publishAfterCommit(strings.TrimSpace(key), payment)
+			err = createPayment(tx, payment)
+		} else {
+			err = updatePayment(tx, payment)
 		}
-		return nil
+		return payment.PaymentID, err
+	})
+	if errors.Is(err, reliability.ErrReplay) {
+		return ErrPaymentDuplicate
 	}
-	return nil
+	if err == nil && strings.EqualFold(operation, "create") {
+		publishAfterCommit(strings.TrimSpace(key), payment)
+	}
+	return err
 }
 
 // CreatePayment 创建支付记录，缺省补齐支付状态与时间戳。
 func (s *PaymentRecordService) CreatePayment(payment *domain.PaymentRecord) error {
+	return createPayment(s.DB(), payment)
+}
+
+func createPayment(db *gorm.DB, payment *domain.PaymentRecord) error {
 	if payment == nil {
 		return errors.New("payment record must not be null")
 	}
@@ -87,7 +89,7 @@ func (s *PaymentRecordService) CreatePayment(payment *domain.PaymentRecord) erro
 	if strings.TrimSpace(payment.PaymentStatus) == "" {
 		payment.PaymentStatus = "Pending"
 	}
-	query := reliability.Ledger(s.DB())
+	query := reliability.Ledger(db)
 	var omitted []string
 	if strings.TrimSpace(payment.TransactionID) == "" {
 		omitted = append(omitted, "TransactionID")
@@ -103,10 +105,14 @@ func (s *PaymentRecordService) CreatePayment(payment *domain.PaymentRecord) erro
 
 // UpdatePayment 按主键乐观锁更新（对齐 MyBatis-Plus @Version 行为）。
 func (s *PaymentRecordService) UpdatePayment(payment *domain.PaymentRecord) error {
+	return updatePayment(s.DB(), payment)
+}
+
+func updatePayment(db *gorm.DB, payment *domain.PaymentRecord) error {
 	if payment == nil || payment.PaymentID <= 0 {
 		return errors.New("payment ID must be greater than zero")
 	}
-	query := reliability.Ledger(s.DB()).Model(&domain.PaymentRecord{}).
+	query := reliability.Ledger(db).Model(&domain.PaymentRecord{}).
 		Where("payment_id = ?", payment.PaymentID)
 	if payment.Version != nil {
 		query = query.Where("version = ?", *payment.Version)
@@ -143,7 +149,7 @@ func (s *PaymentRecordService) UpdatePayment(payment *domain.PaymentRecord) erro
 		return result.Error
 	}
 	if result.RowsAffected == 0 {
-		if _, err := s.FindByID(payment.PaymentID); err != nil {
+		if _, err := findPayment(db, payment.PaymentID); err != nil {
 			return ErrPaymentNotFound
 		}
 		if payment.Version == nil {
@@ -155,44 +161,58 @@ func (s *PaymentRecordService) UpdatePayment(payment *domain.PaymentRecord) erro
 }
 
 // UpdatePaymentStatus 按状态机目标状态更新支付状态，带乐观锁守卫。
-func (s *PaymentRecordService) UpdatePaymentStatus(paymentID int64, status string, idempotencyKey string) (*domain.PaymentRecord, error) {
-	if err := reliability.Reserve(s.DB(), idempotencyKey, "PAYMENT_STATUS", "PUT", "/api/payments/status", reliability.Fingerprint(fmt.Sprintf("status|%d|%s", paymentID, status)), &paymentID); err != nil {
-		if errors.Is(err, reliability.ErrReplay) {
-			return nil, ErrPaymentDuplicate
+func (s *PaymentRecordService) UpdatePaymentStatus(paymentID int64, status string, key string) (*domain.PaymentRecord, error) {
+	var payment *domain.PaymentRecord
+	err := reliability.Run(s.DB(), key, "PAYMENT_STATUS", "PUT", fmt.Sprintf("/api/payments/%d/status", paymentID), reliability.Fingerprint(fmt.Sprintf("status|%d|%s", paymentID, status)), func(tx *gorm.DB) (int64, error) {
+		var err error
+		payment, err = findPayment(tx, paymentID)
+		if err != nil {
+			return 0, err
 		}
+		return paymentID, s.UpdatePaymentStatusTx(tx, payment, status)
+	})
+	if errors.Is(err, reliability.ErrReplay) {
+		return nil, ErrPaymentDuplicate
+	}
+	if err != nil {
 		return nil, err
 	}
-	if err := s.UpdatePaymentStatusFields(paymentID, status); err != nil {
-		return nil, err
-	}
-	return s.FindByID(paymentID)
+	return payment, nil
 }
 
 // UpdatePaymentStatusFields 仅执行状态字段的乐观锁更新（工作流复用）。
 func (s *PaymentRecordService) UpdatePaymentStatusFields(paymentID int64, status string) error {
 	db := reliability.Ledger(s.DB())
-	existing, err := findPayment(db, paymentID)
+	payment, err := findPayment(db, paymentID)
 	if err != nil {
 		return err
 	}
-	if status != "" && existing.PaymentStatus == status {
+	return s.UpdatePaymentStatusTx(db, payment, status)
+}
+
+func (s *PaymentRecordService) UpdatePaymentStatusTx(db *gorm.DB, payment *domain.PaymentRecord, status string) error {
+	if status != "" && payment.PaymentStatus == status {
 		return ErrPaymentOptimisticLock
 	}
+	current := recordedVersion(payment.Version)
 	now := time.Now()
-	current := recordedVersion(existing.Version)
-	result := db.Model(&domain.PaymentRecord{}).
-		Where("payment_id = ? AND version = ?", paymentID, current).
-		Updates(map[string]any{
-			"payment_status": status,
-			"updated_at":     now,
-			"version":        current + 1,
-		})
+	query := db.Model(&domain.PaymentRecord{}).Where("payment_id = ? AND payment_status = ?", payment.PaymentID, payment.PaymentStatus)
+	if payment.Version == nil {
+		query = query.Where("version IS NULL")
+	} else {
+		query = query.Where("version = ?", current)
+	}
+	result := query.Updates(map[string]any{"payment_status": status, "version": current + 1, "updated_at": now})
 	if result.Error != nil {
 		return result.Error
 	}
-	if result.RowsAffected == 0 {
+	if result.RowsAffected != 1 {
 		return ErrPaymentOptimisticLock
 	}
+	version := current + 1
+	payment.Version = &version
+	payment.PaymentStatus = status
+	payment.UpdatedAt = &now
 	return nil
 }
 

@@ -4,7 +4,6 @@ import (
 	"errors"
 	"final_assignment_backend_go/project/internal/reliability"
 	"final_assignment_backend_go/project/internal/service/shared"
-	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -32,62 +31,76 @@ func (s *AppealManagementService) DB() *gorm.DB {
 }
 
 func (s *AppealManagementService) CheckAndInsertIdempotency(key string, appeal *domain.AppealManagement, operation string) (*domain.AppealManagement, error) {
-	driverID := 0
-	if appeal.DriverID != nil {
-		driverID = *appeal.DriverID
+	fingerprint, err := reliability.PayloadFingerprint(appeal)
+	if err != nil {
+		return nil, err
 	}
-	fingerprint := reliability.Fingerprint(fmt.Sprintf("%d|%d|%s|%s|%s", appeal.OffenseID, driverID, appeal.AppellantName, appeal.AppealReason, appeal.ProcessStatus))
 	method, url := "POST", "/api/appeals"
 	if !strings.EqualFold(operation, "create") {
 		method = "PUT"
 		url = "/api/appeals/" + strconv.Itoa(appeal.AppealID)
 	}
-	if err := reliability.Reserve(s.DB(), key, "APPEAL_"+strings.ToUpper(operation), method, url, fingerprint, nil); err != nil {
+	err = reliability.Run(s.DB(), key, "APPEAL_"+strings.ToUpper(operation), method, url, fingerprint, func(tx *gorm.DB) (int64, error) {
+		switch strings.ToLower(operation) {
+		case "create":
+			if appeal.AppealTime.IsZero() {
+				appeal.AppealTime = time.Now()
+			}
+			if strings.TrimSpace(appeal.AppealNumber) == "" {
+				appeal.AppealNumber = "AP" + time.Now().Format("20060102150405")
+			}
+			if strings.TrimSpace(appeal.AppealType) == "" {
+				appeal.AppealType = "Other"
+			}
+			if strings.TrimSpace(appeal.ProcessStatus) == "" {
+				appeal.ProcessStatus = "Unprocessed"
+			}
+			if strings.TrimSpace(appeal.AcceptanceStatus) == "" {
+				appeal.AcceptanceStatus = "Pending"
+			}
+			if err := validateAppealStatus("", appeal.ProcessStatus); err != nil {
+				return 0, err
+			}
+			db := tx
+			insert := db
+			if strings.TrimSpace(appeal.EvidenceURLs) == "" {
+				insert = insert.Omit("EvidenceURLs")
+			}
+			err := insert.Create(appeal).Error
+			return int64(appeal.AppealID), err
+		case "update":
+			var existing domain.AppealManagement
+			db := tx
+			if err := db.Where("appeal_id = ?", appeal.AppealID).First(&existing).Error; err != nil {
+				return 0, err
+			}
+			if strings.TrimSpace(appeal.ProcessStatus) == "" {
+				appeal.ProcessStatus = existing.ProcessStatus
+			}
+			if err := validateAppealStatus(existing.ProcessStatus, appeal.ProcessStatus); err != nil {
+				return 0, err
+			}
+			query := db.Model(&domain.AppealManagement{}).Where("appeal_id = ? AND process_status = ?", appeal.AppealID, existing.ProcessStatus)
+			if existing.UpdatedAt != nil {
+				query = query.Where("updated_at = ?", *existing.UpdatedAt)
+			}
+			result := query.Select("*").Updates(appeal)
+			if result.Error != nil {
+				return 0, result.Error
+			}
+			if result.RowsAffected != 1 {
+				return 0, reliability.ErrMutationConflict
+			}
+			return int64(appeal.AppealID), nil
+		default:
+			return 0, errors.New("unsupported appeal operation")
+		}
+
+	})
+	if err != nil {
 		return nil, err
 	}
-	switch strings.ToLower(operation) {
-	case "create":
-		if appeal.AppealTime.IsZero() {
-			appeal.AppealTime = time.Now()
-		}
-		if strings.TrimSpace(appeal.AppealNumber) == "" {
-			appeal.AppealNumber = "AP" + time.Now().Format("20060102150405")
-		}
-		if strings.TrimSpace(appeal.AppealType) == "" {
-			appeal.AppealType = "Other"
-		}
-		if strings.TrimSpace(appeal.ProcessStatus) == "" {
-			appeal.ProcessStatus = "Unprocessed"
-		}
-		if strings.TrimSpace(appeal.AcceptanceStatus) == "" {
-			appeal.AcceptanceStatus = "Pending"
-		}
-		if err := validateAppealStatus("", appeal.ProcessStatus); err != nil {
-			return nil, err
-		}
-		db := reliability.Ledger(s.DB())
-		insert := db
-		if strings.TrimSpace(appeal.EvidenceURLs) == "" {
-			insert = insert.Omit("EvidenceURLs")
-		}
-		err := insert.Create(appeal).Error
-		return appeal, reliability.Finish(db, key, int64(appeal.AppealID), err)
-	case "update":
-		var existing domain.AppealManagement
-		db := reliability.Ledger(s.DB())
-		if err := db.Where("appeal_id = ?", appeal.AppealID).First(&existing).Error; err != nil {
-			return nil, err
-		}
-		if strings.TrimSpace(appeal.ProcessStatus) == "" {
-			appeal.ProcessStatus = existing.ProcessStatus
-		}
-		if err := validateAppealStatus(existing.ProcessStatus, appeal.ProcessStatus); err != nil {
-			return nil, err
-		}
-		return appeal, reliability.Finish(db, key, int64(appeal.AppealID), db.Save(appeal).Error)
-	default:
-		return nil, errors.New("unsupported appeal operation")
-	}
+	return appeal, nil
 }
 
 func (s *AppealManagementService) GetAppealByID(id uint) (*domain.AppealManagement, error) {
@@ -240,20 +253,24 @@ func (s *AppealManagementService) CreateAppealReview(appealID int, key string, r
 		return nil, errors.New("reviewLevel, reviewer, and reviewResult are required")
 	}
 	review.AppealID = appealID
-	if review.ReviewTime.IsZero() {
-		review.ReviewTime = time.Now()
-	}
-	fingerprint := reliability.Fingerprint(fmt.Sprintf("%d|%s|%s|%s|%s", appealID, review.ReviewLevel, review.Reviewer, review.ReviewResult, review.ReviewOpinion))
-	if err := reliability.Reserve(s.DB(), key, "APPEAL_REVIEW_CREATE", "POST", "/api/appeals/"+strconv.Itoa(appealID)+"/reviews", fingerprint, nil); err != nil {
+	fingerprint, err := reliability.PayloadFingerprint(review)
+	if err != nil {
 		return nil, err
 	}
-	db := reliability.Ledger(s.DB())
-	insert := db
-	if strings.TrimSpace(review.SuggestedAction) == "" {
-		insert = insert.Omit("SuggestedAction")
-	}
-	writeErr := insert.Create(review).Error
-	if err := reliability.Finish(db, key, int64(review.ReviewID), writeErr); err != nil {
+	err = reliability.Run(s.DB(), key, "APPEAL_REVIEW_CREATE", "POST", "/api/appeals/"+strconv.Itoa(appealID)+"/reviews", fingerprint, func(tx *gorm.DB) (int64, error) {
+		if review.ReviewTime.IsZero() {
+			review.ReviewTime = time.Now()
+		}
+		db := tx
+		insert := db
+		if strings.TrimSpace(review.SuggestedAction) == "" {
+			insert = insert.Omit("SuggestedAction")
+		}
+		writeErr := insert.Create(review).Error
+		return int64(review.ReviewID), writeErr
+
+	})
+	if err != nil {
 		return nil, err
 	}
 	return review, nil

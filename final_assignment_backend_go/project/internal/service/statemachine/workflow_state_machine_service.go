@@ -186,90 +186,106 @@ func knownEvent(transitions []stateTransition, event string) bool {
 
 // TriggerOffenseEvent 触发违法记录状态事件并持久化新状态。
 func (s *WorkflowService) TriggerOffenseEvent(offenseID int64, event string) (*domain.OffenseInformation, error) {
-	offense, err := s.offenses.GetOffenseByID(int(offenseID))
+	var item *domain.OffenseInformation
+	err := s.db.Transaction(func(tx *gorm.DB) error {
+		var err error
+		item, err = s.offenses.WithDB(tx).GetOffenseByID(int(offenseID))
+		if err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return ErrWorkflowRecordNotFound
+			}
+			return err
+		}
+		next, ok := transitionState(offenseTransitions, ResolveOffenseState(item.ProcessStatus), event)
+		if !ok {
+			return ErrWorkflowTransitionRejected
+		}
+		query := tx.Model(&domain.OffenseInformation{}).Where("offense_id = ? AND process_status = ?", offenseID, item.ProcessStatus)
+		if item.UpdatedAt != nil {
+			query = query.Where("updated_at = ?", *item.UpdatedAt)
+		}
+		result := query.Update("process_status", next)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 1 {
+			return ErrWorkflowTransitionRejected
+		}
+		item.ProcessStatus = next
+		return nil
+	})
 	if err != nil {
-		return nil, ErrWorkflowRecordNotFound
+		return nil, err
 	}
-	current := ResolveOffenseState(offense.ProcessStatus)
-	next, ok := transitionState(offenseTransitions, current, event)
-	if !ok {
-		return nil, ErrWorkflowTransitionRejected
-	}
-	result := s.db.Model(&domain.OffenseInformation{}).
-		Where("offense_id = ?", offenseID).
-		Update("process_status", next)
-	if result.Error != nil {
-		return nil, result.Error
-	}
-	offense.ProcessStatus = next
-	return offense, nil
+	return item, nil
 }
 
 // TriggerPaymentEvent 触发支付状态事件并按乐观锁持久化新状态。
-func (s *WorkflowService) TriggerPaymentEvent(paymentID int64, event string, idempotencyKey string) (*domain.PaymentRecord, error) {
-	db := reliability.Ledger(s.db)
+func (s *WorkflowService) TriggerPaymentEvent(paymentID int64, event, key string) (*domain.PaymentRecord, error) {
+	event = strings.ToUpper(strings.TrimSpace(event))
 	var payment domain.PaymentRecord
-	if err := db.Where("payment_id = ?", paymentID).First(&payment).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, ErrWorkflowRecordNotFound
+	err := reliability.Run(s.db, key, "PAYMENT_STATUS", "POST", fmt.Sprintf("/api/workflow/payments/%d/events/%s", paymentID, event), reliability.Fingerprint(fmt.Sprintf("%d|%s", paymentID, event)), func(tx *gorm.DB) (int64, error) {
+		if err := tx.Where("payment_id = ?", paymentID).First(&payment).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return 0, ErrWorkflowRecordNotFound
+			}
+			return 0, err
 		}
+		next, ok := transitionState(paymentTransitions, ResolvePaymentState(payment.PaymentStatus), event)
+		if !ok {
+			return 0, ErrWorkflowTransitionRejected
+		}
+		return paymentID, s.payments.UpdatePaymentStatusTx(tx, &payment, next)
+	})
+	if err != nil {
 		return nil, err
 	}
-	fingerprint := reliability.Fingerprint(fmt.Sprintf("%d|%s", paymentID, event))
-	if err := reliability.Reserve(db, idempotencyKey, "PAYMENT_STATUS", "POST", fmt.Sprintf("/api/workflow/payments/%d/events/%s", paymentID, event), fingerprint, &paymentID); err != nil {
-		return nil, err
-	}
-	current := ResolvePaymentState(payment.PaymentStatus)
-	next, ok := transitionState(paymentTransitions, current, event)
-	if !ok {
-		_ = reliability.MarkFailed(db, idempotencyKey, ErrWorkflowTransitionRejected.Error())
-		return nil, ErrWorkflowTransitionRejected
-	}
-	if err := s.payments.UpdatePaymentStatusFields(paymentID, next); err != nil {
-		_ = reliability.MarkFailed(db, idempotencyKey, err.Error())
-		return nil, err
-	}
-	if err := reliability.MarkSuccess(db, idempotencyKey, paymentID); err != nil {
-		return nil, err
-	}
-	payment.PaymentStatus = next
 	return &payment, nil
 }
 
 // TriggerAppealEvent 触发申诉状态事件并持久化新状态。
-func (s *WorkflowService) TriggerAppealEvent(appealID int64, event string, idempotencyKey string, reason string) (*domain.AppealManagement, error) {
-	db := reliability.Ledger(s.db)
+func (s *WorkflowService) TriggerAppealEvent(appealID int64, event, key, reason string) (*domain.AppealManagement, error) {
+	event = strings.ToUpper(strings.TrimSpace(event))
+	reason = strings.TrimSpace(reason)
 	var appeal domain.AppealManagement
-	if err := db.Where("appeal_id = ?", appealID).First(&appeal).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, ErrWorkflowRecordNotFound
+	fp, err := reliability.PayloadFingerprint(struct {
+		ID            int64
+		Event, Reason string
+	}{appealID, event, reason})
+	if err != nil {
+		return nil, err
+	}
+	err = reliability.Run(s.db, key, "APPEAL_STATUS", "POST", fmt.Sprintf("/api/workflow/appeals/%d/events/%s", appealID, event), fp, func(tx *gorm.DB) (int64, error) {
+		if err := tx.Where("appeal_id = ?", appealID).First(&appeal).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return 0, ErrWorkflowRecordNotFound
+			}
+			return 0, err
 		}
+		next, ok := transitionState(appealTransitions, ResolveAppealState(appeal.ProcessStatus), event)
+		if !ok {
+			return 0, ErrWorkflowTransitionRejected
+		}
+		updates := appealStatusUpdates(next, reason)
+		query := tx.Model(&domain.AppealManagement{}).Where("appeal_id = ? AND process_status = ?", appealID, appeal.ProcessStatus)
+		if appeal.UpdatedAt != nil {
+			query = query.Where("updated_at = ?", *appeal.UpdatedAt)
+		}
+		result := query.Updates(updates)
+		if result.Error != nil {
+			return 0, result.Error
+		}
+		if result.RowsAffected != 1 {
+			return 0, ErrWorkflowTransitionRejected
+		}
+		appeal.ProcessStatus = next
+		if value, ok := updates["rejection_reason"].(string); ok {
+			appeal.RejectionReason = value
+		}
+		return appealID, nil
+	})
+	if err != nil {
 		return nil, err
-	}
-	fingerprint := reliability.Fingerprint(fmt.Sprintf("%d|%s", appealID, event))
-	if err := reliability.Reserve(db, idempotencyKey, "APPEAL_STATUS", "POST", fmt.Sprintf("/api/workflow/appeals/%d/events/%s", appealID, event), fingerprint, &appealID); err != nil {
-		return nil, err
-	}
-	current := ResolveAppealState(appeal.ProcessStatus)
-	next, ok := transitionState(appealTransitions, current, event)
-	if !ok {
-		_ = reliability.MarkFailed(db, idempotencyKey, ErrWorkflowTransitionRejected.Error())
-		return nil, ErrWorkflowTransitionRejected
-	}
-	updates := appealStatusUpdates(next, reason)
-	result := db.Model(&domain.AppealManagement{}).
-		Where("appeal_id = ?", appealID).
-		Updates(updates)
-	if result.Error != nil {
-		_ = reliability.MarkFailed(db, idempotencyKey, result.Error.Error())
-		return nil, result.Error
-	}
-	if err := reliability.MarkSuccess(db, idempotencyKey, appealID); err != nil {
-		return nil, err
-	}
-	appeal.ProcessStatus = next
-	if rejectionReason, ok := updates["rejection_reason"].(string); ok {
-		appeal.RejectionReason = rejectionReason
 	}
 	return &appeal, nil
 }

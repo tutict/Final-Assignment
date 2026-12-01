@@ -2,6 +2,8 @@ package handler
 
 import (
 	"encoding/json"
+	"errors"
+	"final_assignment_backend_go/project/internal/reliability"
 	"io"
 	"log"
 	"net/http"
@@ -64,7 +66,7 @@ func (c *DriverInformationController) CreateDriver(ctx *gin.Context) {
 	}
 
 	if err := c.driverService.CheckAndInsertIdempotency(idempotencyKey, &driver, "create"); err != nil {
-		if err.Error() == "Duplicate request" {
+		if errors.Is(err, reliability.ErrReplay) || errors.Is(err, reliability.ErrConflict) || errors.Is(err, reliability.ErrInProgress) {
 			ctx.JSON(http.StatusConflict, gin.H{"error": "duplicate request"})
 			return
 		}
@@ -120,7 +122,7 @@ func (c *DriverInformationController) UpdateDriver(ctx *gin.Context) {
 
 	updated.DriverID = id
 	if err := c.driverService.CheckAndInsertIdempotency(idempotencyKey, &updated, "update"); err != nil {
-		if err.Error() == "Duplicate request" {
+		if errors.Is(err, reliability.ErrReplay) || errors.Is(err, reliability.ErrConflict) || errors.Is(err, reliability.ErrInProgress) {
 			ctx.JSON(http.StatusConflict, gin.H{"error": "duplicate request"})
 			return
 		}
@@ -131,7 +133,6 @@ func (c *DriverInformationController) UpdateDriver(ctx *gin.Context) {
 	c.updateUserModifiedTime(id)
 	ctx.JSON(http.StatusOK, apiOK(updated))
 }
-
 
 func readDriverField(ctx *gin.Context, keys ...string) (string, error) {
 	raw, err := io.ReadAll(ctx.Request.Body)
@@ -191,7 +192,7 @@ func (c *DriverInformationController) UpdateDriverName(ctx *gin.Context) {
 	driver.Name = name
 
 	if err := c.driverService.CheckAndInsertIdempotency(idempotencyKey, driver, "update"); err != nil {
-		if err.Error() == "Duplicate request" {
+		if errors.Is(err, reliability.ErrReplay) || errors.Is(err, reliability.ErrConflict) || errors.Is(err, reliability.ErrInProgress) {
 			ctx.JSON(http.StatusConflict, gin.H{"error": "duplicate request"})
 			return
 		}
@@ -229,7 +230,7 @@ func (c *DriverInformationController) UpdateDriverContactNumber(ctx *gin.Context
 	driver.ContactNumber = contactNumber
 
 	if err := c.driverService.CheckAndInsertIdempotency(idempotencyKey, driver, "update"); err != nil {
-		if err.Error() == "Duplicate request" {
+		if errors.Is(err, reliability.ErrReplay) || errors.Is(err, reliability.ErrConflict) || errors.Is(err, reliability.ErrInProgress) {
 			ctx.JSON(http.StatusConflict, gin.H{"error": "duplicate request"})
 			return
 		}
@@ -267,7 +268,7 @@ func (c *DriverInformationController) UpdateDriverIdCardNumber(ctx *gin.Context)
 	driver.IDCardNumber = idCardNumber
 
 	if err := c.driverService.CheckAndInsertIdempotency(idempotencyKey, driver, "update"); err != nil {
-		if err.Error() == "Duplicate request" {
+		if errors.Is(err, reliability.ErrReplay) || errors.Is(err, reliability.ErrConflict) || errors.Is(err, reliability.ErrInProgress) {
 			ctx.JSON(http.StatusConflict, gin.H{"error": "duplicate request"})
 			return
 		}

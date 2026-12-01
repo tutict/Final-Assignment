@@ -43,6 +43,16 @@ type UserProfileProvider interface {
 type PaymentRecordController struct {
 	Service  PaymentService
 	Profiles UserProfileProvider
+	Fines    PaymentFineSource
+}
+
+type PaymentFineSource interface {
+	GetFineByID(string) (*domain.FineInformation, error)
+}
+
+func (c *PaymentRecordController) WithFines(source PaymentFineSource) *PaymentRecordController {
+	c.Fines = source
+	return c
 }
 
 func NewPaymentRecordController(payments PaymentService, profiles UserProfileProvider) *PaymentRecordController {
@@ -52,24 +62,31 @@ func NewPaymentRecordController(payments PaymentService, profiles UserProfilePro
 // RegisterRoutes 注册 /api/payments 路由。
 func (c *PaymentRecordController) RegisterRoutes(group *gin.RouterGroup) {
 	api := group.Group("/payments")
+	finance := api.Group("", func(c *gin.Context) {
+		if !RequireUnscoped(c, ResourcePayments) {
+			c.Abort()
+			return
+		}
+		c.Next()
+	})
 
-	api.POST("", c.createPayment)
-	api.GET("", c.listPayments)
-	api.GET("/fine/:fineId", c.findByFine)
+	finance.POST("", c.createPayment)
+	finance.GET("", c.listPayments)
+	finance.GET("/fine/:fineId", c.findByFine)
 	api.GET("/driver/:driverId", c.findByDriver)
 	api.POST("/driver/:driverId", c.createDriverPayment)
-	api.GET("/search/payer", c.searchByPayer)
-	api.GET("/search/status", c.searchByStatus)
-	api.GET("/search/transaction", c.searchByTransaction)
-	api.GET("/search/payment-number", c.searchByPaymentNumber)
-	api.GET("/search/payer-name", c.searchByPayerName)
-	api.GET("/search/payment-method", c.searchByPaymentMethod)
-	api.GET("/search/payment-channel", c.searchByPaymentChannel)
-	api.GET("/search/time-range", c.searchByTimeRange)
-	api.PUT("/:paymentId/status/:state", c.updatePaymentStatus)
-	api.PUT("/:paymentId", c.updatePayment)
-	api.DELETE("/:paymentId", c.deletePayment)
-	api.GET("/:paymentId", c.getPayment)
+	finance.GET("/search/payer", c.searchByPayer)
+	finance.GET("/search/status", c.searchByStatus)
+	finance.GET("/search/transaction", c.searchByTransaction)
+	finance.GET("/search/payment-number", c.searchByPaymentNumber)
+	finance.GET("/search/payer-name", c.searchByPayerName)
+	finance.GET("/search/payment-method", c.searchByPaymentMethod)
+	finance.GET("/search/payment-channel", c.searchByPaymentChannel)
+	finance.GET("/search/time-range", c.searchByTimeRange)
+	finance.PUT("/:paymentId/status/:state", c.updatePaymentStatus)
+	finance.PUT("/:paymentId", c.updatePayment)
+	finance.DELETE("/:paymentId", c.deletePayment)
+	finance.GET("/:paymentId", c.getPayment)
 }
 
 // POST /api/payments
@@ -215,6 +232,19 @@ func (c *PaymentRecordController) createDriverPayment(ctx *gin.Context) {
 		return
 	}
 	payment.DriverID = &driverID
+	if c.Fines == nil {
+		ctx.JSON(http.StatusServiceUnavailable, apiError("DEPENDENCY_TIMEOUT", "fine ownership service unavailable"))
+		return
+	}
+	fine, err := c.Fines.GetFineByID(strconv.FormatInt(payment.FineID, 10))
+	if err != nil {
+		ctx.JSON(http.StatusServiceUnavailable, apiError("DEPENDENCY_TIMEOUT", "fine ownership lookup failed"))
+		return
+	}
+	if fine == nil || fine.DriverID == nil || int64(*fine.DriverID) != driverID {
+		ctx.JSON(http.StatusForbidden, apiError("FORBIDDEN", "fine does not belong to driver"))
+		return
+	}
 	idempotencyKey, ok := requireIdempotencyKey(ctx)
 	if !ok {
 		return
@@ -327,6 +357,9 @@ func (c *PaymentRecordController) canAccessDriver(ctx *gin.Context, driverID int
 		return true
 	}
 	if !memberOfRole(ctx, "USER") {
+		return false
+	}
+	if c.Profiles == nil {
 		return false
 	}
 	profile, err := c.Profiles.GetCurrentUserProfile(ctx.GetString("username"))

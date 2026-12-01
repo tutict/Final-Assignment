@@ -46,6 +46,10 @@ func (r *RefreshTokenRepo) Update(t *domain.RefreshToken) error {
 	return r.db.Save(t).Error
 }
 
+func (r *RefreshTokenRepo) BackfillDigest(id int64, digest string) error {
+	return r.db.Model(&domain.RefreshToken{}).Where("id = ? AND lookup_digest IS NULL AND revoked = ?", id, false).Update("lookup_digest", digest).Error
+}
+
 // RevokeByID 用乐观锁（id + revoked=false）撤销指定记录，返回受影响行数。
 func (r *RefreshTokenRepo) RevokeByID(id int64) (int64, error) {
 	result := r.db.Model(&domain.RefreshToken{}).
@@ -57,7 +61,7 @@ func (r *RefreshTokenRepo) RevokeByID(id int64) (int64, error) {
 // RevokeByIDTx 在指定事务内用乐观锁撤销指定记录，返回受影响行数。
 func (r *RefreshTokenRepo) RevokeByIDTx(tx *gorm.DB, id int64) (int64, error) {
 	result := tx.Model(&domain.RefreshToken{}).
-		Where("id = ? AND revoked = ?", id, false).
+		Where("id = ? AND revoked = ? AND expires_at > ?", id, false, gorm.Expr("NOW()")).
 		Update("revoked", true)
 	return result.RowsAffected, result.Error
 }

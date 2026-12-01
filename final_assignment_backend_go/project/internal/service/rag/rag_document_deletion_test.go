@@ -26,7 +26,7 @@ func newMemoryRagTreeDeletionStore(
 func (s *memoryRagTreeDeletionStore) DeleteDocumentTree(
 	ctx context.Context,
 	documentID string,
-) ([]string, map[string]int64, error) {
+) ([]domain.RagChunkDeletion, map[string]int64, error) {
 	if s.failure != nil {
 		return nil, nil, s.failure
 	}
@@ -34,10 +34,10 @@ func (s *memoryRagTreeDeletionStore) DeleteDocumentTree(
 	if err != nil {
 		return nil, nil, err
 	}
-	chunkIDs := make([]string, 0, len(chunks))
+	chunkIDs := make([]domain.RagChunkDeletion, 0, len(chunks))
 	var deletedTasks int64
 	for _, chunk := range chunks {
-		chunkIDs = append(chunkIDs, chunk.ID)
+		chunkIDs = append(chunkIDs, domain.RagChunkDeletion{ID: chunk.ID, Generation: chunk.ProcessingGeneration + 1})
 		for id, task := range s.tasks.items {
 			if task.ChunkID == chunk.ID {
 				delete(s.tasks.items, id)
@@ -69,7 +69,7 @@ type memoryRagVectorDeleter struct {
 	failure error
 }
 
-func (d *memoryRagVectorDeleter) DeleteChunk(_ context.Context, chunkID string) error {
+func (d *memoryRagVectorDeleter) DeleteChunk(_ context.Context, chunkID string, generation int64) error {
 	if d.failure != nil {
 		return d.failure
 	}
@@ -103,11 +103,11 @@ func TestRagDocumentServiceDeletesIndexDocumentsWithDocument(t *testing.T) {
 			t.Fatalf("save chunk: %v", err)
 		}
 		if err := tasks.Save(ctx, &domain.RagEmbeddingTask{
-			ID:         "task-" + chunkID,
-			ChunkID:    chunkID,
-			Status:     domain.RagEmbeddingTaskStatusSucceeded,
-			CreatedAt:  now,
-			UpdatedAt:  now,
+			ID:        "task-" + chunkID,
+			ChunkID:   chunkID,
+			Status:    domain.RagEmbeddingTaskStatusSucceeded,
+			CreatedAt: now,
+			UpdatedAt: now,
 		}); err != nil {
 			t.Fatalf("save task: %v", err)
 		}

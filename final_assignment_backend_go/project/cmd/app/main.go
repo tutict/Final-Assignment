@@ -49,6 +49,7 @@ func newRouter() *gin.Engine {
 	router.Use(
 		gin.LoggerWithConfig(gin.LoggerConfig{SkipQueryString: true}),
 		gin.Recovery(),
+		handler.RequestBodyLimit(1024*1024, 9*1024*1024),
 	)
 	return router
 }
@@ -243,10 +244,7 @@ func main() {
 	appapi.RegisterHTTP(router, db, userService, authService, ragRuntime)
 
 	// 创建 HTTP 服务器
-	server := &http.Server{
-		Addr:    ":" + envOrDefault("PORT", "8080"),
-		Handler: router,
-	}
+	server := newHTTPServer(":"+envOrDefault("PORT", "8080"), router, aiChatConfig.ServerReadTimeout)
 	listener, err := net.Listen("tcp", server.Addr)
 	if err != nil {
 		log.Fatalf("Server failed to start: %v", err)

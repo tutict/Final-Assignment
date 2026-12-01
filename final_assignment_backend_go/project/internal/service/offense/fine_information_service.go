@@ -32,51 +32,50 @@ func (s *FineInformationService) CheckAndInsertIdempotency(key string, fine *dom
 	if strings.EqualFold(operation, "create") && (fine == nil || fine.OffenseID <= 0) {
 		return fmt.Errorf("请选择关联的违法记录")
 	}
-	driverID := 0
-	if fine.DriverID != nil {
-		driverID = *fine.DriverID
+	fingerprint, err := reliability.PayloadFingerprint(fine)
+	if err != nil {
+		return err
 	}
-	fingerprint := reliability.Fingerprint(fmt.Sprintf("%d|%d|%v|%s", fine.OffenseID, driverID, fine.FineAmount, fine.PaymentStatus))
 	method, url := "POST", "/api/fines"
 	if !strings.EqualFold(operation, "create") {
 		method = "PUT"
 		url = "/api/fines/" + strconv.Itoa(fine.FineID)
 	}
-	if err := reliability.Reserve(s.DB(), key, "FINE_"+strings.ToUpper(operation), method, url, fingerprint, nil); err != nil {
-		return err
-	}
-	if strings.EqualFold(operation, "create") {
-		if fine.FineDate == nil {
-			fine.FineDate = shared.TimePtr(time.Now())
-		}
-		if strings.TrimSpace(fine.FineNumber) == "" {
-			fine.FineNumber = "FN" + time.Now().Format("20060102150405")
-		}
-		if strings.TrimSpace(fine.PaymentStatus) == "" {
-			if strings.TrimSpace(fine.Status) != "" {
-				fine.PaymentStatus = fine.Status
-			} else {
-				fine.PaymentStatus = "Unpaid"
+	return reliability.Run(s.DB(), key, "FINE_"+strings.ToUpper(operation), method, url, fingerprint, func(tx *gorm.DB) (int64, error) {
+		if strings.EqualFold(operation, "create") {
+			if fine.FineDate == nil {
+				fine.FineDate = shared.TimePtr(time.Now())
 			}
+			if strings.TrimSpace(fine.FineNumber) == "" {
+				fine.FineNumber = "FN" + time.Now().Format("20060102150405")
+			}
+			if strings.TrimSpace(fine.PaymentStatus) == "" {
+				if strings.TrimSpace(fine.Status) != "" {
+					fine.PaymentStatus = fine.Status
+				} else {
+					fine.PaymentStatus = "Unpaid"
+				}
+			}
+			if strings.TrimSpace(fine.IssuingAuthority) == "" {
+				fine.IssuingAuthority = "系统"
+			}
+			if strings.TrimSpace(fine.Handler) == "" {
+				fine.Handler = "system"
+			}
+			if fine.TotalAmount == 0 {
+				fine.TotalAmount = fine.FineAmount + fine.LateFee
+			}
+			if fine.UnpaidAmount == 0 && fine.PaymentStatus != "Paid" {
+				fine.UnpaidAmount = fine.TotalAmount
+			}
+			db := tx
+			err := db.Create(fine).Error
+			return int64(fine.FineID), err
 		}
-		if strings.TrimSpace(fine.IssuingAuthority) == "" {
-			fine.IssuingAuthority = "系统"
-		}
-		if strings.TrimSpace(fine.Handler) == "" {
-			fine.Handler = "system"
-		}
-		if fine.TotalAmount == 0 {
-			fine.TotalAmount = fine.FineAmount + fine.LateFee
-		}
-		if fine.UnpaidAmount == 0 && fine.PaymentStatus != "Paid" {
-			fine.UnpaidAmount = fine.TotalAmount
-		}
-		db := reliability.Ledger(s.DB())
-		err := db.Create(fine).Error
-		return reliability.Finish(db, key, int64(fine.FineID), err)
-	}
-	db := reliability.Ledger(s.DB())
-	return reliability.Finish(db, key, int64(fine.FineID), db.Save(fine).Error)
+		db := tx
+		return int64(fine.FineID), db.Save(fine).Error
+
+	})
 }
 
 func (s *FineInformationService) GetFineByID(id string) (*domain.FineInformation, error) {

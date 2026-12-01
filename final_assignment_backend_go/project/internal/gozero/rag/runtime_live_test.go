@@ -124,7 +124,7 @@ func startLiveElasticsearch(t *testing.T, ctx context.Context) (*elasticsearch.E
 	t.Helper()
 	container, err := elasticsearch.Run(
 		ctx,
-		"docker.elastic.co/elasticsearch/elasticsearch:8.12.2",
+		"docker.elastic.co/elasticsearch/elasticsearch:8.11.0",
 		testcontainers.WithEnv(map[string]string{
 			"discovery.type":         "single-node",
 			"xpack.security.enabled": "false",

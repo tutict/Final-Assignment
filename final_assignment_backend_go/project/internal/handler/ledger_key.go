@@ -10,7 +10,6 @@ import (
 	"final_assignment_backend_go/project/internal/reliability"
 )
 
-
 func idempotencyKey(c *gin.Context) string {
 	key := strings.TrimSpace(c.GetHeader("Idempotency-Key"))
 	if key == "" {
@@ -43,6 +42,8 @@ func writeLedgerError(c *gin.Context, err error) {
 	case errors.Is(err, reliability.ErrConflict):
 		reliability.NoteIdempotencyConflict()
 		c.JSON(http.StatusConflict, gin.H{"errorCode": "IDEMPOTENCY_CONFLICT", "message": err.Error()})
+	case errors.Is(err, reliability.ErrMutationConflict):
+		c.JSON(http.StatusConflict, gin.H{"errorCode": "RECORD_CONFLICT", "message": err.Error()})
 	case errors.Is(err, reliability.ErrInProgress):
 		c.Header("Retry-After", "1")
 		c.JSON(http.StatusConflict, gin.H{"errorCode": "IDEMPOTENCY_IN_PROGRESS", "message": err.Error()})

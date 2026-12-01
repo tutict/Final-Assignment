@@ -2,11 +2,13 @@ package repo
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"final_assignment_backend_go/project/internal/domain"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type RagDocumentRepo struct {
@@ -82,7 +84,29 @@ func NewRagChunkRepo(db *gorm.DB) *RagChunkRepo {
 }
 
 func (r *RagChunkRepo) Save(ctx context.Context, chunk *domain.RagChunk) error {
-	return r.db.WithContext(ctx).Save(chunk).Error
+	var existing domain.RagChunk
+	db := r.db.WithContext(ctx)
+	if err := db.Where("id = ?", chunk.ID).First(&existing).Error; errors.Is(err, gorm.ErrRecordNotFound) {
+		return db.Clauses(clause.OnConflict{DoNothing: true}).Create(chunk).Error
+	} else if err != nil {
+		return err
+	}
+	result := db.Model(&domain.RagChunk{}).Where("id = ? AND processing_generation = ?", chunk.ID, chunk.ProcessingGeneration).Updates(map[string]any{"content": chunk.Content, "content_hash": chunk.ContentHash, "token_count": chunk.TokenCount, "char_count": chunk.CharCount, "source_field": chunk.SourceField, "updated_at": chunk.UpdatedAt})
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected == 0 {
+		var current domain.RagChunk
+		if err := db.Where("id = ?", chunk.ID).First(&current).Error; errors.Is(err, gorm.ErrRecordNotFound) {
+			return domain.ErrRagLeaseLost
+		} else if err != nil {
+			return err
+		}
+		if current.ProcessingGeneration != chunk.ProcessingGeneration {
+			return domain.ErrRagLeaseLost
+		}
+	}
+	return nil
 }
 
 func (r *RagChunkRepo) FindByID(ctx context.Context, id string) (*domain.RagChunk, error) {
@@ -112,18 +136,6 @@ func (r *RagChunkRepo) Count(ctx context.Context) (int64, error) {
 	return count, err
 }
 
-func (r *RagChunkRepo) ResetEmbedding(ctx context.Context, chunkID, model string, now time.Time) (int64, error) {
-	result := r.db.WithContext(ctx).Model(&domain.RagChunk{}).
-		Where("id = ?", chunkID).
-		Updates(map[string]any{
-			"status":          domain.RagChunkStatusPendingEmbedding,
-			"embedding_model": model,
-			"embedding_hash":  "",
-			"updated_at":      now,
-		})
-	return result.RowsAffected, result.Error
-}
-
 type RagEmbeddingTaskRepo struct {
 	db *gorm.DB
 }
@@ -133,7 +145,11 @@ func NewRagEmbeddingTaskRepo(db *gorm.DB) *RagEmbeddingTaskRepo {
 }
 
 func (r *RagEmbeddingTaskRepo) Save(ctx context.Context, task *domain.RagEmbeddingTask) error {
-	return r.db.WithContext(ctx).Save(task).Error
+	db := r.db.WithContext(ctx)
+	if err := db.Clauses(clause.OnConflict{DoNothing: true}).Create(task).Error; err != nil {
+		return err
+	}
+	return db.Where("id = ?", task.ID).First(task).Error
 }
 
 func (r *RagEmbeddingTaskRepo) FindByID(ctx context.Context, id string) (*domain.RagEmbeddingTask, error) {
@@ -148,8 +164,7 @@ func (r *RagEmbeddingTaskRepo) FindByID(ctx context.Context, id string) (*domain
 func (r *RagEmbeddingTaskRepo) ListRunnable(ctx context.Context, limit int, now time.Time) ([]domain.RagEmbeddingTask, error) {
 	var tasks []domain.RagEmbeddingTask
 	err := r.db.WithContext(ctx).
-		Where("status IN ?", []string{domain.RagEmbeddingTaskStatusPending, domain.RagEmbeddingTaskStatusFailed}).
-		Where("next_retry_at IS NULL OR next_retry_at <= ?", now).
+		Where("(status IN ? AND (next_retry_at IS NULL OR next_retry_at <= ?)) OR (status = ? AND (lease_until IS NULL OR lease_until <= ?))", []string{domain.RagEmbeddingTaskStatusPending, domain.RagEmbeddingTaskStatusFailed}, now, domain.RagEmbeddingTaskStatusRunning, now).
 		Order("created_at ASC").
 		Limit(limit).
 		Find(&tasks).Error
@@ -160,21 +175,6 @@ func (r *RagEmbeddingTaskRepo) CountByStatus(ctx context.Context, status string)
 	var count int64
 	err := r.db.WithContext(ctx).Model(&domain.RagEmbeddingTask{}).Where("status = ?", status).Count(&count).Error
 	return count, err
-}
-
-func (r *RagEmbeddingTaskRepo) ResetByChunkID(ctx context.Context, chunkID, provider, model string, now time.Time) (int64, error) {
-	result := r.db.WithContext(ctx).Model(&domain.RagEmbeddingTask{}).
-		Where("chunk_id = ?", chunkID).
-		Updates(map[string]any{
-			"provider":      provider,
-			"model":         model,
-			"status":        domain.RagEmbeddingTaskStatusPending,
-			"attempt_count": 0,
-			"next_retry_at": nil,
-			"last_error":    "",
-			"updated_at":    now,
-		})
-	return result.RowsAffected, result.Error
 }
 
 func (r *RagEmbeddingTaskRepo) ListByChunkIDs(ctx context.Context, chunkIDs []string) ([]domain.RagEmbeddingTask, error) {

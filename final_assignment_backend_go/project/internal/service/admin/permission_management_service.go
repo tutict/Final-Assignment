@@ -26,26 +26,26 @@ func (s *PermissionManagementService) CreatePermission(permission *domain.Permis
 func (s *PermissionManagementService) DB() *gorm.DB { return s.repo.DB() }
 
 func (s *PermissionManagementService) CheckAndInsertIdempotency(key string, permission *domain.PermissionManagement, operation string) error {
-	if err := shared.CheckIdempotency(key, "permission:"+operation); err != nil {
-		return err
-	}
-	now := time.Now()
-	if strings.EqualFold(operation, "create") {
-		if strings.TrimSpace(permission.PermissionCode) == "" {
-			permission.PermissionCode = strings.ToLower(strings.ReplaceAll(permission.PermissionName, " ", ":"))
+	return shared.WithIdempotency(s.DB(), key, "permission:"+operation, permission, func(tx *gorm.DB) error {
+		now := time.Now()
+		if strings.EqualFold(operation, "create") {
+			if strings.TrimSpace(permission.PermissionCode) == "" {
+				permission.PermissionCode = strings.ToLower(strings.ReplaceAll(permission.PermissionName, " ", ":"))
+			}
+			if strings.TrimSpace(permission.PermissionType) == "" {
+				permission.PermissionType = "Menu"
+			}
+			if strings.TrimSpace(permission.Status) == "" {
+				permission.Status = "Active"
+			}
+			permission.CreatedTime = shared.TimePtr(now)
+			permission.ModifiedTime = shared.TimePtr(now)
+			return tx.Create(permission).Error
 		}
-		if strings.TrimSpace(permission.PermissionType) == "" {
-			permission.PermissionType = "Menu"
-		}
-		if strings.TrimSpace(permission.Status) == "" {
-			permission.Status = "Active"
-		}
-		permission.CreatedTime = shared.TimePtr(now)
 		permission.ModifiedTime = shared.TimePtr(now)
-		return s.DB().Create(permission).Error
-	}
-	permission.ModifiedTime = shared.TimePtr(now)
-	return s.DB().Save(permission).Error
+		return tx.Save(permission).Error
+
+	})
 }
 
 func (s *PermissionManagementService) GetPermissionById(id int) (*domain.PermissionManagement, error) {

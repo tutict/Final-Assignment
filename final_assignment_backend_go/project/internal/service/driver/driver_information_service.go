@@ -25,13 +25,13 @@ func (s *DriverInformationService) CreateDriver(driver *domain.DriverInformation
 func (s *DriverInformationService) DB() *gorm.DB { return s.repo.DB() }
 
 func (s *DriverInformationService) CheckAndInsertIdempotency(key string, driver *domain.DriverInformation, operation string) error {
-	if err := shared.CheckIdempotency(key, "driver:"+operation); err != nil {
-		return err
-	}
-	if strings.EqualFold(operation, "create") {
-		return s.DB().Create(driver).Error
-	}
-	return s.DB().Save(driver).Error
+	return shared.WithIdempotency(s.DB(), key, "driver:"+operation, driver, func(tx *gorm.DB) error {
+		if strings.EqualFold(operation, "create") {
+			return tx.Create(driver).Error
+		}
+		return tx.Save(driver).Error
+
+	})
 }
 
 func (s *DriverInformationService) GetDriverById(id int) (*domain.DriverInformation, error) {

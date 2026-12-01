@@ -1,40 +1,27 @@
 package shared
 
 import (
-	"errors"
 	"fmt"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
+	"final_assignment_backend_go/project/internal/reliability"
 	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm"
 )
 
 var ErrNotFound = gorm.ErrRecordNotFound
 
-var idempotencyLedger = struct {
-	sync.Mutex
-	seen map[string]string
-}{
-	seen: map[string]string{},
-}
-
-func CheckIdempotency(key string, operation string) error {
-	key = strings.TrimSpace(key)
-	if key == "" {
-		return nil
+func WithIdempotency(db *gorm.DB, key, operation string, payload any, write func(*gorm.DB) error) error {
+	if strings.TrimSpace(key) == "" {
+		return db.Transaction(write)
 	}
-	idempotencyLedger.Lock()
-	defer idempotencyLedger.Unlock()
-
-	scope := operation + ":" + key
-	if _, exists := idempotencyLedger.seen[scope]; exists {
-		return errors.New("Duplicate request")
+	fingerprint, err := reliability.PayloadFingerprint(payload)
+	if err != nil {
+		return err
 	}
-	idempotencyLedger.seen[scope] = time.Now().UTC().Format(time.RFC3339Nano)
-	return nil
+	return reliability.Run(db, key, strings.ToUpper(strings.ReplaceAll(operation, ":", "_")), "INTERNAL", operation, fingerprint, func(tx *gorm.DB) (int64, error) { return 0, write(tx) })
 }
 
 func ParseID(value string) (int, error) {

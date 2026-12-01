@@ -3,7 +3,6 @@ package offense
 import (
 	"final_assignment_backend_go/project/internal/reliability"
 	"final_assignment_backend_go/project/internal/service/shared"
-	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -29,34 +28,37 @@ func (s *DeductionInformationService) CreateDeduction(deduction *domain.Deductio
 func (s *DeductionInformationService) DB() *gorm.DB { return s.repo.DB() }
 
 func (s *DeductionInformationService) CheckAndInsertIdempotency(key string, deduction *domain.DeductionInformation, operation string) error {
-	fingerprint := reliability.Fingerprint(fmt.Sprintf("%d|%d|%d|%s", deduction.OffenseID, deduction.DriverID, deduction.DeductedPoints, deduction.Status))
+	fingerprint, err := reliability.PayloadFingerprint(deduction)
+	if err != nil {
+		return err
+	}
 	method, url := "POST", "/api/deductions"
 	if !strings.EqualFold(operation, "create") {
 		method = "PUT"
 		url = "/api/deductions/" + strconv.Itoa(deduction.DeductionID)
 	}
-	if err := reliability.Reserve(s.DB(), key, "DEDUCTION_"+strings.ToUpper(operation), method, url, fingerprint, nil); err != nil {
-		return err
-	}
-	if strings.EqualFold(operation, "create") {
-		if deduction.DeductionTime.IsZero() {
-			deduction.DeductionTime = time.Now()
+	return reliability.Run(s.DB(), key, "DEDUCTION_"+strings.ToUpper(operation), method, url, fingerprint, func(tx *gorm.DB) (int64, error) {
+		if strings.EqualFold(operation, "create") {
+			if deduction.DeductionTime.IsZero() {
+				deduction.DeductionTime = time.Now()
+			}
+			if strings.TrimSpace(deduction.ScoringCycle) == "" {
+				deduction.ScoringCycle = defaultScoringCycle(deduction.DeductionTime)
+			}
+			if strings.TrimSpace(deduction.Status) == "" {
+				deduction.Status = "Effective"
+			}
+			if strings.TrimSpace(deduction.Handler) == "" {
+				deduction.Handler = "system"
+			}
+			db := tx
+			err := db.Create(deduction).Error
+			return int64(deduction.DeductionID), err
 		}
-		if strings.TrimSpace(deduction.ScoringCycle) == "" {
-			deduction.ScoringCycle = defaultScoringCycle(deduction.DeductionTime)
-		}
-		if strings.TrimSpace(deduction.Status) == "" {
-			deduction.Status = "Effective"
-		}
-		if strings.TrimSpace(deduction.Handler) == "" {
-			deduction.Handler = "system"
-		}
-		db := reliability.Ledger(s.DB())
-		err := db.Create(deduction).Error
-		return reliability.Finish(db, key, int64(deduction.DeductionID), err)
-	}
-	db := reliability.Ledger(s.DB())
-	return reliability.Finish(db, key, int64(deduction.DeductionID), db.Save(deduction).Error)
+		db := tx
+		return int64(deduction.DeductionID), db.Save(deduction).Error
+
+	})
 }
 
 func (s *DeductionInformationService) GetDeductionById(id string) (*domain.DeductionInformation, error) {

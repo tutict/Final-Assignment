@@ -26,31 +26,35 @@ func (s *OffenseInformationService) CreateOffense(offense *domain.OffenseInforma
 
 func (s *OffenseInformationService) DB() *gorm.DB { return s.repo.DB() }
 
+func (s *OffenseInformationService) WithDB(db *gorm.DB) *OffenseInformationService {
+	return NewOffenseInformationService(repo.NewOffenseInformationRepo(db))
+}
+
 func (s *OffenseInformationService) CheckAndInsertIdempotency(key string, offense *domain.OffenseInformation, operation string) error {
-	if err := shared.CheckIdempotency(key, "offense:"+operation); err != nil {
-		return err
-	}
-	if err := s.resolveParties(offense); err != nil {
-		return err
-	}
-	if strings.EqualFold(operation, "create") {
-		if offense.OffenseTime.IsZero() {
-			offense.OffenseTime = time.Now()
+	return shared.WithIdempotency(s.DB(), key, "offense:"+operation, offense, func(tx *gorm.DB) error {
+		if err := s.WithDB(tx).resolveParties(offense); err != nil {
+			return err
 		}
-		if strings.TrimSpace(offense.OffenseNumber) == "" {
-			offense.OffenseNumber = fmt.Sprintf("OF%d", time.Now().UnixNano())
+		if strings.EqualFold(operation, "create") {
+			if offense.OffenseTime.IsZero() {
+				offense.OffenseTime = time.Now()
+			}
+			if strings.TrimSpace(offense.OffenseNumber) == "" {
+				offense.OffenseNumber = fmt.Sprintf("OF%d", time.Now().UnixNano())
+			}
+			if strings.TrimSpace(offense.ProcessStatus) == "" || strings.EqualFold(offense.ProcessStatus, "Pending") {
+				offense.ProcessStatus = "Unprocessed"
+			}
+			omit := blankEnumColumns(offense)
+			query := tx
+			if len(omit) > 0 {
+				query = query.Omit(omit...)
+			}
+			return query.Create(offense).Error
 		}
-		if strings.TrimSpace(offense.ProcessStatus) == "" || strings.EqualFold(offense.ProcessStatus, "Pending") {
-			offense.ProcessStatus = "Unprocessed"
-		}
-		omit := blankEnumColumns(offense)
-		query := s.DB()
-		if len(omit) > 0 {
-			query = query.Omit(omit...)
-		}
-		return query.Create(offense).Error
-	}
-	return s.DB().Save(offense).Error
+		return tx.Save(offense).Error
+
+	})
 }
 
 func (s *OffenseInformationService) GetOffenseByID(id int) (*domain.OffenseInformation, error) {

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"final_assignment_backend_go/project/internal/testutil/mysqltest"
 	"gorm.io/driver/mysql"
 	"gorm.io/gorm"
 )
@@ -97,7 +98,8 @@ func TestNonLedgerBeginDoesNotUseTheAcquireTimeout(t *testing.T) {
 }
 
 func TestLedgerPoolCommitsAndReturnsTheConnection(t *testing.T) {
-	raw, err := sql.Open("mysql", "root:root@tcp(127.0.0.1:3306)/traffic?parseTime=true&charset=utf8mb4&loc=Local&timeout=2s")
+	testDB := mysqltest.Open(t, &RequestHistory{})
+	raw, err := testDB.DB()
 	if err != nil {
 		t.Fatal(err)
 	}

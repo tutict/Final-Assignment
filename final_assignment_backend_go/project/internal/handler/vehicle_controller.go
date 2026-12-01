@@ -1,6 +1,8 @@
 package handler
 
 import (
+	"errors"
+	"final_assignment_backend_go/project/internal/reliability"
 	"log"
 	"net/http"
 	"net/url"
@@ -186,7 +188,7 @@ func (vc *VehicleController) CreateVehicle(c *gin.Context) {
 		return
 	}
 	if err := vc.vehicleService.CreateVehicle(idempotencyKey, &vehicle); err != nil {
-		if err.Error() == "Duplicate request" {
+		if errors.Is(err, reliability.ErrReplay) || errors.Is(err, reliability.ErrConflict) || errors.Is(err, reliability.ErrInProgress) {
 			c.Status(http.StatusConflict)
 		} else {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
@@ -274,7 +276,7 @@ func (vc *VehicleController) UpdateVehicle(c *gin.Context) {
 	}
 	vehicle.VehicleID = id
 	if err := vc.vehicleService.UpdateVehicle(idempotencyKey, &vehicle); err != nil {
-		if err.Error() == "Duplicate request" {
+		if errors.Is(err, reliability.ErrReplay) || errors.Is(err, reliability.ErrConflict) || errors.Is(err, reliability.ErrInProgress) {
 			c.Status(http.StatusConflict)
 		} else {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})

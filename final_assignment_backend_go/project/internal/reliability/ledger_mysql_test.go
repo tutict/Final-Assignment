@@ -1,65 +1,59 @@
 package reliability
 
 import (
+	"errors"
 	"fmt"
 	"sync"
 	"testing"
 	"time"
 
-	"gorm.io/driver/mysql"
+	"final_assignment_backend_go/project/internal/testutil/mysqltest"
 	"gorm.io/gorm"
 )
 
 func openTraffic(t *testing.T) *gorm.DB {
 	t.Helper()
-	db, err := gorm.Open(mysql.Open("root:root@tcp(127.0.0.1:3306)/traffic?parseTime=true&charset=utf8mb4&loc=Local"), &gorm.Config{})
-	if err != nil {
-		t.Skip(err)
+	db := mysqltest.Open(t, &RequestHistory{})
+	if err := db.Exec("CREATE UNIQUE INDEX test_idempotency_key ON sys_request_history(idempotency_key(191))").Error; err != nil {
+		t.Fatal(err)
 	}
-	sqlDB, err := db.DB()
-	if err != nil {
-		t.Skip(err)
+	if err := db.Exec("CREATE TABLE payment_record (payment_id BIGINT PRIMARY KEY)").Error; err != nil {
+		t.Fatal(err)
 	}
-	if err = sqlDB.Ping(); err != nil {
-		t.Skip(err)
+	if err := db.Exec("INSERT INTO payment_record(payment_id) VALUES (4)").Error; err != nil {
+		t.Fatal(err)
 	}
 	return db
 }
 
-func TestReserveReplayConflictAndFailedRetry(t *testing.T) {
+func TestAcquireReplayConflictAndFailedRetry(t *testing.T) {
 	db := openTraffic(t)
-	key := fmt.Sprintf("reliability-test-%d", time.Now().UnixNano())
-	t.Cleanup(func() {
-		db.Where("idempotency_key = ?", key).Delete(&RequestHistory{})
-	})
-	fp := Fingerprint("fine|1|amount|10")
-	if err := Reserve(db, key, "PAYMENT_CREATE", "POST", "/api/payments", fp, nil); err != nil {
+	fp := Fingerprint("same")
+	c, err := Acquire(db, "replay", "PAYMENT_CREATE", "POST", "/api/payments", fp, nil)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := Reserve(db, key, "PAYMENT_CREATE", "POST", "/api/payments", fp, nil); err != ErrInProgress && err != ErrReplay {
-		t.Fatalf("second reserve = %v", err)
+	if _, err := Acquire(db, "replay", "PAYMENT_CREATE", "POST", "/api/payments", fp, nil); !errors.Is(err, ErrInProgress) {
+		t.Fatalf("busy=%v", err)
 	}
-	if err := MarkSuccess(db, key, 4); err != nil {
+	if err := Complete(db, c, 4); err != nil {
 		t.Fatal(err)
 	}
-	if err := Reserve(db, key, "PAYMENT_CREATE", "POST", "/api/payments", fp, nil); err != ErrReplay {
-		t.Fatalf("replay = %v", err)
+	if _, err := Acquire(db, "replay", "PAYMENT_CREATE", "POST", "/api/payments", fp, nil); !errors.Is(err, ErrReplay) {
+		t.Fatalf("replay=%v", err)
 	}
-	if err := Reserve(db, key, "PAYMENT_CREATE", "POST", "/api/payments", Fingerprint("other"), nil); err != ErrConflict {
-		t.Fatalf("conflict = %v", err)
+	if _, err := Acquire(db, "replay", "PAYMENT_CREATE", "POST", "/api/payments", Fingerprint("other"), nil); !errors.Is(err, ErrConflict) {
+		t.Fatalf("conflict=%v", err)
 	}
-	if err := db.Model(&RequestHistory{}).Where("idempotency_key = ?", key).Update("business_status", "FAILED").Error; err != nil {
+	failed, err := Acquire(db, "failed", "PAYMENT_CREATE", "POST", "/api/payments", fp, nil)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := Reserve(db, key, "PAYMENT_CREATE", "POST", "/api/payments", fp, nil); err != nil {
-		t.Fatalf("retry = %v", err)
-	}
-	var row RequestHistory
-	if err := db.Where("idempotency_key = ?", key).First(&row).Error; err != nil {
+	if err := Fail(db, failed, errors.New("failure")); err != nil {
 		t.Fatal(err)
 	}
-	if row.BusinessStatus != "PROCESSING" {
-		t.Fatalf("status after retry = %s", row.BusinessStatus)
+	if _, err := Acquire(db, "failed", "PAYMENT_CREATE", "POST", "/api/payments", fp, nil); err != nil {
+		t.Fatalf("retry=%v", err)
 	}
 }
 
@@ -76,7 +70,7 @@ func TestConcurrentReserveSingleWinner(t *testing.T) {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			errs[i] = Reserve(db, key, "PAYMENT_CREATE", "POST", "/api/payments", fp, nil)
+			_, errs[i] = Acquire(db, key, "PAYMENT_CREATE", "POST", "/api/payments", fp, nil)
 		}(i)
 	}
 	wg.Wait()
@@ -91,7 +85,7 @@ func TestConcurrentReserveSingleWinner(t *testing.T) {
 	}
 }
 
-func TestReconcileStaleProcessing(t *testing.T) {
+func TestReconcileExpiredManagedClaimsDoesNotInferBusinessSuccess(t *testing.T) {
 	db := openTraffic(t)
 	missingKey := fmt.Sprintf("reliability-missing-%d", time.Now().UnixNano())
 	foundKey := fmt.Sprintf("reliability-found-%d", time.Now().UnixNano())
@@ -101,8 +95,8 @@ func TestReconcileStaleProcessing(t *testing.T) {
 	past := time.Now().Add(-5 * time.Minute)
 	paymentID := int64(4)
 	rows := []RequestHistory{
-		{IdempotencyKey: missingKey, RequestMethod: "POST", RequestURL: "/api/payments", RequestParams: "sha256:missing", BusinessType: "PAYMENT_CREATE", BusinessStatus: "PROCESSING", CreatedAt: past, UpdatedAt: past},
-		{IdempotencyKey: foundKey, RequestMethod: "POST", RequestURL: "/api/payments", RequestParams: "sha256:found", BusinessType: "PAYMENT_CREATE", BusinessID: &paymentID, BusinessStatus: "PROCESSING", CreatedAt: past, UpdatedAt: past},
+		{IdempotencyKey: missingKey, RequestMethod: "POST", RequestURL: "/api/payments", RequestParams: "sha256:missing", BusinessType: "PAYMENT_CREATE", BusinessStatus: "PROCESSING", Generation: 1, Owner: "test-owner", CreatedAt: past, UpdatedAt: past},
+		{IdempotencyKey: foundKey, RequestMethod: "POST", RequestURL: "/api/payments", RequestParams: "sha256:found", BusinessType: "PAYMENT_CREATE", BusinessID: &paymentID, BusinessStatus: "PROCESSING", Generation: 1, Owner: "test-owner", CreatedAt: past, UpdatedAt: past},
 	}
 	if err := db.Create(&rows).Error; err != nil {
 		t.Fatal(err)
@@ -120,7 +114,7 @@ func TestReconcileStaleProcessing(t *testing.T) {
 	if err := db.Where("idempotency_key = ?", foundKey).First(&found).Error; err != nil {
 		t.Fatal(err)
 	}
-	if missing.BusinessStatus != "FAILED" || found.BusinessStatus != "SUCCESS" {
+	if missing.BusinessStatus != "FAILED" || found.BusinessStatus != "FAILED" {
 		t.Fatalf("missing=%s found=%s", missing.BusinessStatus, found.BusinessStatus)
 	}
 }

@@ -49,7 +49,7 @@ func RegisterHTTP(router *gin.Engine, gormDB *gorm.DB, userService *admin.UserMa
 	handler.NewDriverInformationController(driverService, userService).RegisterRoutes(router)
 	handler.NewLoginLogController(loginLogService).RegisterRoutes(router)
 	handler.NewOffenseTypeController(offenseTypeService).RegisterRoutes(api)
-	handler.NewPaymentRecordController(paymentService, authService).RegisterRoutes(api)
+	handler.NewPaymentRecordController(paymentService, authService).WithFines(fineService).RegisterRoutes(api)
 	handler.NewPermissionHandler(permissionService).RegisterRoutes(router)
 	handler.NewProgressHandler(progressService).RegisterRoutes(router)
 	handler.NewRoleManagementController(roleService).WithRolePermissions(system.NewSysRolePermissionQuery(gormDB)).RegisterRoutes(router)

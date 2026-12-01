@@ -35,40 +35,40 @@ func (s *UserManagementService) IsUsernameExists(username string) bool {
 }
 
 func (s *UserManagementService) CheckAndInsertIdempotency(key string, user *domain.UserManagement, operation string) error {
-	if err := shared.CheckIdempotency(key, operation); err != nil {
-		return err
-	}
-	now := time.Now()
-	switch strings.ToLower(operation) {
-	case "create":
-		if user.CreatedTime == nil {
-			user.CreatedTime = shared.TimePtr(now)
-		}
-		user.ModifiedTime = shared.TimePtr(now)
-		if user.Status == "" {
-			user.Status = "Active"
-		}
-		if user.Password != "" && !strings.HasPrefix(user.Password, "$2") {
-			hashed, err := shared.HashPassword(user.Password)
-			if err != nil {
-				return err
+	return shared.WithIdempotency(s.DB(), key, "user:"+operation, user, func(tx *gorm.DB) error {
+		now := time.Now()
+		switch strings.ToLower(operation) {
+		case "create":
+			if user.CreatedTime == nil {
+				user.CreatedTime = shared.TimePtr(now)
 			}
-			user.Password = hashed
-		}
-		return s.DB().Create(user).Error
-	case "update":
-		user.ModifiedTime = shared.TimePtr(now)
-		if user.Password != "" && !strings.HasPrefix(user.Password, "$2") {
-			hashed, err := shared.HashPassword(user.Password)
-			if err != nil {
-				return err
+			user.ModifiedTime = shared.TimePtr(now)
+			if user.Status == "" {
+				user.Status = "Active"
 			}
-			user.Password = hashed
+			if user.Password != "" && !strings.HasPrefix(user.Password, "$2") {
+				hashed, err := shared.HashPassword(user.Password)
+				if err != nil {
+					return err
+				}
+				user.Password = hashed
+			}
+			return tx.Create(user).Error
+		case "update":
+			user.ModifiedTime = shared.TimePtr(now)
+			if user.Password != "" && !strings.HasPrefix(user.Password, "$2") {
+				hashed, err := shared.HashPassword(user.Password)
+				if err != nil {
+					return err
+				}
+				user.Password = hashed
+			}
+			return tx.Save(user).Error
+		default:
+			return fmt.Errorf("unsupported operation: %s", operation)
 		}
-		return s.DB().Save(user).Error
-	default:
-		return fmt.Errorf("unsupported operation: %s", operation)
-	}
+
+	})
 }
 
 func (s *UserManagementService) GetAllUsers() ([]domain.UserManagement, error) {
