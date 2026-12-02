@@ -31,6 +31,8 @@ import java.util.logging.Logger;
 @Tag(name = "System Settings", description = "System settings and dict management")
 @RolesAllowed({"SUPER_ADMIN", "ADMIN"})
 public class SystemSettingsController {
+    @Inject
+    finalassignmentbackend.reliability.LedgerHttp ledgerHttp;
 
     private static final Logger LOG = Logger.getLogger(SystemSettingsController.class.getName());
 
@@ -44,26 +46,18 @@ public class SystemSettingsController {
     @RunOnVirtualThread
     public Response createSetting(SysSettings request,
                                   @HeaderParam("Idempotency-Key") String idempotencyKey) {
-        boolean useKey = hasKey(idempotencyKey);
-        try {
-            if (useKey) {
-                if (sysSettingsService.shouldSkipProcessing(idempotencyKey)) {
-                    return Response.status(208).build();
-                }
-                sysSettingsService.checkAndInsertIdempotency(idempotencyKey, request, "create");
+        return ledgerHttp.write(idempotencyKey, new finalassignmentbackend.reliability.LedgerScope("SystemSettingsController_CREATE", "POST", "SystemSettingsController.createSetting"), request, () -> {
+            try {
+
+                SysSettings saved = sysSettingsService.createSysSettings(request);
+
+                return Response.status(Response.Status.CREATED).entity(saved).build();
+            } catch (Exception ex) {
+
+                LOG.log(Level.SEVERE, "Create setting failed", ex);
+                return Response.status(resolveStatus(ex)).build();
             }
-            SysSettings saved = sysSettingsService.createSysSettings(request);
-            if (useKey && saved.getSettingId() != null) {
-                sysSettingsService.markHistorySuccess(idempotencyKey, saved.getSettingId());
-            }
-            return Response.status(Response.Status.CREATED).entity(saved).build();
-        } catch (Exception ex) {
-            if (useKey) {
-                sysSettingsService.markHistoryFailure(idempotencyKey, ex.getMessage());
-            }
-            LOG.log(Level.SEVERE, "Create setting failed", ex);
-            return Response.status(resolveStatus(ex)).build();
-        }
+        });
     }
 
     @PUT
@@ -72,24 +66,19 @@ public class SystemSettingsController {
     public Response updateSetting(@PathParam("settingId") Integer settingId,
                                   SysSettings request,
                                   @HeaderParam("Idempotency-Key") String idempotencyKey) {
-        boolean useKey = hasKey(idempotencyKey);
-        try {
-            request.setSettingId(settingId);
-            if (useKey) {
-                sysSettingsService.checkAndInsertIdempotency(idempotencyKey, request, "update");
+        return ledgerHttp.write(idempotencyKey, new finalassignmentbackend.reliability.LedgerScope("SystemSettingsController_UPDATE", "PUT", "SystemSettingsController.updateSetting" + "/" + settingId), request, () -> {
+            try {
+                request.setSettingId(settingId);
+
+                SysSettings updated = sysSettingsService.updateSysSettings(request);
+
+                return Response.ok(updated).build();
+            } catch (Exception ex) {
+
+                LOG.log(Level.SEVERE, "Update setting failed", ex);
+                return Response.status(resolveStatus(ex)).build();
             }
-            SysSettings updated = sysSettingsService.updateSysSettings(request);
-            if (useKey && updated.getSettingId() != null) {
-                sysSettingsService.markHistorySuccess(idempotencyKey, updated.getSettingId());
-            }
-            return Response.ok(updated).build();
-        } catch (Exception ex) {
-            if (useKey) {
-                sysSettingsService.markHistoryFailure(idempotencyKey, ex.getMessage());
-            }
-            LOG.log(Level.SEVERE, "Update setting failed", ex);
-            return Response.status(resolveStatus(ex)).build();
-        }
+        });
     }
 
     @DELETE
@@ -218,26 +207,18 @@ public class SystemSettingsController {
     @RunOnVirtualThread
     public Response createDict(SysDict request,
                                @HeaderParam("Idempotency-Key") String idempotencyKey) {
-        boolean useKey = hasKey(idempotencyKey);
-        try {
-            if (useKey) {
-                if (sysDictService.shouldSkipProcessing(idempotencyKey)) {
-                    return Response.status(208).build();
-                }
-                sysDictService.checkAndInsertIdempotency(idempotencyKey, request, "create");
+        return ledgerHttp.write(idempotencyKey, new finalassignmentbackend.reliability.LedgerScope("SystemSettingsController_CREATE", "POST", "SystemSettingsController.createDict"), request, () -> {
+            try {
+
+                SysDict saved = sysDictService.createSysDict(request);
+
+                return Response.status(Response.Status.CREATED).entity(saved).build();
+            } catch (Exception ex) {
+
+                LOG.log(Level.SEVERE, "Create dict failed", ex);
+                return Response.status(resolveStatus(ex)).build();
             }
-            SysDict saved = sysDictService.createSysDict(request);
-            if (useKey && saved.getDictId() != null) {
-                sysDictService.markHistorySuccess(idempotencyKey, saved.getDictId());
-            }
-            return Response.status(Response.Status.CREATED).entity(saved).build();
-        } catch (Exception ex) {
-            if (useKey) {
-                sysDictService.markHistoryFailure(idempotencyKey, ex.getMessage());
-            }
-            LOG.log(Level.SEVERE, "Create dict failed", ex);
-            return Response.status(resolveStatus(ex)).build();
-        }
+        });
     }
 
     @PUT
@@ -246,24 +227,19 @@ public class SystemSettingsController {
     public Response updateDict(@PathParam("dictId") Integer dictId,
                                SysDict request,
                                @HeaderParam("Idempotency-Key") String idempotencyKey) {
-        boolean useKey = hasKey(idempotencyKey);
-        try {
-            request.setDictId(dictId);
-            if (useKey) {
-                sysDictService.checkAndInsertIdempotency(idempotencyKey, request, "update");
+        return ledgerHttp.write(idempotencyKey, new finalassignmentbackend.reliability.LedgerScope("SystemSettingsController_UPDATE", "PUT", "SystemSettingsController.updateDict" + "/" + dictId), request, () -> {
+            try {
+                request.setDictId(dictId);
+
+                SysDict updated = sysDictService.updateSysDict(request);
+
+                return Response.ok(updated).build();
+            } catch (Exception ex) {
+
+                LOG.log(Level.SEVERE, "Update dict failed", ex);
+                return Response.status(resolveStatus(ex)).build();
             }
-            SysDict updated = sysDictService.updateSysDict(request);
-            if (useKey && updated.getDictId() != null) {
-                sysDictService.markHistorySuccess(idempotencyKey, updated.getDictId());
-            }
-            return Response.ok(updated).build();
-        } catch (Exception ex) {
-            if (useKey) {
-                sysDictService.markHistoryFailure(idempotencyKey, ex.getMessage());
-            }
-            LOG.log(Level.SEVERE, "Update dict failed", ex);
-            return Response.status(resolveStatus(ex)).build();
-        }
+        });
     }
 
     @DELETE
@@ -386,8 +362,6 @@ public class SystemSettingsController {
     }
 
     private Response.Status resolveStatus(Exception ex) {
-        return (ex instanceof IllegalArgumentException || ex instanceof IllegalStateException)
-                ? Response.Status.BAD_REQUEST
-                : Response.Status.INTERNAL_SERVER_ERROR;
+        return finalassignmentbackend.reliability.WriteFailureStatus.of(ex);
     }
 }

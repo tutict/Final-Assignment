@@ -7,7 +7,6 @@ import finalassignmentbackend.mapper.RagEmbeddingTaskMapper;
 import finalassignmentbackend.offense.governance.AfterCommitBoundary;
 import finalassignmentbackend.rag.elasticsearch.RagIndexManager;
 import finalassignmentbackend.rag.entity.RagChunk;
-import finalassignmentbackend.rag.entity.RagEmbeddingTask;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import jakarta.transaction.Transactional;
@@ -26,6 +25,7 @@ import java.util.logging.Logger;
  */
 @ApplicationScoped
 public class RagDocumentDeletionService {
+    @Inject AfterCommitBoundary afterCommitBoundary;
 
     private static final Logger LOG = Logger.getLogger(RagDocumentDeletionService.class.getName());
 
@@ -33,36 +33,38 @@ public class RagDocumentDeletionService {
     @Inject RagChunkMapper chunkMapper;
     @Inject RagEmbeddingTaskMapper taskMapper;
     @Inject RagIndexManager indexManager;
+    @Inject finalassignmentbackend.rag.embedding.RagProcessingStore processing;
 
     public record DeletionResult(int documents, int chunks, int tasks) {
     }
 
     @Transactional
     public DeletionResult delete(String documentId) {
+        documentMapper.selectOne(new QueryWrapper<finalassignmentbackend.rag.entity.RagDocument>().eq("id",documentId).last("FOR UPDATE"));
+        processing.lockDocumentChunks(documentId);
         List<RagChunk> chunks = chunkMapper.selectList(
-                new QueryWrapper<RagChunk>().eq("document_id", documentId)
+                new QueryWrapper<RagChunk>().eq("document_id", documentId).orderByAsc("id")
         );
-        List<String> chunkIds = new ArrayList<>();
+        List<finalassignmentbackend.rag.embedding.RagProcessingStore.Deletion> deletions = new ArrayList<>();
         for (RagChunk chunk : chunks) {
             if (chunk.getId() != null && !chunk.getId().isBlank()) {
-                chunkIds.add(chunk.getId());
+                var deletion=processing.deleteChunk(chunk.getId());
+                if(deletion!=null)deletions.add(deletion);
             }
         }
-        int deletedTasks = chunkIds.isEmpty()
-                ? 0
-                : taskMapper.delete(new QueryWrapper<RagEmbeddingTask>().in("chunk_id", chunkIds));
-        int deletedChunks = chunkMapper.delete(new QueryWrapper<RagChunk>().eq("document_id", documentId));
+        int deletedTasks = deletions.stream().mapToInt(finalassignmentbackend.rag.embedding.RagProcessingStore.Deletion::tasks).sum();
+        int deletedChunks = deletions.size();
         int deletedDocuments = documentMapper.deleteById(documentId);
-        new AfterCommitBoundary().afterCommit(() -> removeFromIndex(chunkIds));
+        afterCommitBoundary.afterCommit(() -> removeFromIndex(deletions));
         return new DeletionResult(deletedDocuments, deletedChunks, deletedTasks);
     }
 
-    private void removeFromIndex(List<String> chunkIds) {
-        for (String chunkId : chunkIds) {
+    private void removeFromIndex(List<finalassignmentbackend.rag.embedding.RagProcessingStore.Deletion> deletions) {
+        for (var deletion : deletions) {
             try {
-                indexManager.deleteChunk(chunkId);
+                indexManager.deleteChunk(deletion.chunkId(),deletion.generation());
             } catch (RuntimeException error) {
-                LOG.log(Level.WARNING, "Failed to delete RAG chunk from Elasticsearch: " + chunkId, error);
+                LOG.log(Level.WARNING, "Failed to delete RAG chunk from Elasticsearch: " + deletion.chunkId(), error);
             }
         }
     }

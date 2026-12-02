@@ -31,6 +31,8 @@ import java.util.logging.Logger;
 @Tag(name = "Deduction Management", description = "Deduction record management")
 @RolesAllowed({"SUPER_ADMIN", "ADMIN", "TRAFFIC_POLICE", "FINANCE"})
 public class DeductionInformationController {
+    @Inject
+    finalassignmentbackend.reliability.LedgerHttp ledgerHttp;
 
     private static final Logger LOG = Logger.getLogger(DeductionInformationController.class.getName());
 
@@ -47,32 +49,24 @@ public class DeductionInformationController {
     @RunOnVirtualThread
     public Response create(DeductionRecord request,
                            @HeaderParam("Idempotency-Key") String idempotencyKey) {
-        boolean useKey = hasKey(idempotencyKey);
-        try {
-            if (useKey) {
-                if (deductionRecordService.shouldSkipProcessing(idempotencyKey)) {
-                    return Response.status(208).build();
-                }
-                deductionRecordService.checkAndInsertIdempotency(idempotencyKey, request, "create");
+        return ledgerHttp.write(idempotencyKey, new finalassignmentbackend.reliability.LedgerScope("DeductionInformationController_CREATE", "POST", "DeductionInformationController.create"), request, () -> {
+            try {
+
+                DeductionRecord saved = deductionRecordService.createDeductionRecord(request);
+
+                return Response.status(Response.Status.CREATED).entity(saved).build();
+            } catch (finalassignmentbackend.reliability.IdempotencyReplayException ex) {
+                return Response.status(208).build();
+            } catch (finalassignmentbackend.reliability.IdempotencyConflictException ex) {
+                return Response.status(409).build();
+            } catch (finalassignmentbackend.reliability.IdempotencyInProgressException ex) {
+                return Response.status(409).build();
+            } catch (Exception ex) {
+
+                LOG.log(Level.SEVERE, "Create deduction failed", ex);
+                return Response.status(resolveStatus(ex)).build();
             }
-            DeductionRecord saved = deductionRecordService.createDeductionRecord(request);
-            if (useKey && saved.getDeductionId() != null) {
-                deductionRecordService.markHistorySuccess(idempotencyKey, saved.getDeductionId());
-            }
-            return Response.status(Response.Status.CREATED).entity(saved).build();
-        } catch (finalassignmentbackend.reliability.IdempotencyReplayException ex) {
-            return Response.status(208).build();
-        } catch (finalassignmentbackend.reliability.IdempotencyConflictException ex) {
-            return Response.status(409).build();
-        } catch (finalassignmentbackend.reliability.IdempotencyInProgressException ex) {
-            return Response.status(409).build();
-        } catch (Exception ex) {
-            if (useKey) {
-                deductionRecordService.markHistoryFailure(idempotencyKey, ex.getMessage());
-            }
-            LOG.log(Level.SEVERE, "Create deduction failed", ex);
-            return Response.status(resolveStatus(ex)).build();
-        }
+        });
     }
 
     @PUT
@@ -81,30 +75,25 @@ public class DeductionInformationController {
     public Response update(@PathParam("deductionId") Long deductionId,
                            DeductionRecord request,
                            @HeaderParam("Idempotency-Key") String idempotencyKey) {
-        boolean useKey = hasKey(idempotencyKey);
-        try {
-            request.setDeductionId(deductionId);
-            if (useKey) {
-                deductionRecordService.checkAndInsertIdempotency(idempotencyKey, request, "update");
+        return ledgerHttp.write(idempotencyKey, new finalassignmentbackend.reliability.LedgerScope("DeductionInformationController_UPDATE", "PUT", "DeductionInformationController.update" + "/" + deductionId), request, () -> {
+            try {
+                request.setDeductionId(deductionId);
+
+                DeductionRecord updated = deductionRecordService.updateDeductionRecord(request);
+
+                return Response.ok(updated).build();
+            } catch (finalassignmentbackend.reliability.IdempotencyReplayException ex) {
+                return Response.status(208).build();
+            } catch (finalassignmentbackend.reliability.IdempotencyConflictException ex) {
+                return Response.status(409).build();
+            } catch (finalassignmentbackend.reliability.IdempotencyInProgressException ex) {
+                return Response.status(409).build();
+            } catch (Exception ex) {
+
+                LOG.log(Level.SEVERE, "Update deduction failed", ex);
+                return Response.status(resolveStatus(ex)).build();
             }
-            DeductionRecord updated = deductionRecordService.updateDeductionRecord(request);
-            if (useKey && updated.getDeductionId() != null) {
-                deductionRecordService.markHistorySuccess(idempotencyKey, updated.getDeductionId());
-            }
-            return Response.ok(updated).build();
-        } catch (finalassignmentbackend.reliability.IdempotencyReplayException ex) {
-            return Response.status(208).build();
-        } catch (finalassignmentbackend.reliability.IdempotencyConflictException ex) {
-            return Response.status(409).build();
-        } catch (finalassignmentbackend.reliability.IdempotencyInProgressException ex) {
-            return Response.status(409).build();
-        } catch (Exception ex) {
-            if (useKey) {
-                deductionRecordService.markHistoryFailure(idempotencyKey, ex.getMessage());
-            }
-            LOG.log(Level.SEVERE, "Update deduction failed", ex);
-            return Response.status(resolveStatus(ex)).build();
-        }
+        });
     }
 
     @DELETE
@@ -298,8 +287,6 @@ public class DeductionInformationController {
     }
 
     private Response.Status resolveStatus(Exception ex) {
-        return (ex instanceof IllegalArgumentException || ex instanceof IllegalStateException)
-                ? Response.Status.BAD_REQUEST
-                : Response.Status.INTERNAL_SERVER_ERROR;
+        return finalassignmentbackend.reliability.WriteFailureStatus.of(ex);
     }
 }

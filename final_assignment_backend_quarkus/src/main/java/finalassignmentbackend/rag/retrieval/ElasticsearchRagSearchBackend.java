@@ -3,7 +3,6 @@ package finalassignmentbackend.rag.retrieval;
 import finalassignmentbackend.rag.access.RagAccessContext;
 import finalassignmentbackend.rag.access.RagAclPolicy;
 import finalassignmentbackend.rag.elasticsearch.ElasticsearchClient;
-import finalassignmentbackend.rag.elasticsearch.ElasticsearchException;
 import finalassignmentbackend.rag.elasticsearch.RagIndexManager;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
@@ -79,15 +78,7 @@ public class ElasticsearchRagSearchBackend implements RagSearchBackend {
     }
 
     private List<RagSearchHit> search(JsonObject body, boolean bm25) {
-        try {
-            return execute(indexManager.aliasName(), body, bm25);
-        } catch (ElasticsearchException error) {
-            String index = indexManager.indexName();
-            if (index == null || index.equals(indexManager.aliasName())) {
-                throw error;
-            }
-            return execute(index, body, bm25);
-        }
+        return execute(indexManager.aliasName(), body, bm25);
     }
 
     private List<RagSearchHit> execute(String index, JsonObject body, boolean bm25) {
@@ -143,7 +134,8 @@ public class ElasticsearchRagSearchBackend implements RagSearchBackend {
                 bm25 ? score : 0,
                 bm25 ? 0 : score,
                 score,
-                acl
+                acl,
+                source.getJsonNumber("processing_generation")==null?0:source.getJsonNumber("processing_generation").longValueExact()
         );
     }
 

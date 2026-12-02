@@ -1,14 +1,8 @@
 package finalassignmentbackend.service.admin;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
-import finalassignmentbackend.config.websocket.WsAction;
-import finalassignmentbackend.entity.SysRequestHistory;
 import finalassignmentbackend.entity.SysUser;
-import finalassignmentbackend.mapper.SysRequestHistoryMapper;
 import finalassignmentbackend.mapper.SysUserMapper;
-import io.quarkus.cache.CacheInvalidate;
-import io.quarkus.cache.CacheInvalidateAll;
-import io.quarkus.cache.CacheResult;
 import io.quarkus.runtime.annotations.RegisterForReflection;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
@@ -18,7 +12,6 @@ import org.mindrot.jbcrypt.BCrypt;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeParseException;
 import java.util.List;
-import java.util.Objects;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -31,32 +24,8 @@ public class SysUserService {
     @Inject
     SysUserMapper sysUserMapper;
 
-    @Inject
-    SysRequestHistoryMapper sysRequestHistoryMapper;
-
     @Transactional
-    @CacheInvalidate(cacheName = "sysUserCache")
-    @WsAction(service = "SysUserService", action = "checkAndInsertIdempotency", roles = {"SUPER_ADMIN", "ADMIN"})
-    public void checkAndInsertIdempotency(String idempotencyKey, SysUser user, String action) {
-        Objects.requireNonNull(user, "SysUser must not be null");
-        if (isBlank(idempotencyKey)) {
-            throw new IllegalArgumentException("Idempotency key must not be blank");
-        }
-        SysRequestHistory history = sysRequestHistoryMapper.selectByIdempotencyKey(idempotencyKey);
-        if (history != null) {
-            throw new RuntimeException("Duplicate sys user request detected");
-        }
-        SysRequestHistory newHistory = buildHistory(idempotencyKey);
-        sysRequestHistoryMapper.insert(newHistory);
-        newHistory.setBusinessStatus("SUCCESS");
-        newHistory.setBusinessId(user.getUserId());
-        newHistory.setRequestParams("PENDING");
-        newHistory.setUpdatedAt(LocalDateTime.now());
-        sysRequestHistoryMapper.updateById(newHistory);
-    }
 
-    @Transactional
-    @CacheInvalidate(cacheName = "sysUserCache")
     public SysUser createSysUser(SysUser user) {
         validateUser(user);
         sysUserMapper.insert(user);
@@ -64,7 +33,7 @@ public class SysUserService {
     }
 
     @Transactional
-    @CacheInvalidate(cacheName = "sysUserCache")
+
     public SysUser updateSysUser(SysUser user) {
         validateUserId(user);
         int rows = sysUserMapper.updateById(user);
@@ -74,9 +43,8 @@ public class SysUserService {
         return user;
     }
 
-
     @Transactional
-    @CacheInvalidateAll(cacheName = "sysUserCache")
+
     public SysUser updateOwnProfile(String username, SysUser patch) {
         SysUser existing = requireByUsername(username);
         if (patch != null) {
@@ -102,7 +70,7 @@ public class SysUserService {
     }
 
     @Transactional
-    @CacheInvalidateAll(cacheName = "sysUserCache")
+
     public void updateOwnPassword(String username, String rawPassword) {
         String password = normalizePassword(rawPassword);
         if (password.length() < 8) {
@@ -142,7 +110,7 @@ public class SysUserService {
     }
 
     @Transactional
-    @CacheInvalidate(cacheName = "sysUserCache")
+
     public void deleteSysUser(Long userId) {
         validateUserId(userId);
         int rows = sysUserMapper.deleteById(userId);
@@ -151,7 +119,6 @@ public class SysUserService {
         }
     }
 
-    @CacheResult(cacheName = "sysUserCache")
     public SysUser findById(Long userId) {
         validateUserId(userId);
         return sysUserMapper.selectById(userId);
@@ -161,7 +128,6 @@ public class SysUserService {
         return sysUserMapper.selectList(null);
     }
 
-    @CacheResult(cacheName = "sysUserCache")
     public SysUser findByUsername(String username) {
         if (isBlank(username)) {
             return null;
@@ -298,47 +264,6 @@ public class SysUserService {
         return fetchFromDatabase(wrapper, page, size);
     }
 
-    public boolean shouldSkipProcessing(String idempotencyKey) {
-        SysRequestHistory history = sysRequestHistoryMapper.selectByIdempotencyKey(idempotencyKey);
-        return history != null
-                && "SUCCESS".equalsIgnoreCase(history.getBusinessStatus())
-                && "DONE".equalsIgnoreCase(history.getRequestParams());
-    }
-
-    public void markHistorySuccess(String idempotencyKey, Long userId) {
-        SysRequestHistory history = sysRequestHistoryMapper.selectByIdempotencyKey(idempotencyKey);
-        if (history == null) {
-            log.log(Level.WARNING, "Cannot mark success for missing idempotency key {0}", idempotencyKey);
-            return;
-        }
-        history.setBusinessStatus("SUCCESS");
-        history.setBusinessId(userId);
-        history.setRequestParams("DONE");
-        history.setUpdatedAt(LocalDateTime.now());
-        sysRequestHistoryMapper.updateById(history);
-    }
-
-    public void markHistoryFailure(String idempotencyKey, String reason) {
-        SysRequestHistory history = sysRequestHistoryMapper.selectByIdempotencyKey(idempotencyKey);
-        if (history == null) {
-            log.log(Level.WARNING, "Cannot mark failure for missing idempotency key {0}", idempotencyKey);
-            return;
-        }
-        history.setBusinessStatus("FAILED");
-        history.setRequestParams(truncate(reason));
-        history.setUpdatedAt(LocalDateTime.now());
-        sysRequestHistoryMapper.updateById(history);
-    }
-
-    private SysRequestHistory buildHistory(String key) {
-        SysRequestHistory history = new SysRequestHistory();
-        history.setIdempotencyKey(key);
-        history.setBusinessStatus("PROCESSING");
-        history.setCreatedAt(LocalDateTime.now());
-        history.setUpdatedAt(LocalDateTime.now());
-        return history;
-    }
-
     private List<SysUser> fetchFromDatabase(QueryWrapper<SysUser> wrapper, int page, int size) {
         Page<SysUser> mpPage = new Page<>(Math.max(page, 1), Math.max(size, 1));
         sysUserMapper.selectPage(mpPage, wrapper);
@@ -399,10 +324,4 @@ public class SysUserService {
         return value == null || value.trim().isEmpty();
     }
 
-    private String truncate(String value) {
-        if (value == null) {
-            return null;
-        }
-        return value.length() <= 500 ? value : value.substring(0, 500);
-    }
 }

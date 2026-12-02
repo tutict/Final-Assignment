@@ -38,6 +38,8 @@ import java.util.stream.Collectors;
 @Tag(name = "Vehicle Information", description = "Vehicle information and binding management")
 @RolesAllowed({"SUPER_ADMIN", "ADMIN", "TRAFFIC_POLICE"})
 public class VehicleInformationController {
+    @Inject
+    finalassignmentbackend.reliability.LedgerHttp ledgerHttp;
 
     private static final Logger LOG = Logger.getLogger(VehicleInformationController.class.getName());
 
@@ -53,22 +55,19 @@ public class VehicleInformationController {
     @Inject
     DriverVehicleService driverVehicleService;
 
-
-
     @POST
     @RunOnVirtualThread
     public Response createVehicle(VehicleInformation request,
                                   @HeaderParam("Idempotency-Key") String idempotencyKey) {
-        try {
-            if (hasKey(idempotencyKey)) {
-                vehicleInformationService.checkAndInsertIdempotency(idempotencyKey, request, "create");
+        return ledgerHttp.write(idempotencyKey, new finalassignmentbackend.reliability.LedgerScope("VehicleInformationController_CREATE", "POST", "VehicleInformationController.createVehicle"), request, () -> {
+            try {
+                VehicleInformation saved = vehicleInformationService.createVehicleInformation(request);
+                return Response.status(Response.Status.CREATED).entity(saved).build();
+            } catch (Exception ex) {
+                LOG.log(Level.SEVERE, "Create vehicle failed", ex);
+                return Response.status(resolveStatus(ex)).build();
             }
-            VehicleInformation saved = vehicleInformationService.createVehicleInformation(request);
-            return Response.status(Response.Status.CREATED).entity(saved).build();
-        } catch (Exception ex) {
-            LOG.log(Level.SEVERE, "Create vehicle failed", ex);
-            return Response.status(resolveStatus(ex)).build();
-        }
+        });
     }
 
     @PUT
@@ -77,17 +76,16 @@ public class VehicleInformationController {
     public Response updateVehicle(@PathParam("vehicleId") Long vehicleId,
                                   VehicleInformation request,
                                   @HeaderParam("Idempotency-Key") String idempotencyKey) {
-        try {
-            request.setVehicleId(vehicleId);
-            if (hasKey(idempotencyKey)) {
-                vehicleInformationService.checkAndInsertIdempotency(idempotencyKey, request, "update");
+        return ledgerHttp.write(idempotencyKey, new finalassignmentbackend.reliability.LedgerScope("VehicleInformationController_UPDATE", "PUT", "VehicleInformationController.updateVehicle" + "/" + vehicleId), request, () -> {
+            try {
+                request.setVehicleId(vehicleId);
+                VehicleInformation updated = vehicleInformationService.updateVehicleInformation(request);
+                return Response.ok(updated).build();
+            } catch (Exception ex) {
+                LOG.log(Level.SEVERE, "Update vehicle failed", ex);
+                return Response.status(resolveStatus(ex)).build();
             }
-            VehicleInformation updated = vehicleInformationService.updateVehicleInformation(request);
-            return Response.ok(updated).build();
-        } catch (Exception ex) {
-            LOG.log(Level.SEVERE, "Update vehicle failed", ex);
-            return Response.status(resolveStatus(ex)).build();
-        }
+        });
     }
 
     @DELETE
@@ -251,27 +249,19 @@ public class VehicleInformationController {
     public Response bindDriver(@PathParam("vehicleId") Long vehicleId,
                                DriverVehicle relation,
                                @HeaderParam("Idempotency-Key") String idempotencyKey) {
-        boolean useKey = hasKey(idempotencyKey);
-        try {
-            relation.setVehicleId(vehicleId);
-            if (useKey) {
-                if (driverVehicleService.shouldSkipProcessing(idempotencyKey)) {
-                    return Response.status(208).build();
-                }
-                driverVehicleService.checkAndInsertIdempotency(idempotencyKey, relation, "create");
+        return ledgerHttp.write(idempotencyKey, new finalassignmentbackend.reliability.LedgerScope("VehicleInformationController_CREATE", "POST", "VehicleInformationController.bindDriver" + "/" + vehicleId), relation, () -> {
+            try {
+                relation.setVehicleId(vehicleId);
+
+                DriverVehicle saved = driverVehicleService.createBinding(relation);
+
+                return Response.status(Response.Status.CREATED).entity(saved).build();
+            } catch (Exception ex) {
+
+                LOG.log(Level.SEVERE, "Create driver-vehicle binding failed", ex);
+                return Response.status(resolveStatus(ex)).build();
             }
-            DriverVehicle saved = driverVehicleService.createBinding(relation);
-            if (useKey && saved.getId() != null) {
-                driverVehicleService.markHistorySuccess(idempotencyKey, saved.getId());
-            }
-            return Response.status(Response.Status.CREATED).entity(saved).build();
-        } catch (Exception ex) {
-            if (useKey) {
-                driverVehicleService.markHistoryFailure(idempotencyKey, ex.getMessage());
-            }
-            LOG.log(Level.SEVERE, "Create driver-vehicle binding failed", ex);
-            return Response.status(resolveStatus(ex)).build();
-        }
+        });
     }
 
     @GET
@@ -309,24 +299,19 @@ public class VehicleInformationController {
     public Response updateBinding(@PathParam("bindingId") Long bindingId,
                                   DriverVehicle relation,
                                   @HeaderParam("Idempotency-Key") String idempotencyKey) {
-        boolean useKey = hasKey(idempotencyKey);
-        try {
-            relation.setId(bindingId);
-            if (useKey) {
-                driverVehicleService.checkAndInsertIdempotency(idempotencyKey, relation, "update");
+        return ledgerHttp.write(idempotencyKey, new finalassignmentbackend.reliability.LedgerScope("VehicleInformationController_UPDATE", "PUT", "VehicleInformationController.updateBinding" + "/" + bindingId), relation, () -> {
+            try {
+                relation.setId(bindingId);
+
+                DriverVehicle updated = driverVehicleService.updateBinding(relation);
+
+                return Response.ok(updated).build();
+            } catch (Exception ex) {
+
+                LOG.log(Level.SEVERE, "Update driver-vehicle binding failed", ex);
+                return Response.status(resolveStatus(ex)).build();
             }
-            DriverVehicle updated = driverVehicleService.updateBinding(relation);
-            if (useKey && updated.getId() != null) {
-                driverVehicleService.markHistorySuccess(idempotencyKey, updated.getId());
-            }
-            return Response.ok(updated).build();
-        } catch (Exception ex) {
-            if (useKey) {
-                driverVehicleService.markHistoryFailure(idempotencyKey, ex.getMessage());
-            }
-            LOG.log(Level.SEVERE, "Update driver-vehicle binding failed", ex);
-            return Response.status(resolveStatus(ex)).build();
-        }
+        });
     }
 
     @GET
@@ -547,8 +532,6 @@ public class VehicleInformationController {
     }
 
     private Response.Status resolveStatus(Exception ex) {
-        return (ex instanceof IllegalArgumentException || ex instanceof IllegalStateException)
-                ? Response.Status.BAD_REQUEST
-                : Response.Status.INTERNAL_SERVER_ERROR;
+        return finalassignmentbackend.reliability.WriteFailureStatus.of(ex);
     }
 }

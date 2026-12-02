@@ -27,10 +27,11 @@ import java.util.Set;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
-import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 
 @ApplicationScoped
 public class RagIndexingService {
+    @Inject AfterCommitBoundary afterCommitBoundary;
+    @Inject finalassignmentbackend.rag.embedding.RagProcessingStore processing;
 
     private static final Logger LOG = Logger.getLogger(RagIndexingService.class.getName());
 
@@ -58,34 +59,35 @@ public class RagIndexingService {
     public RagIndexingResult index(RagSourceDocument sourceDocument) {
         RagDocumentService.DocumentUpsert upsert = documentService.upsert(sourceDocument);
         RagDocument document = upsert.document();
+        processing.lockDocumentChunks(document.getId());
         List<RagChunk> chunks = new ArrayList<>();
         List<RagEmbeddingTask> tasks = new ArrayList<>();
         for (Chunker.Chunk chunk : chunker.chunk(sourceDocument)) {
-            RagChunk ragChunk = chunkService.upsert(document, chunk);
-            RagEmbeddingTask task = embeddingTaskService.ensurePendingTask(ragChunk, upsert.aclChanged());
+            RagChunkService.ChunkUpsert chunkUpsert = chunkService.upsert(document, chunk);
+            RagChunk ragChunk = chunkUpsert.chunk();
+            RagEmbeddingTask task = embeddingTaskService.ensurePendingTask(ragChunk, upsert.indexChanged() || chunkUpsert.indexChanged());
             if (!RagEmbeddingStatus.SUCCEEDED.equals(task.getStatus())) {
                 chunkService.markPendingEmbedding(ragChunk);
             }
             chunks.add(ragChunk);
             tasks.add(task);
         }
-        List<String> removedChunkIds = chunkService.replaceExcept(
+        List<finalassignmentbackend.rag.embedding.RagProcessingStore.Deletion> removedChunkIds = chunkService.replaceExcept(
                 document.getId(),
                 chunks.stream().map(RagChunk::getId).toList()
         );
-        embeddingTaskService.deleteByChunkIds(removedChunkIds);
         documentService.markIndexed(document);
-        new AfterCommitBoundary().afterCommit(() -> removeFromIndex(removedChunkIds));
+        afterCommitBoundary.afterCommit(() -> removeFromIndex(removedChunkIds));
         return new RagIndexingResult(document, List.copyOf(chunks), List.copyOf(tasks));
     }
 
     /** ES 里的向量文档必须随分块一起消失，删除失败只记日志：库里的分块才是权威数据。 */
-    private void removeFromIndex(List<String> chunkIds) {
-        for (String chunkId : chunkIds) {
+    private void removeFromIndex(List<finalassignmentbackend.rag.embedding.RagProcessingStore.Deletion> deletions) {
+        for (var deletion : deletions) {
             try {
-                indexManager.deleteChunk(chunkId);
+                indexManager.deleteChunk(deletion.chunkId(), deletion.generation());
             } catch (RuntimeException error) {
-                LOG.log(Level.WARNING, "Failed to delete RAG chunk from Elasticsearch: " + chunkId, error);
+                LOG.log(Level.WARNING, "Failed to delete RAG chunk from Elasticsearch: " + deletion.chunkId(), error);
             }
         }
     }
@@ -115,7 +117,7 @@ class RagDocumentService {
      * @param aclChanged 可见性相关的字段（acl_scope 与 metadata）是否发生变化；
      *                   变化时必须重新生成向量，否则 ES 里留着旧 ACL 的副本
      */
-    record DocumentUpsert(RagDocument document, boolean aclChanged) {
+    record DocumentUpsert(RagDocument document, boolean indexChanged) {
     }
 
     DocumentUpsert upsert(RagSourceDocument source) {
@@ -127,9 +129,12 @@ class RagDocumentService {
         );
         String contentHash = ChineseTextChunker.normalizedContentSha256Of(source.content());
         LocalDateTime now = LocalDateTime.now();
-        RagDocument document = mapper.selectById(id);
+        RagDocument document = mapper.selectOne(new QueryWrapper<RagDocument>().eq("id", id).last("FOR UPDATE"));
         boolean insert = document == null;
-        boolean aclChanged = insert || !sameAcl(document, source);
+        boolean indexChanged = insert || !sameAcl(document, source)
+                || !java.util.Objects.equals(document.getTitle(), source.title())
+                || !java.util.Objects.equals(document.getRoute(), source.route())
+                || !java.util.Objects.equals(document.getSourceType(), source.sourceType());
         if (insert) {
             document = new RagDocument();
             document.setId(id);
@@ -151,7 +156,7 @@ class RagDocumentService {
         } else {
             mapper.updateById(document);
         }
-        return new DocumentUpsert(document, aclChanged);
+        return new DocumentUpsert(document, indexChanged);
     }
 
     void markIndexed(RagDocument document) {
@@ -165,17 +170,25 @@ class RagDocumentService {
         String metadata = source.metadataJson() == null ? "" : source.metadataJson();
         String storedScope = document.getAclScope() == null ? "" : document.getAclScope();
         String storedMetadata = document.getMetadataJson() == null ? "" : document.getMetadataJson();
-        return scope.equals(storedScope) && metadata.equals(storedMetadata);
+        if(!scope.equals(storedScope))return false;
+        String incoming=metadata.isBlank()?"{}":metadata;
+        String stored=storedMetadata.isBlank()?"{}":storedMetadata;
+        try(jakarta.json.JsonReader left=jakarta.json.Json.createReader(new java.io.StringReader(incoming));
+            jakarta.json.JsonReader right=jakarta.json.Json.createReader(new java.io.StringReader(stored))) {
+            return left.readValue().equals(right.readValue());
+        }catch(jakarta.json.JsonException invalid){throw new IllegalArgumentException("Invalid RAG metadata JSON",invalid);}
     }
 
     private static String normalizeAclScope(String aclScope) {
         String normalized = aclScope == null ? "PUBLIC" : aclScope.toUpperCase(Locale.ROOT);
-        return ACL_SCOPES.contains(normalized) ? normalized : "PUBLIC";
+        if(!ACL_SCOPES.contains(normalized))throw new IllegalArgumentException("Invalid RAG ACL scope: "+normalized);
+        return normalized;
     }
 }
 
 @ApplicationScoped
 class RagChunkService {
+    @Inject finalassignmentbackend.rag.embedding.RagProcessingStore processing;
 
     private final RagChunkMapper mapper;
 
@@ -183,21 +196,23 @@ class RagChunkService {
         this.mapper = mapper;
     }
 
-    List<String> replaceExcept(String documentId, List<String> keepIds) {
+    List<finalassignmentbackend.rag.embedding.RagProcessingStore.Deletion> replaceExcept(String documentId, List<String> keepIds) {
         Set<String> keep = new HashSet<>(keepIds == null ? List.of() : keepIds);
-        List<RagChunk> existing = mapper.selectList(new QueryWrapper<RagChunk>().eq("document_id", documentId));
-        List<String> removed = new ArrayList<>();
+        List<RagChunk> existing = mapper.selectList(new QueryWrapper<RagChunk>().eq("document_id", documentId).orderByAsc("id"));
+        List<finalassignmentbackend.rag.embedding.RagProcessingStore.Deletion> removed = new ArrayList<>();
         for (RagChunk chunk : existing) {
             if (chunk.getId() == null || keep.contains(chunk.getId())) {
                 continue;
             }
-            mapper.deleteById(chunk.getId());
-            removed.add(chunk.getId());
+            var deletion = processing.deleteChunk(chunk.getId());
+            if (deletion != null) removed.add(deletion);
         }
         return removed;
     }
 
-    RagChunk upsert(RagDocument document, Chunker.Chunk chunk) {
+    record ChunkUpsert(RagChunk chunk, boolean indexChanged) { }
+
+    ChunkUpsert upsert(RagDocument document, Chunker.Chunk chunk) {
         String id = RagHashSupport.stableId(
                 "chk",
                 document.getId(),
@@ -205,10 +220,12 @@ class RagChunkService {
                 chunk.contentHash()
         );
         LocalDateTime now = LocalDateTime.now();
-        RagChunk ragChunk = mapper.selectById(id);
+        RagChunk ragChunk = mapper.selectOne(new QueryWrapper<RagChunk>().eq("id", id).last("FOR UPDATE"));
         boolean insert = ragChunk == null;
         // 分块 id 由内容哈希决定：id 不变就说明内容没变，已有的向量仍然有效，不必重新排队。
-        boolean contentUnchanged = !insert && chunk.contentHash().equals(ragChunk.getContentHash());
+        boolean contentUnchanged = !insert && chunk.contentHash().equals(ragChunk.getContentHash())
+                && java.util.Objects.equals(chunk.content(), ragChunk.getContent())
+                && java.util.Objects.equals(chunk.sourceField(), ragChunk.getSourceField());
         if (insert) {
             ragChunk = new RagChunk();
             ragChunk.setId(id);
@@ -230,7 +247,7 @@ class RagChunkService {
         } else {
             mapper.updateById(ragChunk);
         }
-        return ragChunk;
+        return new ChunkUpsert(ragChunk, !contentUnchanged);
     }
 
     /** 把分块退回待嵌入状态，检索侧据此排除还没写入 ES 的向量。 */
@@ -246,6 +263,8 @@ class RagChunkService {
 
 @ApplicationScoped
 class RagEmbeddingTaskService {
+    @Inject finalassignmentbackend.rag.embedding.RagProcessingStore processing;
+    @Inject RagChunkMapper chunks;
 
     static final String STATUS_PENDING = RagEmbeddingStatus.PENDING;
     static final String STATUS_SUCCEEDED = RagEmbeddingStatus.SUCCEEDED;
@@ -263,20 +282,6 @@ class RagEmbeddingTaskService {
         this(mapper, new RagProperties());
     }
 
-    void deleteByChunkIds(List<String> chunkIds) {
-        if (chunkIds == null || chunkIds.isEmpty()) {
-            return;
-        }
-        List<RagEmbeddingTask> tasks = mapper.selectList(
-                new QueryWrapper<RagEmbeddingTask>().in("chunk_id", chunkIds)
-        );
-        for (RagEmbeddingTask task : tasks) {
-            if (task.getChunkId() != null && chunkIds.contains(task.getChunkId())) {
-                mapper.deleteById(task.getId());
-            }
-        }
-    }
-
     /**
      * 保证分块有且只有一条待处理任务。
      *
@@ -286,57 +291,19 @@ class RagEmbeddingTaskService {
     RagEmbeddingTask ensurePendingTask(RagChunk chunk, boolean aclChanged) {
         String provider = normalize(properties.getEmbeddingProvider(), "unassigned");
         String model = normalize(properties.getEmbeddingModel(), "unassigned");
-        LocalDateTime now = LocalDateTime.now();
-
         List<RagEmbeddingTask> existing = mapper.selectList(new QueryWrapper<RagEmbeddingTask>()
-                .eq("chunk_id", chunk.getId())
-                .orderByDesc("created_at"));
+                .eq("chunk_id", chunk.getId()).orderByAsc("id").last("FOR UPDATE"));
         RagEmbeddingTask task = existing.isEmpty() ? null : existing.get(0);
-        for (int i = 1; i < existing.size(); i++) {
-            mapper.deleteById(existing.get(i).getId());
-        }
-
-        if (task == null) {
-            String taskKey = RagHashSupport.stableId("emb", chunk.getId(), provider, model);
-            task = new RagEmbeddingTask();
-            task.setId(taskKey);
-            task.setChunkId(chunk.getId());
-            task.setTaskKey(taskKey);
-            task.setProvider(provider);
-            task.setModel(model);
-            task.setStatus(STATUS_PENDING);
-            task.setAttemptCount(0);
-            task.setCreatedAt(now);
-            task.setUpdatedAt(now);
-            mapper.insert(task);
-            return task;
-        }
-
-        boolean upToDate = !aclChanged
-                && STATUS_SUCCEEDED.equals(task.getStatus())
-                && provider.equals(task.getProvider())
-                && model.equals(task.getModel())
-                && RagEmbeddingStatus.CHUNK_EMBEDDED.equals(chunk.getStatus());
-        if (!upToDate) {
-            UpdateWrapper<RagEmbeddingTask> wrapper = new UpdateWrapper<>();
-            wrapper.set("provider", provider)
-                    .set("model", model)
-                    .set("status", STATUS_PENDING)
-                    .set("attempt_count", 0)
-                    .set("updated_at", now)
-                    .setSql("next_retry_at = null")
-                    .setSql("last_error = null")
-                    .eq("id", task.getId());
-            mapper.update(null, wrapper);
-            task.setProvider(provider);
-            task.setModel(model);
-            task.setStatus(STATUS_PENDING);
-            task.setAttemptCount(0);
-            task.setNextRetryAt(null);
-            task.setLastError(null);
-            task.setUpdatedAt(now);
-        }
-        return task;
+        boolean unchanged = task != null && !aclChanged && provider.equals(task.getProvider())
+                && model.equals(task.getModel()) && task.getProcessingGeneration() != null
+                && task.getProcessingGeneration() > 0
+                && java.util.Objects.equals(task.getProcessingGeneration(), chunk.getProcessingGeneration());
+        if (unchanged) return task;
+        processing.requeue(chunk.getId(), provider, model);
+        RagChunk current = chunks.selectById(chunk.getId());
+        chunk.setProcessingGeneration(current.getProcessingGeneration());
+        chunk.setStatus(current.getStatus());
+        return mapper.selectOne(new QueryWrapper<RagEmbeddingTask>().eq("chunk_id", chunk.getId()).orderByAsc("id").last("LIMIT 1"));
     }
 
     private static String normalize(String value, String fallback) {

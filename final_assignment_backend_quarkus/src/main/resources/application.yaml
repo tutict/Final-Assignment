@@ -9,6 +9,9 @@
 # ────────────────────────────────────────────────────────────────────────────
 
 quarkus:
+  arc:
+    # These business beans are also reached through the runtime WsAction registry.
+    unremovable-types: finalassignmentbackend.service.**
   cache:
     redis:
       appealCache:
@@ -61,6 +64,15 @@ quarkus:
   # allowedOrigns as a pattern covers the dev origins without a literal "*"
   # origin, whose combination with allowCredentials is rejected by browsers.
   http:
+    proxy:
+      proxy-address-forwarding: true
+      allow-forwarded: false
+      allow-x-forwarded: true
+      # NetWorkHandler forwards the actual peer and connects over loopback.
+      # Other deployments must explicitly configure their trusted proxy addresses.
+      trusted-proxies:
+        - 127.0.0.1
+        - "::1"
     cors:
       enabled: true
       origins: http://localhost:3000,http://127.0.0.1:3000,http://localhost:8080,http://127.0.0.1:8080,http://localhost:5173,http://127.0.0.1:5173,http://localhost:15173,http://127.0.0.1:15173,http://localhost:13000,http://127.0.0.1:13000

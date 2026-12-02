@@ -18,9 +18,7 @@ import java.lang.reflect.Proxy;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -218,6 +216,8 @@ class RagBackfillJobTest {
     }
 
     private static final class FakeStore implements RagEmbeddingTaskStore {
+        @Override public String maxChunkId() {return null;}
+        @Override public List<RagChunk> selectChunksPage(String after,String through,int limit) {return List.of();}
 
         private final List<String> createdTasks = new ArrayList<>();
         private final List<String> resetTasks = new ArrayList<>();
@@ -277,13 +277,22 @@ class RagBackfillJobTest {
         }
 
         @Override
+        public finalassignmentbackend.rag.embedding.RagProcessingStore.QueueCounts requeueChunk(RagChunk chunk, String provider, String model) {
+            int changed=resetChunk(chunk,model);
+            int updated=resetTasks(chunk.getId(),provider,model);
+            if(updated==0)createPendingTask(chunk.getId(),provider,model);
+            return new finalassignmentbackend.rag.embedding.RagProcessingStore.QueueCounts(changed,updated,updated==0?1:0);
+        }
+
+        @Override
+        public boolean currentClaim(RagEmbeddingTask claim) { return true; }
+
         public int resetChunk(RagChunk chunk, String model) {
             resetChunks.add(chunk.getId());
             chunk.setStatus(RagEmbeddingStatus.CHUNK_PENDING_EMBEDDING);
             return 1;
         }
 
-        @Override
         public int resetTasks(String chunkId, String provider, String model) {
             if (!existingTaskChunkIds.contains(chunkId)) {
                 return 0;
@@ -292,7 +301,6 @@ class RagBackfillJobTest {
             return 1;
         }
 
-        @Override
         public void createPendingTask(String chunkId, String provider, String model) {
             createdTasks.add(chunkId);
         }

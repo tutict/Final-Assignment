@@ -17,6 +17,7 @@ public final class LedgerIdempotencyDecider {
         if (!exists) {
             return Outcome.INSERT;
         }
+        if (!samePayload(storedParams, incomingFingerprint)) return Outcome.CONFLICT;
         String normalized = status == null ? "" : status.trim();
         if ("FAILED".equalsIgnoreCase(normalized)) {
             return Outcome.RETRY;
@@ -25,18 +26,13 @@ public final class LedgerIdempotencyDecider {
             return (age != null && age.compareTo(PROCESSING_TTL) >= 0) ? Outcome.RETRY : Outcome.IN_PROGRESS;
         }
         if ("SUCCESS".equalsIgnoreCase(normalized)) {
-            return samePayload(storedParams, incomingFingerprint) ? Outcome.REPLAY : Outcome.CONFLICT;
+            return Outcome.REPLAY;
         }
         return Outcome.CONFLICT;
     }
 
     private static boolean samePayload(String storedParams, String incomingFingerprint) {
-        if (incomingFingerprint == null || incomingFingerprint.isBlank()) {
-            return true;
-        }
-        if (storedParams == null || storedParams.isBlank() || "DONE".equalsIgnoreCase(storedParams)) {
-            return true;
-        }
-        return storedParams.equals(incomingFingerprint);
+        return incomingFingerprint != null && !incomingFingerprint.isBlank()
+                && storedParams != null && !storedParams.isBlank() && storedParams.equals(incomingFingerprint);
     }
 }

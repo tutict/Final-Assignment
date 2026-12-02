@@ -2,32 +2,21 @@ package finalassignmentbackend.service.driver;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import finalassignmentbackend.config.websocket.WsAction;
-import finalassignmentbackend.entity.SysRequestHistory;
 import finalassignmentbackend.entity.VehicleInformation;
-import finalassignmentbackend.mapper.SysRequestHistoryMapper;
 import finalassignmentbackend.mapper.VehicleInformationMapper;
 import finalassignmentbackend.mapper.DriverVehicleMapper;
-import io.quarkus.cache.CacheInvalidate;
-import io.quarkus.cache.CacheResult;
 import io.quarkus.runtime.annotations.RegisterForReflection;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import jakarta.transaction.Transactional;
 
-import java.time.LocalDateTime;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
-import java.util.Set;
-import java.util.logging.Level;
-import java.util.logging.Logger;
 import java.util.stream.Collectors;
 
 @ApplicationScoped
 @RegisterForReflection
 public class VehicleInformationService {
-
-    private static final Logger log = Logger.getLogger(VehicleInformationService.class.getName());
 
     @Inject
     VehicleInformationMapper vehicleInformationMapper;
@@ -35,32 +24,8 @@ public class VehicleInformationService {
     @Inject
     DriverVehicleMapper driverVehicleMapper;
 
-    @Inject
-    SysRequestHistoryMapper sysRequestHistoryMapper;
-
     @Transactional
-    @CacheInvalidate(cacheName = "vehicleCache")
-    @WsAction(service = "VehicleInformationService", action = "checkAndInsertIdempotency", roles = {"SUPER_ADMIN", "ADMIN", "TRAFFIC_POLICE"})
-    public void checkAndInsertIdempotency(String idempotencyKey, VehicleInformation vehicleInformation, String action) {
-        Objects.requireNonNull(vehicleInformation, "Vehicle information must not be null");
-        if (isBlank(idempotencyKey)) {
-            throw new IllegalArgumentException("Idempotency key must not be blank");
-        }
-        SysRequestHistory existing = sysRequestHistoryMapper.selectByIdempotencyKey(idempotencyKey);
-        if (existing != null) {
-            throw new RuntimeException("Duplicate vehicle request detected");
-        }
-        SysRequestHistory history = buildHistory(idempotencyKey);
-        sysRequestHistoryMapper.insert(history);
-        history.setBusinessStatus("SUCCESS");
-        history.setBusinessId(vehicleInformation.getVehicleId());
-        history.setRequestParams("PENDING");
-        history.setUpdatedAt(LocalDateTime.now());
-        sysRequestHistoryMapper.updateById(history);
-    }
 
-    @Transactional
-    @CacheInvalidate(cacheName = "vehicleCache")
     public VehicleInformation createVehicleInformation(VehicleInformation vehicleInformation) {
         validateVehicle(vehicleInformation);
         vehicleInformationMapper.insert(vehicleInformation);
@@ -68,7 +33,7 @@ public class VehicleInformationService {
     }
 
     @Transactional
-    @CacheInvalidate(cacheName = "vehicleCache")
+
     public VehicleInformation updateVehicleInformation(VehicleInformation vehicleInformation) {
         validateVehicleId(vehicleInformation);
         int rows = vehicleInformationMapper.updateById(vehicleInformation);
@@ -79,7 +44,7 @@ public class VehicleInformationService {
     }
 
     @Transactional
-    @CacheInvalidate(cacheName = "vehicleCache")
+
     @WsAction(service = "VehicleInformationService", action = "deleteVehicleInformation", roles = {"SUPER_ADMIN", "ADMIN", "TRAFFIC_POLICE"})
     public void deleteVehicleInformation(Long vehicleId) {
         validateVehicleId(vehicleId);
@@ -90,7 +55,7 @@ public class VehicleInformationService {
     }
 
     @Transactional
-    @CacheInvalidate(cacheName = "vehicleCache")
+
     @WsAction(service = "VehicleInformationService", action = "deleteVehicleInformationByLicensePlate", roles = {"SUPER_ADMIN", "ADMIN", "TRAFFIC_POLICE"})
     public void deleteVehicleInformationByLicensePlate(String licensePlate) {
         validateInput(licensePlate, "Invalid license plate number");
@@ -99,7 +64,6 @@ public class VehicleInformationService {
         vehicleInformationMapper.delete(queryWrapper);
     }
 
-    @CacheResult(cacheName = "vehicleCache")
     @WsAction(service = "VehicleInformationService", action = "getVehicleInformationById", roles = {"SUPER_ADMIN", "ADMIN", "TRAFFIC_POLICE"})
     public VehicleInformation getVehicleInformationById(Long vehicleId) {
         validateVehicleId(vehicleId);
@@ -111,7 +75,6 @@ public class VehicleInformationService {
         return vehicleInformationMapper.selectList(null);
     }
 
-    @CacheResult(cacheName = "vehicleCache")
     @WsAction(service = "VehicleInformationService", action = "getVehicleInformationByLicensePlate", roles = {"SUPER_ADMIN", "ADMIN", "TRAFFIC_POLICE"})
     public VehicleInformation getVehicleInformationByLicensePlate(String licensePlate) {
         validateInput(licensePlate, "Invalid license plate number");
@@ -228,45 +191,12 @@ public class VehicleInformationService {
                 .collect(Collectors.toList());
     }
 
-    @CacheResult(cacheName = "vehicleCache")
     @WsAction(service = "VehicleInformationService", action = "isLicensePlateExists", roles = {"SUPER_ADMIN", "ADMIN", "TRAFFIC_POLICE"})
     public boolean isLicensePlateExists(String licensePlate) {
         validateInput(licensePlate, "Invalid license plate number");
         QueryWrapper<VehicleInformation> queryWrapper = new QueryWrapper<>();
         queryWrapper.eq("license_plate", licensePlate);
         return vehicleInformationMapper.selectCount(queryWrapper) > 0;
-    }
-
-    public boolean shouldSkipProcessing(String idempotencyKey) {
-        SysRequestHistory history = sysRequestHistoryMapper.selectByIdempotencyKey(idempotencyKey);
-        return history != null
-                && "SUCCESS".equalsIgnoreCase(history.getBusinessStatus())
-                && "DONE".equalsIgnoreCase(history.getRequestParams());
-    }
-
-    public void markHistorySuccess(String idempotencyKey, Long vehicleId) {
-        SysRequestHistory history = sysRequestHistoryMapper.selectByIdempotencyKey(idempotencyKey);
-        if (history == null) {
-            log.log(Level.WARNING, "Cannot mark success for missing idempotency key {0}", idempotencyKey);
-            return;
-        }
-        history.setBusinessStatus("SUCCESS");
-        history.setBusinessId(vehicleId);
-        history.setRequestParams("DONE");
-        history.setUpdatedAt(LocalDateTime.now());
-        sysRequestHistoryMapper.updateById(history);
-    }
-
-    public void markHistoryFailure(String idempotencyKey, String reason) {
-        SysRequestHistory history = sysRequestHistoryMapper.selectByIdempotencyKey(idempotencyKey);
-        if (history == null) {
-            log.log(Level.WARNING, "Cannot mark failure for missing idempotency key {0}", idempotencyKey);
-            return;
-        }
-        history.setBusinessStatus("FAILED");
-        history.setRequestParams(truncate(reason));
-        history.setUpdatedAt(LocalDateTime.now());
-        sysRequestHistoryMapper.updateById(history);
     }
 
     public List<VehicleInformation> getVehicleInformationByDriverId(Long driverId, int page, int size) {
@@ -301,15 +231,6 @@ public class VehicleInformationService {
                 .filter(Objects::nonNull)
                 .distinct()
                 .collect(Collectors.toList());
-    }
-
-    private SysRequestHistory buildHistory(String key) {
-        SysRequestHistory history = new SysRequestHistory();
-        history.setIdempotencyKey(key);
-        history.setBusinessStatus("PROCESSING");
-        history.setCreatedAt(LocalDateTime.now());
-        history.setUpdatedAt(LocalDateTime.now());
-        return history;
     }
 
     private List<VehicleInformation> fetchFromDatabase(QueryWrapper<VehicleInformation> wrapper, int page, int size) {
@@ -354,10 +275,4 @@ public class VehicleInformationService {
         return value == null || value.trim().isEmpty();
     }
 
-    private String truncate(String value) {
-        if (value == null) {
-            return null;
-        }
-        return value.length() <= 500 ? value : value.substring(0, 500);
-    }
 }

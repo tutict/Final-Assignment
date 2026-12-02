@@ -14,6 +14,8 @@ import java.time.LocalDateTime;
 @Data
 @TableName("appeal_record")
 public class AppealRecord implements Serializable {
+    @TableField("quarkus_edit_version")
+    private Integer version;
     /**
      * 序列化版??UID
      */

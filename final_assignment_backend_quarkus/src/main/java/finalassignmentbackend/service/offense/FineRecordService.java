@@ -1,24 +1,16 @@
 package finalassignmentbackend.service.offense;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
-import finalassignmentbackend.config.websocket.WsAction;
 import finalassignmentbackend.entity.FineRecord;
-import finalassignmentbackend.entity.SysRequestHistory;
 import finalassignmentbackend.mapper.FineRecordMapper;
-import finalassignmentbackend.mapper.SysRequestHistoryMapper;
-import finalassignmentbackend.reliability.HistoryReserve;
-import io.quarkus.cache.CacheInvalidate;
-import io.quarkus.cache.CacheResult;
 import io.quarkus.runtime.annotations.RegisterForReflection;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import jakarta.transaction.Transactional;
 
 import java.time.LocalDate;
-import java.time.LocalDateTime;
 import java.time.format.DateTimeParseException;
 import java.util.List;
-import java.util.Objects;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -31,24 +23,8 @@ public class FineRecordService {
     @Inject
     FineRecordMapper fineRecordMapper;
 
-    @Inject
-    SysRequestHistoryMapper sysRequestHistoryMapper;
-
     @Transactional
-    @CacheInvalidate(cacheName = "fineRecordCache")
-    @WsAction(service = "FineRecordService", action = "checkAndInsertIdempotency", roles = {"SUPER_ADMIN", "ADMIN", "TRAFFIC_POLICE", "FINANCE"})
-    public void checkAndInsertIdempotency(String idempotencyKey, FineRecord record, String action) {
-        Objects.requireNonNull(record, "Fine record must not be null");
-        if (isBlank(idempotencyKey)) {
-            throw new IllegalArgumentException("Idempotency key must not be blank");
-        }
-        HistoryReserve.reserve(sysRequestHistoryMapper, idempotencyKey, "FINE_" + action.toUpperCase(),
-                HistoryReserve.sha256(record.getOffenseId() + "|" + record.getFineAmount() + "|"
-                        + record.getDriverId() + "|" + record.getPaymentStatus()));
-    }
 
-    @Transactional
-    @CacheInvalidate(cacheName = "fineRecordCache")
     public FineRecord createFineRecord(FineRecord record) {
         validateRecord(record);
         fineRecordMapper.insert(record);
@@ -56,7 +32,7 @@ public class FineRecordService {
     }
 
     @Transactional
-    @CacheInvalidate(cacheName = "fineRecordCache")
+
     public FineRecord updateFineRecord(FineRecord record) {
         validateRecordId(record);
         int rows = fineRecordMapper.updateById(record);
@@ -67,7 +43,7 @@ public class FineRecordService {
     }
 
     @Transactional
-    @CacheInvalidate(cacheName = "fineRecordCache")
+
     public void deleteFineRecord(Long fineId) {
         validateRecordId(fineId);
         int rows = fineRecordMapper.deleteById(fineId);
@@ -76,7 +52,6 @@ public class FineRecordService {
         }
     }
 
-    @CacheResult(cacheName = "fineRecordCache")
     public FineRecord findById(Long fineId) {
         validateRecordId(fineId);
         return fineRecordMapper.selectById(fineId);
@@ -154,7 +129,6 @@ public class FineRecordService {
         return fetchFromDatabase(wrapper, page, size);
     }
 
-
     public List<FineRecord> searchByPayee(String payee, int page, int size) {
         if (isBlank(payee)) {
             return List.of();
@@ -190,46 +164,6 @@ public class FineRecordService {
         }
         String text = value.trim();
         return text.length() >= 10 ? text.substring(0, 10) : text;
-    }
-
-    public boolean shouldSkipProcessing(String idempotencyKey) {
-        SysRequestHistory history = sysRequestHistoryMapper.selectByIdempotencyKey(idempotencyKey);
-        return history != null
-                && "SUCCESS".equalsIgnoreCase(history.getBusinessStatus())
-                && "DONE".equalsIgnoreCase(history.getRequestParams());
-    }
-
-    public void markHistorySuccess(String idempotencyKey, Long fineId) {
-        SysRequestHistory history = sysRequestHistoryMapper.selectByIdempotencyKey(idempotencyKey);
-        if (history == null) {
-            log.log(Level.WARNING, "Cannot mark success for missing idempotency key {0}", idempotencyKey);
-            return;
-        }
-        history.setBusinessStatus("SUCCESS");
-        history.setBusinessId(fineId);
-        history.setUpdatedAt(LocalDateTime.now());
-        sysRequestHistoryMapper.updateById(history);
-    }
-
-    public void markHistoryFailure(String idempotencyKey, String reason) {
-        SysRequestHistory history = sysRequestHistoryMapper.selectByIdempotencyKey(idempotencyKey);
-        if (history == null) {
-            log.log(Level.WARNING, "Cannot mark failure for missing idempotency key {0}", idempotencyKey);
-            return;
-        }
-        history.setBusinessStatus("FAILED");
-        history.setRequestParams(truncate(reason));
-        history.setUpdatedAt(LocalDateTime.now());
-        sysRequestHistoryMapper.updateById(history);
-    }
-
-    private SysRequestHistory buildHistory(String key) {
-        SysRequestHistory history = new SysRequestHistory();
-        history.setIdempotencyKey(key);
-        history.setBusinessStatus("PROCESSING");
-        history.setCreatedAt(LocalDateTime.now());
-        history.setUpdatedAt(LocalDateTime.now());
-        return history;
     }
 
     private List<FineRecord> fetchFromDatabase(QueryWrapper<FineRecord> wrapper, int page, int size) {
@@ -295,10 +229,4 @@ public class FineRecordService {
         return value == null || value.trim().isEmpty();
     }
 
-    private String truncate(String value) {
-        if (value == null) {
-            return null;
-        }
-        return value.length() <= 500 ? value : value.substring(0, 500);
-    }
 }

@@ -39,26 +39,30 @@ public class ProgressItemController {
     @Inject
     SysRequestHistoryService sysRequestHistoryService;
 
+    @Inject com.fasterxml.jackson.databind.ObjectMapper requestMapper;
+
     @POST
     @RolesAllowed({"SUPER_ADMIN", "ADMIN", "USER"})
     @RunOnVirtualThread
-    public Response create(SysRequestHistory request,
+    public Response create(jakarta.json.JsonObject payload,
                            @HeaderParam("Idempotency-Key") String idempotencyKey,
                            @Context SecurityContext securityContext) {
         try {
+            SysRequestHistory request = readPayload(payload).toHistory();
             // 普通用户强制归属自己；管理员未显式指定负责人时也记为当前登录人，
             // 与单体/Go 后端的归属语义保持一致，避免同一张表出现“未记录”行。
             if (isRegularUser(securityContext) || request.getUserId() == null) {
                 request.setUserId(sysRequestHistoryService.resolveUserId(securityContext.getUserPrincipal().getName()));
             }
             if (hasKey(idempotencyKey)) {
-                if (sysRequestHistoryService.findByIdempotencyKey(idempotencyKey).isPresent()) {
-                    return Response.status(208).build();
-                }
                 request.setIdempotencyKey(idempotencyKey);
             }
-            SysRequestHistory saved = sysRequestHistoryService.createSysRequestHistory(request);
+            SysRequestHistory saved = sysRequestHistoryService.createGeneral(request, securityContext.getUserPrincipal().getName());
             return Response.status(Response.Status.CREATED).entity(saved).build();
+        } catch (finalassignmentbackend.reliability.IdempotencyReplayException ex) {
+            return Response.status(208).build();
+        } catch (finalassignmentbackend.reliability.IdempotencyConflictException ex) {
+            return Response.status(409).build();
         } catch (Exception ex) {
             LOG.log(Level.SEVERE, "Create request history failed", ex);
             return Response.status(resolveStatus(ex)).build();
@@ -69,11 +73,14 @@ public class ProgressItemController {
     @Path("/{historyId}")
     @RunOnVirtualThread
     public Response update(@PathParam("historyId") Long historyId,
-                           SysRequestHistory request) {
+                           jakarta.json.JsonObject payload) {
         try {
+            SysRequestHistory request = readPayload(payload).toHistory();
             request.setId(historyId);
             SysRequestHistory updated = sysRequestHistoryService.updateSysRequestHistory(request);
             return Response.ok(updated).build();
+        } catch (finalassignmentbackend.reliability.IdempotencyConflictException ex) {
+            return Response.status(409).build();
         } catch (Exception ex) {
             LOG.log(Level.SEVERE, "Update request history failed", ex);
             return Response.status(resolveStatus(ex)).build();
@@ -87,6 +94,8 @@ public class ProgressItemController {
         try {
             sysRequestHistoryService.deleteSysRequestHistory(historyId);
             return Response.noContent().build();
+        } catch (finalassignmentbackend.reliability.IdempotencyConflictException ex) {
+            return Response.status(409).build();
         } catch (Exception ex) {
             LOG.log(Level.WARNING, "Delete request history failed", ex);
             return Response.status(resolveStatus(ex)).build();
@@ -190,6 +199,12 @@ public class ProgressItemController {
         return value != null && !value.isBlank();
     }
 
+    private finalassignmentbackend.dto.ProgressWriteRequest readPayload(jakarta.json.JsonObject payload) {
+        if(payload==null)throw new IllegalArgumentException("Progress payload is required");
+        try{return requestMapper.readValue(payload.toString(),finalassignmentbackend.dto.ProgressWriteRequest.class);}
+        catch(com.fasterxml.jackson.core.JsonProcessingException invalid){throw new IllegalArgumentException("Invalid or protected progress field",invalid);}
+    }
+
     private boolean isRegularUser(SecurityContext securityContext) {
         if (securityContext == null || securityContext.getUserPrincipal() == null) {
             return false;
@@ -199,8 +214,6 @@ public class ProgressItemController {
     }
 
     private Response.Status resolveStatus(Exception ex) {
-        return (ex instanceof IllegalArgumentException || ex instanceof IllegalStateException)
-                ? Response.Status.BAD_REQUEST
-                : Response.Status.INTERNAL_SERVER_ERROR;
+        return finalassignmentbackend.reliability.WriteFailureStatus.of(ex);
     }
 }

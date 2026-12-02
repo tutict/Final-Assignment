@@ -25,6 +25,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * 知识库来源 / ACL 放行」的分块都不允许进入结果。
  */
 class MySqlRagCandidateStoreTest {
+    @Test
+    void olderProcessingGenerationIsInvisibleEvenWhenTheChunkIsEmbedded() {
+        documents.add(document("doc-1", "PUBLIC", "{}"));
+        RagChunk current=chunk("chunk-1","doc-1","current content");
+        current.setProcessingGeneration(2L);
+        chunks.add(current);
+        assertTrue(store.resolve(List.of(hit("chunk-1",1.0)),driver()).isEmpty());
+    }
 
     private MySqlRagCandidateStore store;
     private List<RagDocument> documents;
@@ -139,7 +147,7 @@ class MySqlRagCandidateStoreTest {
     private static RagSearchHit hit(String chunkId, double score) {
         return new RagSearchHit(chunkId, "doc-1", "罚款应当在十五日内缴纳。", "缴款期限",
                 "MANUAL", "manual_rag_document", "source-1", "content", "/userFineListPage",
-                1.0, 0, score, new RagAclPolicy.DocumentAcl("PUBLIC", Set.of(), Set.of(), Set.of()));
+                  1.0, 0, score, new RagAclPolicy.DocumentAcl("PUBLIC", Set.of(), Set.of(), Set.of()),1);
     }
 
     private static RagDocument document(String id, String aclScope, String metadataJson) {
@@ -161,6 +169,7 @@ class MySqlRagCandidateStoreTest {
         chunk.setDocumentId(documentId);
         chunk.setContent(content);
         chunk.setStatus("EMBEDDED");
+        chunk.setProcessingGeneration(1L);
         return chunk;
     }
 

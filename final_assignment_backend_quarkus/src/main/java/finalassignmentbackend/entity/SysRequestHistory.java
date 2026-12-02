@@ -68,6 +68,27 @@ public class SysRequestHistory implements Serializable {
     @TableField("business_status")
     private String businessStatus;
 
+    @TableField("quarkus_generation")
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    @jakarta.json.bind.annotation.JsonbTransient
+    private Long quarkusGeneration;
+    @TableField("quarkus_owner")
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    @jakarta.json.bind.annotation.JsonbTransient
+    private String quarkusOwner;
+    @TableField("quarkus_error")
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    @jakarta.json.bind.annotation.JsonbTransient
+    private String quarkusError;
+    @TableField("quarkus_fingerprint")
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    @jakarta.json.bind.annotation.JsonbTransient
+    private String quarkusFingerprint;
+    @TableField("record_kind")
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    @jakarta.json.bind.annotation.JsonbTransient
+    private String recordKind;
+
     /**
      * 用户 ID
      */

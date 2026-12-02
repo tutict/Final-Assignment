@@ -93,8 +93,19 @@ public class RagEmbeddingWorker {
      * 只有显式重排才能把向量重新灌回索引。
      */
     public RequeueResult requeueAll(int requestedLimit) {
-        int limit = Math.min(Math.max(1, requestedLimit), 5000);
-        return requeueChunks(store.selectChunks(limit));
+        int limit = Math.min(Math.max(1, requestedLimit), 1000);
+        String through=store.maxChunkId();
+        if(through==null)return new RequeueResult(0,0,0);
+        String after=null;int chunks=0,tasks=0,created=0;
+        while(true) {
+            List<RagChunk> page=store.selectChunksPage(after,through,limit);
+            if(page.isEmpty())break;
+            RequeueResult result=requeueChunks(page);
+            chunks+=result.requeuedChunks();tasks+=result.requeuedTasks();created+=result.createdTasks();
+            after=page.getLast().getId();
+            if(page.size()<limit)break;
+        }
+        return new RequeueResult(chunks,tasks,created);
     }
 
     private RequeueResult requeueChunks(List<RagChunk> chunks) {
@@ -102,47 +113,52 @@ public class RagEmbeddingWorker {
         int requeuedTasks = 0;
         int createdTasks = 0;
         for (RagChunk chunk : chunks) {
-            requeuedChunks += store.resetChunk(chunk, provider.modelName());
-            int updated = store.resetTasks(chunk.getId(), provider.providerName(), provider.modelName());
-            if (updated == 0) {
-                store.createPendingTask(chunk.getId(), provider.providerName(), provider.modelName());
-                createdTasks++;
-            } else {
-                requeuedTasks += updated;
-            }
+            RagProcessingStore.QueueCounts result = store.requeueChunk(chunk, provider.providerName(), provider.modelName());
+            requeuedChunks += result.chunks();
+            requeuedTasks += result.tasks();
+            createdTasks += result.created();
         }
         return new RequeueResult(requeuedChunks, requeuedTasks, createdTasks);
     }
 
-    private boolean processTask(RagEmbeddingTask candidate) {
-        if (!store.claim(candidate, provider.providerName(), provider.modelName())) {
-            return false;
-        }
-        RagEmbeddingTask task = store.reload(candidate.getId());
-        if (task == null) {
-            return false;
-        }
-        RagChunk chunk = store.findChunk(task.getChunkId());
-        if (chunk == null) {
-            store.poison(task, "RAG chunk does not exist: " + task.getChunkId());
-            return false;
-        }
-        RagDocument document = store.findDocument(chunk.getDocumentId());
-        if (document == null) {
-            store.poison(task, "RAG document does not exist: " + chunk.getDocumentId());
-            return false;
-        }
+    private boolean processTask(RagEmbeddingTask task) {
+        boolean acquired = false;
         try {
+            acquired = store.claim(task, provider.providerName(), provider.modelName());
+            if (!acquired) return false;
+            RagChunk chunk = store.findChunk(task.getChunkId());
+            if (chunk == null) {
+                store.poison(task, "RAG chunk does not exist: " + task.getChunkId());
+                return false;
+            }
+            RagDocument document = store.findDocument(chunk.getDocumentId());
+            if (document == null) {
+                store.poison(task, "RAG document does not exist: " + chunk.getDocumentId());
+                return false;
+            }
             float[] vector = provider.embed(chunk.getContent());
-            JsonObject source = sourceFactory.build(document, chunk, vector,
-                    provider.providerName(), provider.modelName());
+            if (!store.currentClaim(task)) return false;
+            JsonObject source = sourceFactory.build(document, chunk, vector, provider.providerName(), provider.modelName());
             indexManager.indexChunk(chunk.getId(), source);
             store.markSucceeded(chunk, task, provider.modelName(),
                     embeddingHash(provider.providerName(), provider.modelName(), chunk.getContentHash(), vector));
             return true;
+        } catch (RagClaimLostException lost) {
+            return false;
         } catch (RuntimeException error) {
-            store.markFailed(task, error.getMessage(), properties.getEmbeddingMaxAttempts(),
-                    properties.getEmbeddingRetryDelay());
+            if (acquired) {
+                try {
+                    store.markFailed(task, error.getMessage(), properties.getEmbeddingMaxAttempts(),
+                            properties.getEmbeddingRetryDelay());
+                } catch (RuntimeException persistenceFailure) {
+                    error.addSuppressed(persistenceFailure);
+                    java.util.logging.Logger.getLogger(RagEmbeddingWorker.class.getName()).log(
+                            java.util.logging.Level.WARNING, "RAG failure could not be saved; lease expiry will recover task " + task.getId(), error);
+                }
+            } else {
+                java.util.logging.Logger.getLogger(RagEmbeddingWorker.class.getName()).log(
+                        java.util.logging.Level.WARNING, "RAG task acquisition failed: " + task.getId(), error);
+            }
             return false;
         }
     }

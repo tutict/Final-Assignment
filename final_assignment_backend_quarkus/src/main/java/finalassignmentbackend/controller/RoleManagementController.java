@@ -32,6 +32,8 @@ import java.util.logging.Logger;
 @Tag(name = "Role Management", description = "System role management")
 @RolesAllowed({"SUPER_ADMIN", "ADMIN"})
 public class RoleManagementController {
+    @Inject
+    finalassignmentbackend.reliability.LedgerHttp ledgerHttp;
 
     private static final Logger LOG = Logger.getLogger(RoleManagementController.class.getName());
 
@@ -45,26 +47,18 @@ public class RoleManagementController {
     @RunOnVirtualThread
     public Response createRole(SysRole request,
                                @HeaderParam("Idempotency-Key") String idempotencyKey) {
-        boolean useKey = hasKey(idempotencyKey);
-        try {
-            if (useKey) {
-                if (sysRoleService.shouldSkipProcessing(idempotencyKey)) {
-                    return Response.status(208).build();
-                }
-                sysRoleService.checkAndInsertIdempotency(idempotencyKey, request, "create");
+        return ledgerHttp.write(idempotencyKey, new finalassignmentbackend.reliability.LedgerScope("RoleManagementController_CREATE", "POST", "RoleManagementController.createRole"), request, () -> {
+            try {
+
+                SysRole saved = sysRoleService.createSysRole(request);
+
+                return Response.status(Response.Status.CREATED).entity(saved).build();
+            } catch (Exception ex) {
+
+                LOG.log(Level.SEVERE, "Create role failed", ex);
+                return Response.status(resolveStatus(ex)).build();
             }
-            SysRole saved = sysRoleService.createSysRole(request);
-            if (useKey && saved.getRoleId() != null) {
-                sysRoleService.markHistorySuccess(idempotencyKey, saved.getRoleId());
-            }
-            return Response.status(Response.Status.CREATED).entity(saved).build();
-        } catch (Exception ex) {
-            if (useKey) {
-                sysRoleService.markHistoryFailure(idempotencyKey, ex.getMessage());
-            }
-            LOG.log(Level.SEVERE, "Create role failed", ex);
-            return Response.status(resolveStatus(ex)).build();
-        }
+        });
     }
 
     @PUT
@@ -73,24 +67,19 @@ public class RoleManagementController {
     public Response updateRole(@PathParam("roleId") Integer roleId,
                                SysRole request,
                                @HeaderParam("Idempotency-Key") String idempotencyKey) {
-        boolean useKey = hasKey(idempotencyKey);
-        try {
-            request.setRoleId(roleId);
-            if (useKey) {
-                sysRoleService.checkAndInsertIdempotency(idempotencyKey, request, "update");
+        return ledgerHttp.write(idempotencyKey, new finalassignmentbackend.reliability.LedgerScope("RoleManagementController_UPDATE", "PUT", "RoleManagementController.updateRole" + "/" + roleId), request, () -> {
+            try {
+                request.setRoleId(roleId);
+
+                SysRole updated = sysRoleService.updateSysRole(request);
+
+                return Response.ok(updated).build();
+            } catch (Exception ex) {
+
+                LOG.log(Level.SEVERE, "Update role failed", ex);
+                return Response.status(resolveStatus(ex)).build();
             }
-            SysRole updated = sysRoleService.updateSysRole(request);
-            if (useKey && updated.getRoleId() != null) {
-                sysRoleService.markHistorySuccess(idempotencyKey, updated.getRoleId());
-            }
-            return Response.ok(updated).build();
-        } catch (Exception ex) {
-            if (useKey) {
-                sysRoleService.markHistoryFailure(idempotencyKey, ex.getMessage());
-            }
-            LOG.log(Level.SEVERE, "Update role failed", ex);
-            return Response.status(resolveStatus(ex)).build();
-        }
+        });
     }
 
     @DELETE
@@ -253,27 +242,19 @@ public class RoleManagementController {
     public Response addPermission(@PathParam("roleId") Integer roleId,
                                   SysRolePermission relation,
                                   @HeaderParam("Idempotency-Key") String idempotencyKey) {
-        boolean useKey = hasKey(idempotencyKey);
-        try {
-            relation.setRoleId(roleId);
-            if (useKey) {
-                if (sysRolePermissionService.shouldSkipProcessing(idempotencyKey)) {
-                    return Response.status(208).build();
-                }
-                sysRolePermissionService.checkAndInsertIdempotency(idempotencyKey, relation, "create");
+        return ledgerHttp.write(idempotencyKey, new finalassignmentbackend.reliability.LedgerScope("RoleManagementController_CREATE", "POST", "RoleManagementController.addPermission" + "/" + roleId), relation, () -> {
+            try {
+                relation.setRoleId(roleId);
+
+                SysRolePermission saved = sysRolePermissionService.createRelation(relation);
+
+                return Response.status(Response.Status.CREATED).entity(saved).build();
+            } catch (Exception ex) {
+
+                LOG.log(Level.SEVERE, "Add role permission failed", ex);
+                return Response.status(resolveStatus(ex)).build();
             }
-            SysRolePermission saved = sysRolePermissionService.createRelation(relation);
-            if (useKey && saved.getId() != null) {
-                sysRolePermissionService.markHistorySuccess(idempotencyKey, saved.getId());
-            }
-            return Response.status(Response.Status.CREATED).entity(saved).build();
-        } catch (Exception ex) {
-            if (useKey) {
-                sysRolePermissionService.markHistoryFailure(idempotencyKey, ex.getMessage());
-            }
-            LOG.log(Level.SEVERE, "Add role permission failed", ex);
-            return Response.status(resolveStatus(ex)).build();
-        }
+        });
     }
 
     @DELETE
@@ -311,24 +292,19 @@ public class RoleManagementController {
     public Response updatePermission(@PathParam("relationId") Long relationId,
                                      SysRolePermission relation,
                                      @HeaderParam("Idempotency-Key") String idempotencyKey) {
-        boolean useKey = hasKey(idempotencyKey);
-        try {
-            relation.setId(relationId);
-            if (useKey) {
-                sysRolePermissionService.checkAndInsertIdempotency(idempotencyKey, relation, "update");
+        return ledgerHttp.write(idempotencyKey, new finalassignmentbackend.reliability.LedgerScope("RoleManagementController_UPDATE", "PUT", "RoleManagementController.updatePermission" + "/" + relationId), relation, () -> {
+            try {
+                relation.setId(relationId);
+
+                SysRolePermission updated = sysRolePermissionService.updateRelation(relation);
+
+                return Response.ok(updated).build();
+            } catch (Exception ex) {
+
+                LOG.log(Level.SEVERE, "Update role permission failed", ex);
+                return Response.status(resolveStatus(ex)).build();
             }
-            SysRolePermission updated = sysRolePermissionService.updateRelation(relation);
-            if (useKey && updated.getId() != null) {
-                sysRolePermissionService.markHistorySuccess(idempotencyKey, updated.getId());
-            }
-            return Response.ok(updated).build();
-        } catch (Exception ex) {
-            if (useKey) {
-                sysRolePermissionService.markHistoryFailure(idempotencyKey, ex.getMessage());
-            }
-            LOG.log(Level.SEVERE, "Update role permission failed", ex);
-            return Response.status(resolveStatus(ex)).build();
-        }
+        });
     }
 
     @GET
@@ -392,8 +368,6 @@ public class RoleManagementController {
     }
 
     private Response.Status resolveStatus(Exception ex) {
-        return (ex instanceof IllegalArgumentException || ex instanceof IllegalStateException)
-                ? Response.Status.BAD_REQUEST
-                : Response.Status.INTERNAL_SERVER_ERROR;
+        return finalassignmentbackend.reliability.WriteFailureStatus.of(ex);
     }
 }
