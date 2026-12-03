@@ -48,6 +48,9 @@ management:
 jwt:
   access-token-expiration: ${JWT_ACCESS_TOKEN_EXPIRATION:3600}
   refresh-token-expiration: ${JWT_REFRESH_TOKEN_EXPIRATION:604800}
+  # 时间校验默认不允许偏差。ML-DSA: now < exp + skew 且 nbf <= now + skew。
+  # iat 保留现有的最多提前 300 秒策略；Clock 可通过 TokenProvider 构造器注入。
+  clock-skew-seconds: ${JWT_CLOCK_SKEW_SECONDS:0}
   # ML-DSA 密钥轮换配置（可选）。keys 为版本化密钥环，见 MlDsaKeyRingProperties。
   ml-dsa:
     rotation:

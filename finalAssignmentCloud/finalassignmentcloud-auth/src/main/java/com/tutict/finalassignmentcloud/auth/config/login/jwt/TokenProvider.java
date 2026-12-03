@@ -1,6 +1,7 @@
 package com.tutict.finalassignmentcloud.auth.config.login.jwt;
 
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.tutict.finalassignmentcloud.config.security.pqc.MlDsaKeyRing;
 import com.tutict.finalassignmentcloud.config.security.pqc.PqcProviderInitializer;
@@ -12,15 +13,19 @@ import io.jsonwebtoken.JwtException;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
 import lombok.Getter;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import jakarta.annotation.PostConstruct;
 
 import javax.crypto.SecretKey;
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.security.PublicKey;
 import java.security.Signature;
+import java.time.Clock;
+import java.time.Instant;
 import java.util.*;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -45,13 +50,24 @@ public class TokenProvider {
     @Value("${jwt.access-token-expiration:3600}")
     private long accessTokenExpirationSeconds;
 
+    @Value("${jwt.clock-skew-seconds:0}")
+    private long clockSkewSeconds;
+
     private final MlDsaKeyRing mlDsaKeyRing;
+    private final Clock clock;
     private SecretKey secretKey;
     private JwtAlgorithm algorithm;
-    private final ObjectMapper objectMapper = new ObjectMapper();
+    private final ObjectMapper objectMapper = new ObjectMapper()
+            .enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS);
 
+    @Autowired
     public TokenProvider(MlDsaKeyRing mlDsaKeyRing) {
+        this(mlDsaKeyRing, Clock.systemUTC());
+    }
+
+    public TokenProvider(MlDsaKeyRing mlDsaKeyRing, Clock clock) {
         this.mlDsaKeyRing = mlDsaKeyRing;
+        this.clock = Objects.requireNonNull(clock, "clock");
     }
 
     private static final Map<String, RoleMetadata> ROLE_SCHEMA;
@@ -72,6 +88,9 @@ public class TokenProvider {
         PqcProviderInitializer.ensureBouncyCastle();
         if (accessTokenExpirationSeconds <= 0) {
             throw new IllegalStateException("jwt.access-token-expiration must be greater than 0 seconds");
+        }
+        if (clockSkewSeconds < 0 || clockSkewSeconds > Long.MAX_VALUE / 1000L) {
+            throw new IllegalStateException("jwt.clock-skew-seconds must be non-negative and fit in milliseconds");
         }
         this.algorithm = JwtAlgorithm.from(configuredAlgorithm);
         if (algorithm == JwtAlgorithm.ML_DSA_65) {
@@ -200,7 +219,14 @@ public class TokenProvider {
         Map<String, Object> claims = claims(token);
         Object expObj = claims.get("exp");
         if (expObj instanceof Number n) {
-            return Math.max(n.longValue() * 1000L - System.currentTimeMillis(), 0L);
+            BigDecimal expMillis = new BigDecimal(n.toString()).scaleByPowerOfTen(3);
+            long expirationMillis = expMillis.longValue();
+            if (expMillis.compareTo(BigDecimal.valueOf(expirationMillis)) > 0) {
+                expirationMillis = Math.addExact(expirationMillis, 1L);
+            }
+            long acceptedUntilMillis = Math.addExact(expirationMillis, clockSkewSeconds * 1000L);
+            // Round the acceptance cutoff up without expanding untrusted decimal exponents.
+            return Math.max(Math.subtractExact(acceptedUntilMillis, clock.millis()), 1L);
         }
         return 0L;
     }
@@ -263,7 +289,7 @@ public class TokenProvider {
     // ---- token build / parse ----
 
     private String buildAccessToken(String username, String roles, String roleTypes, String dataScope) {
-        long now = System.currentTimeMillis();
+        long now = clock.millis();
         if (algorithm == JwtAlgorithm.ML_DSA_65) {
             return buildMlDsaAccessToken(username, roles, roleTypes, dataScope, now);
         }
@@ -371,20 +397,23 @@ public class TokenProvider {
             Map<String, Object> parsedPayload = objectMapper.readValue(payload, new TypeReference<Map<String, Object>>() {
             });
 
-            // Validate expiration
-            Object expObj = parsedPayload.get("exp");
-            if (expObj == null) {
-                throw new IllegalArgumentException("ML-DSA token missing exp claim");
+            Instant now = clock.instant();
+            BigDecimal nowSeconds = BigDecimal.valueOf(now.getEpochSecond())
+                    .add(BigDecimal.valueOf(now.getNano(), 9));
+            BigDecimal skewSeconds = BigDecimal.valueOf(clockSkewSeconds);
+            BigDecimal expSeconds = numericDateClaim(parsedPayload, "exp", true);
+            // Blacklist TTLs use long milliseconds; unsupported expiration dates must fail before authentication.
+            BigDecimal latestExpirationSeconds = BigDecimal.valueOf(Long.MAX_VALUE, 3).subtract(skewSeconds);
+            if (expSeconds.compareTo(latestExpirationSeconds) > 0) {
+                throw new IllegalArgumentException("ML-DSA token expiration exceeds the supported millisecond range");
             }
-            long expSeconds;
-            if (expObj instanceof Number n) {
-                expSeconds = n.longValue();
-            } else {
-                throw new IllegalArgumentException("ML-DSA token exp claim is not a number");
-            }
-            long nowSeconds = System.currentTimeMillis() / 1000L;
-            if (nowSeconds > expSeconds) {
+            // RFC 7519: now < exp + skew, and nbf <= now + skew.
+            if (nowSeconds.subtract(skewSeconds).compareTo(expSeconds) >= 0) {
                 throw new IllegalArgumentException("ML-DSA token has expired");
+            }
+            BigDecimal nbfSeconds = numericDateClaim(parsedPayload, "nbf", false);
+            if (nbfSeconds != null && nowSeconds.add(skewSeconds).compareTo(nbfSeconds) < 0) {
+                throw new IllegalArgumentException("ML-DSA token is not yet valid");
             }
 
             // Validate subject
@@ -394,12 +423,9 @@ public class TokenProvider {
             }
 
             // Validate iat (must not be significantly in the future)
-            Object iatObj = parsedPayload.get("iat");
-            if (iatObj instanceof Number iatNum) {
-                long iatSeconds = iatNum.longValue();
-                if (iatSeconds > nowSeconds + 300) {
-                    throw new IllegalArgumentException("ML-DSA token has iat in the future");
-                }
+            BigDecimal iatSeconds = numericDateClaim(parsedPayload, "iat", false);
+            if (iatSeconds != null && iatSeconds.compareTo(nowSeconds.add(BigDecimal.valueOf(300))) > 0) {
+                throw new IllegalArgumentException("ML-DSA token has iat in the future");
             }
 
             return parsedPayload;
@@ -413,6 +439,8 @@ public class TokenProvider {
     private Claims parseClaims(String token) {
         return Jwts.parser()
                 .verifyWith(secretKey)
+                .clock(() -> Date.from(clock.instant()))
+                .clockSkewSeconds(clockSkewSeconds)
                 .build()
                 .parseSignedClaims(token)
                 .getPayload();
@@ -427,6 +455,20 @@ public class TokenProvider {
     }
 
     // ---- helpers ----
+
+    private static BigDecimal numericDateClaim(Map<String, Object> claims, String name, boolean required) {
+        if (!claims.containsKey(name)) {
+            if (required) {
+                throw new IllegalArgumentException("ML-DSA token missing " + name + " claim");
+            }
+            return null;
+        }
+        Object value = claims.get(name);
+        if (!(value instanceof Number number)) {
+            throw new IllegalArgumentException("ML-DSA token " + name + " claim is not a number");
+        }
+        return new BigDecimal(number.toString());
+    }
 
     private static String base64UrlEncode(byte[] bytes) {
         return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
