@@ -93,6 +93,7 @@ class RagChunkSourceFactoryTest {
 
     private static RagChunk chunk() {
         RagChunk chunk = new RagChunk();
+        chunk.setProcessingGeneration(1L);
         chunk.setId("chunk-1");
         chunk.setDocumentId("doc-1");
         chunk.setContent("违章处理流程");

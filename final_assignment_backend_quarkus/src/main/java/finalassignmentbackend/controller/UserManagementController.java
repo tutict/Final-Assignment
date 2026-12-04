@@ -33,6 +33,8 @@ import java.util.logging.Logger;
 @Tag(name = "User Management", description = "System user management")
 @RolesAllowed({"SUPER_ADMIN", "ADMIN"})
 public class UserManagementController {
+    @Inject
+    finalassignmentbackend.reliability.LedgerHttp ledgerHttp;
 
     private static final Logger LOG = Logger.getLogger(UserManagementController.class.getName());
 
@@ -46,26 +48,18 @@ public class UserManagementController {
     @RunOnVirtualThread
     public Response createUser(SysUser request,
                                @HeaderParam("Idempotency-Key") String idempotencyKey) {
-        boolean useKey = hasKey(idempotencyKey);
-        try {
-            if (useKey) {
-                if (sysUserService.shouldSkipProcessing(idempotencyKey)) {
-                    return Response.status(208).build();
-                }
-                sysUserService.checkAndInsertIdempotency(idempotencyKey, request, "create");
+        return ledgerHttp.write(idempotencyKey, new finalassignmentbackend.reliability.LedgerScope("UserManagementController_CREATE", "POST", "UserManagementController.createUser"), request, () -> {
+            try {
+
+                SysUser saved = sysUserService.createSysUser(request);
+
+                return Response.status(Response.Status.CREATED).entity(saved).build();
+            } catch (Exception ex) {
+
+                LOG.log(Level.SEVERE, "Create user failed", ex);
+                return Response.status(resolveStatus(ex)).build();
             }
-            SysUser saved = sysUserService.createSysUser(request);
-            if (useKey && saved.getUserId() != null) {
-                sysUserService.markHistorySuccess(idempotencyKey, saved.getUserId());
-            }
-            return Response.status(Response.Status.CREATED).entity(saved).build();
-        } catch (Exception ex) {
-            if (useKey) {
-                sysUserService.markHistoryFailure(idempotencyKey, ex.getMessage());
-            }
-            LOG.log(Level.SEVERE, "Create user failed", ex);
-            return Response.status(resolveStatus(ex)).build();
-        }
+        });
     }
 
     @PUT
@@ -74,24 +68,19 @@ public class UserManagementController {
     public Response updateUser(@PathParam("userId") Long userId,
                                SysUser request,
                                @HeaderParam("Idempotency-Key") String idempotencyKey) {
-        boolean useKey = hasKey(idempotencyKey);
-        try {
-            request.setUserId(userId);
-            if (useKey) {
-                sysUserService.checkAndInsertIdempotency(idempotencyKey, request, "update");
+        return ledgerHttp.write(idempotencyKey, new finalassignmentbackend.reliability.LedgerScope("UserManagementController_UPDATE", "PUT", "UserManagementController.updateUser" + "/" + userId), request, () -> {
+            try {
+                request.setUserId(userId);
+
+                SysUser updated = sysUserService.updateSysUser(request);
+
+                return Response.ok(updated).build();
+            } catch (Exception ex) {
+
+                LOG.log(Level.SEVERE, "Update user failed", ex);
+                return Response.status(resolveStatus(ex)).build();
             }
-            SysUser updated = sysUserService.updateSysUser(request);
-            if (useKey && updated.getUserId() != null) {
-                sysUserService.markHistorySuccess(idempotencyKey, updated.getUserId());
-            }
-            return Response.ok(updated).build();
-        } catch (Exception ex) {
-            if (useKey) {
-                sysUserService.markHistoryFailure(idempotencyKey, ex.getMessage());
-            }
-            LOG.log(Level.SEVERE, "Update user failed", ex);
-            return Response.status(resolveStatus(ex)).build();
-        }
+        });
     }
 
     @DELETE
@@ -106,7 +95,6 @@ public class UserManagementController {
             return Response.status(resolveStatus(ex)).build();
         }
     }
-
 
     @GET
     @Path("/me")
@@ -358,27 +346,19 @@ public class UserManagementController {
     public Response addUserRole(@PathParam("userId") Long userId,
                                 SysUserRole relation,
                                 @HeaderParam("Idempotency-Key") String idempotencyKey) {
-        boolean useKey = hasKey(idempotencyKey);
-        try {
-            relation.setUserId(userId);
-            if (useKey) {
-                if (sysUserRoleService.shouldSkipProcessing(idempotencyKey)) {
-                    return Response.status(208).build();
-                }
-                sysUserRoleService.checkAndInsertIdempotency(idempotencyKey, relation, "create");
+        return ledgerHttp.write(idempotencyKey, new finalassignmentbackend.reliability.LedgerScope("UserManagementController_CREATE", "POST", "UserManagementController.addUserRole" + "/" + userId), relation, () -> {
+            try {
+                relation.setUserId(userId);
+
+                SysUserRole saved = sysUserRoleService.createRelation(relation);
+
+                return Response.status(Response.Status.CREATED).entity(saved).build();
+            } catch (Exception ex) {
+
+                LOG.log(Level.SEVERE, "Add user role failed", ex);
+                return Response.status(resolveStatus(ex)).build();
             }
-            SysUserRole saved = sysUserRoleService.createRelation(relation);
-            if (useKey && saved.getId() != null) {
-                sysUserRoleService.markHistorySuccess(idempotencyKey, saved.getId());
-            }
-            return Response.status(Response.Status.CREATED).entity(saved).build();
-        } catch (Exception ex) {
-            if (useKey) {
-                sysUserRoleService.markHistoryFailure(idempotencyKey, ex.getMessage());
-            }
-            LOG.log(Level.SEVERE, "Add user role failed", ex);
-            return Response.status(resolveStatus(ex)).build();
-        }
+        });
     }
 
     @DELETE
@@ -416,24 +396,19 @@ public class UserManagementController {
     public Response updateUserRole(@PathParam("relationId") Long relationId,
                                    SysUserRole relation,
                                    @HeaderParam("Idempotency-Key") String idempotencyKey) {
-        boolean useKey = hasKey(idempotencyKey);
-        try {
-            relation.setId(relationId);
-            if (useKey) {
-                sysUserRoleService.checkAndInsertIdempotency(idempotencyKey, relation, "update");
+        return ledgerHttp.write(idempotencyKey, new finalassignmentbackend.reliability.LedgerScope("UserManagementController_UPDATE", "PUT", "UserManagementController.updateUserRole" + "/" + relationId), relation, () -> {
+            try {
+                relation.setId(relationId);
+
+                SysUserRole updated = sysUserRoleService.updateRelation(relation);
+
+                return Response.ok(updated).build();
+            } catch (Exception ex) {
+
+                LOG.log(Level.SEVERE, "Update user role failed", ex);
+                return Response.status(resolveStatus(ex)).build();
             }
-            SysUserRole updated = sysUserRoleService.updateRelation(relation);
-            if (useKey && updated.getId() != null) {
-                sysUserRoleService.markHistorySuccess(idempotencyKey, updated.getId());
-            }
-            return Response.ok(updated).build();
-        } catch (Exception ex) {
-            if (useKey) {
-                sysUserRoleService.markHistoryFailure(idempotencyKey, ex.getMessage());
-            }
-            LOG.log(Level.SEVERE, "Update user role failed", ex);
-            return Response.status(resolveStatus(ex)).build();
-        }
+        });
     }
 
     @GET
@@ -482,8 +457,6 @@ public class UserManagementController {
     }
 
     private Response.Status resolveStatus(Exception ex) {
-        return (ex instanceof IllegalArgumentException || ex instanceof IllegalStateException)
-                ? Response.Status.BAD_REQUEST
-                : Response.Status.INTERNAL_SERVER_ERROR;
+        return finalassignmentbackend.reliability.WriteFailureStatus.of(ex);
     }
 }

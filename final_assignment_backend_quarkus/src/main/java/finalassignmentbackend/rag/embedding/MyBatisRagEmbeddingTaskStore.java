@@ -1,11 +1,9 @@
 package finalassignmentbackend.rag.embedding;
 
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
-import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import finalassignmentbackend.mapper.RagChunkMapper;
 import finalassignmentbackend.mapper.RagDocumentMapper;
 import finalassignmentbackend.mapper.RagEmbeddingTaskMapper;
-import finalassignmentbackend.rag.RagHashSupport;
 import finalassignmentbackend.rag.entity.RagChunk;
 import finalassignmentbackend.rag.entity.RagDocument;
 import finalassignmentbackend.rag.entity.RagEmbeddingTask;
@@ -14,7 +12,6 @@ import jakarta.inject.Inject;
 import jakarta.transaction.Transactional;
 
 import java.time.Duration;
-import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -32,33 +29,22 @@ public class MyBatisRagEmbeddingTaskStore implements RagEmbeddingTaskStore {
     @Inject RagEmbeddingTaskMapper taskMapper;
     @Inject RagChunkMapper chunkMapper;
     @Inject RagDocumentMapper documentMapper;
+    @Inject RagProcessingStore processing;
+    @Inject finalassignmentbackend.rag.config.RagProperties properties;
 
     @Override
     public List<RagEmbeddingTask> selectPending(int limit) {
-        LocalDateTime now = LocalDateTime.now();
         return taskMapper.selectList(new QueryWrapper<RagEmbeddingTask>()
                 .in("status", List.of(RagEmbeddingStatus.PENDING, RagEmbeddingStatus.FAILED))
-                .and(wrapper -> wrapper.isNull("next_retry_at").or().le("next_retry_at", now))
+                .apply("(next_retry_at IS NULL OR next_retry_at <= CURRENT_TIMESTAMP(3))")
                 .orderByAsc("created_at")
                 .last("LIMIT " + limit));
     }
 
     @Override
     public boolean claim(RagEmbeddingTask task, String provider, String model) {
-        if (task == null || task.getId() == null) {
-            return false;
-        }
-        UpdateWrapper<RagEmbeddingTask> wrapper = new UpdateWrapper<>();
-        wrapper.set("status", RagEmbeddingStatus.RUNNING)
-                .set("provider", provider)
-                .set("model", model)
-                .set("updated_at", LocalDateTime.now())
-                .setSql("attempt_count = COALESCE(attempt_count, 0) + 1")
-                .setSql("next_retry_at = null")
-                .setSql("last_error = null")
-                .eq("id", task.getId())
-                .in("status", List.of(RagEmbeddingStatus.PENDING, RagEmbeddingStatus.FAILED));
-        return taskMapper.update(null, wrapper) > 0;
+        return processing.claim(task, provider, model, properties.getEmbeddingMaxAttempts(),
+                Math.max(120_000L, properties.getEmbeddingTimeout().plus(properties.getElasticsearchTimeout()).plusSeconds(30).toMillis()));
     }
 
     @Override
@@ -68,15 +54,7 @@ public class MyBatisRagEmbeddingTaskStore implements RagEmbeddingTaskStore {
 
     @Override
     public int reclaimStaleRunning(Duration staleAfter) {
-        LocalDateTime threshold = LocalDateTime.now().minus(staleAfter);
-        UpdateWrapper<RagEmbeddingTask> wrapper = new UpdateWrapper<>();
-        wrapper.set("status", RagEmbeddingStatus.FAILED)
-                .set("last_error", "Embedding task was interrupted and has been requeued")
-                .set("updated_at", LocalDateTime.now())
-                .setSql("next_retry_at = null")
-                .eq("status", RagEmbeddingStatus.RUNNING)
-                .lt("updated_at", threshold);
-        return taskMapper.update(null, wrapper);
+        return processing.reclaimExpired();
     }
 
     @Override
@@ -92,49 +70,17 @@ public class MyBatisRagEmbeddingTaskStore implements RagEmbeddingTaskStore {
     @Override
     @Transactional
     public void markSucceeded(RagChunk chunk, RagEmbeddingTask task, String model, String embeddingHash) {
-        LocalDateTime now = LocalDateTime.now();
-        chunk.setStatus(RagEmbeddingStatus.CHUNK_EMBEDDED);
-        chunk.setEmbeddingModel(model);
-        chunk.setEmbeddingHash(embeddingHash);
-        chunk.setUpdatedAt(now);
-        chunkMapper.updateById(chunk);
-
-        UpdateWrapper<RagEmbeddingTask> wrapper = new UpdateWrapper<>();
-        wrapper.set("status", RagEmbeddingStatus.SUCCEEDED)
-                .set("updated_at", now)
-                .setSql("next_retry_at = null")
-                .setSql("last_error = null")
-                .eq("id", task.getId());
-        taskMapper.update(null, wrapper);
+        processing.succeed(chunk, task, model, embeddingHash);
     }
 
     @Override
     public void markFailed(RagEmbeddingTask task, String message, int maxAttempts, Duration retryDelay) {
-        LocalDateTime now = LocalDateTime.now();
-        int attempts = task.getAttemptCount() == null ? 0 : task.getAttemptCount();
-        boolean poisoned = attempts >= Math.max(1, maxAttempts);
-        UpdateWrapper<RagEmbeddingTask> wrapper = new UpdateWrapper<>();
-        wrapper.set("status", poisoned ? RagEmbeddingStatus.POISONED : RagEmbeddingStatus.FAILED)
-                .set("last_error", clip(message))
-                .set("updated_at", now);
-        if (poisoned) {
-            wrapper.setSql("next_retry_at = null");
-        } else {
-            wrapper.set("next_retry_at", now.plus(retryDelay));
-        }
-        wrapper.eq("id", task.getId());
-        taskMapper.update(null, wrapper);
+        processing.fail(task, message, maxAttempts, retryDelay, false);
     }
 
     @Override
     public void poison(RagEmbeddingTask task, String message) {
-        UpdateWrapper<RagEmbeddingTask> wrapper = new UpdateWrapper<>();
-        wrapper.set("status", RagEmbeddingStatus.POISONED)
-                .set("last_error", clip(message))
-                .set("updated_at", LocalDateTime.now())
-                .setSql("next_retry_at = null")
-                .eq("id", task.getId());
-        taskMapper.update(null, wrapper);
+        processing.fail(task, message, 1, Duration.ZERO, true);
     }
 
     @Override
@@ -149,8 +95,9 @@ public class MyBatisRagEmbeddingTaskStore implements RagEmbeddingTaskStore {
         }
         if (chunkIds.size() < limit) {
             List<RagEmbeddingTask> broken = taskMapper.selectList(new QueryWrapper<RagEmbeddingTask>()
-                    .in("status", List.of(RagEmbeddingStatus.FAILED, RagEmbeddingStatus.POISONED)));
+                    .in("status", List.of(RagEmbeddingStatus.FAILED, RagEmbeddingStatus.POISONED)).orderByAsc("id").last("LIMIT " + limit));
             for (RagEmbeddingTask task : broken) {
+                if(chunkIds.size()>=limit)break;
                 if (task.getChunkId() == null || chunkIds.contains(task.getChunkId())) {
                     continue;
                 }
@@ -172,45 +119,22 @@ public class MyBatisRagEmbeddingTaskStore implements RagEmbeddingTaskStore {
     }
 
     @Override
-    public int resetChunk(RagChunk chunk, String model) {
-        UpdateWrapper<RagChunk> wrapper = new UpdateWrapper<>();
-        wrapper.set("status", RagEmbeddingStatus.CHUNK_PENDING_EMBEDDING)
-                .set("embedding_model", model)
-                .set("updated_at", LocalDateTime.now())
-                .setSql("embedding_hash = null")
-                .eq("id", chunk.getId());
-        return chunkMapper.update(null, wrapper);
+    public RagProcessingStore.QueueCounts requeueChunk(RagChunk chunk, String provider, String model) {
+        return processing.requeueDetailed(chunk.getId(), provider, model);
+    }
+
+    @Override public String maxChunkId() {
+        RagChunk last=chunkMapper.selectOne(new QueryWrapper<RagChunk>().orderByDesc("id").last("LIMIT 1"));
+        return last==null?null:last.getId();
+    }
+    @Override public List<RagChunk> selectChunksPage(String afterId,String throughId,int limit) {
+        return chunkMapper.selectList(new QueryWrapper<RagChunk>().gt(afterId!=null,"id",afterId)
+                .le("id",throughId).orderByAsc("id").last("LIMIT "+limit));
     }
 
     @Override
-    public int resetTasks(String chunkId, String provider, String model) {
-        UpdateWrapper<RagEmbeddingTask> wrapper = new UpdateWrapper<>();
-        wrapper.set("provider", provider)
-                .set("model", model)
-                .set("status", RagEmbeddingStatus.PENDING)
-                .set("attempt_count", 0)
-                .set("updated_at", LocalDateTime.now())
-                .setSql("next_retry_at = null")
-                .setSql("last_error = null")
-                .eq("chunk_id", chunkId);
-        return taskMapper.update(null, wrapper);
-    }
-
-    @Override
-    public void createPendingTask(String chunkId, String provider, String model) {
-        LocalDateTime now = LocalDateTime.now();
-        String taskKey = RagHashSupport.stableId("emb", chunkId, provider, model);
-        RagEmbeddingTask task = new RagEmbeddingTask();
-        task.setId(taskKey);
-        task.setChunkId(chunkId);
-        task.setTaskKey(taskKey);
-        task.setProvider(provider);
-        task.setModel(model);
-        task.setStatus(RagEmbeddingStatus.PENDING);
-        task.setAttemptCount(0);
-        task.setCreatedAt(now);
-        task.setUpdatedAt(now);
-        taskMapper.insert(task);
+    public boolean currentClaim(RagEmbeddingTask claim) {
+        return processing.current(claim);
     }
 
     private static String clip(String message) {

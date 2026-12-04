@@ -2,7 +2,9 @@ package finalassignmentbackend.config.websocket;
 
 import jakarta.annotation.PostConstruct;
 import jakarta.enterprise.context.ApplicationScoped;
-import jakarta.enterprise.inject.Instance;
+import jakarta.enterprise.inject.Any;
+import jakarta.enterprise.inject.spi.Bean;
+import jakarta.enterprise.inject.spi.BeanManager;
 import jakarta.inject.Inject;
 import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
@@ -23,18 +25,24 @@ public class WsActionRegistry {
     private final Map<String, HandlerMethod> registry = new HashMap<>();
 
     @Inject
-    Instance<Object> allBeans;
+    BeanManager beanManager;
 
     @PostConstruct
     void init() {
         log.info("---- WsActionRegistry init start ----");
+        int candidates = 0;
 
-        for (Object bean : allBeans) {
-            Class<?> beanClass = bean.getClass();
-            Class<?> actualClass = getActualClass(beanClass);
+        // getBeans returns candidates before Object-level alternative resolution;
+        // resolve each service type independently rather than selecting alternatives
+        // for the unrelated universal Object lookup.
+        for (Bean<?> candidate : beanManager.getBeans(Object.class, Any.Literal.INSTANCE)) {
+            Class<?> actualClass = candidate.getBeanClass();
+            candidates++;
             if (!actualClass.getPackageName().startsWith(BASE_PACKAGE)) {
                 continue;
             }
+            Bean<?> effective = beanManager.resolve(beanManager.getBeans(actualClass, candidate.getQualifiers().toArray(java.lang.annotation.Annotation[]::new)));
+            Object bean = beanManager.getReference(effective, actualClass, beanManager.createCreationalContext(effective));
 
             for (Method method : actualClass.getMethods()) {
                 WsAction action = method.getAnnotation(WsAction.class);
@@ -48,16 +56,9 @@ public class WsActionRegistry {
         }
 
         if (registry.isEmpty()) {
-            throw new IllegalStateException("WsActionRegistry is EMPTY! Check BASE_PACKAGE: " + BASE_PACKAGE);
+            throw new IllegalStateException("WsActionRegistry is EMPTY; CDI candidates=" + candidates + ", package=" + BASE_PACKAGE);
         }
         log.info("---- WsActionRegistry init end, total size={} ----", registry.size());
-    }
-
-    private Class<?> getActualClass(Class<?> clazz) {
-        if (clazz.getName().contains("Subclass") && clazz.getSuperclass() != null) {
-            return clazz.getSuperclass();
-        }
-        return clazz;
     }
 
     public HandlerMethod getHandler(String serviceName, String actionName) {

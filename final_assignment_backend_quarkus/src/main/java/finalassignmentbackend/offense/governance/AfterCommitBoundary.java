@@ -12,14 +12,26 @@ import jakarta.transaction.TransactionSynchronizationRegistry;
  * 这里通过 {@link TransactionSynchronizationRegistry} 注册 interposed synchronization，
  * 仅在事务 COMMITTED 后触发。若当前无活动事务，则立即执行。
  */
-public final class AfterCommitBoundary {
+@jakarta.enterprise.context.ApplicationScoped
+public class AfterCommitBoundary {
+
+    TransactionSynchronizationRegistry injectedRegistry;
+
+    public AfterCommitBoundary() { }
+
+    @jakarta.inject.Inject
+    public AfterCommitBoundary(TransactionSynchronizationRegistry registry) {
+        injectedRegistry = java.util.Objects.requireNonNull(registry);
+    }
 
     public void afterCommit(Runnable sideEffect) {
         if (sideEffect == null) {
             return;
         }
         TransactionSynchronizationRegistry registry = registry();
-        if (registry == null || registry.getTransactionKey() == null) {
+        if (registry.getTransactionKey() == null) {
+            if (registry.getTransactionStatus() != Status.STATUS_NO_TRANSACTION)
+                throw new IllegalStateException("Transaction registry has no key for an active transaction");
             sideEffect.run();
             return;
         }
@@ -39,10 +51,6 @@ public final class AfterCommitBoundary {
     }
 
     private TransactionSynchronizationRegistry registry() {
-        try {
-            return CDI.current().select(TransactionSynchronizationRegistry.class).get();
-        } catch (RuntimeException ex) {
-            return null;
-        }
+        return injectedRegistry != null ? injectedRegistry : CDI.current().select(TransactionSynchronizationRegistry.class).get();
     }
 }

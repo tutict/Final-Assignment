@@ -84,7 +84,7 @@ public class RagIndexManager {
             if (first == null) {
                 first = index;
             }
-            JsonObject aliases = indices.getJsonObject(index);
+            JsonObject aliases = indices.getJsonObject(index).getJsonObject("aliases");
             if (aliases == null) {
                 continue;
             }
@@ -96,7 +96,8 @@ public class RagIndexManager {
                 return Optional.of(index);
             }
         }
-        return Optional.ofNullable(first);
+        if(indices.size()==1)return Optional.ofNullable(first);
+        throw new IllegalStateException("RAG alias requires one write index");
     }
 
     /**
@@ -132,19 +133,41 @@ public class RagIndexManager {
 
     /** 写入分块文档；_id 使用 chunk id，重复写入即覆盖。 */
     public void indexChunk(String chunkId, JsonObject source) {
+        long generation=source.getJsonNumber("processing_generation")==null?0:source.getJsonNumber("processing_generation").longValueExact();
+        if(generation<=0)throw new IllegalArgumentException("RAG INDEX requires a positive processing generation");
         ensureReady();
-        client.putJson("/" + indexName() + "/_doc/" + chunkId, source);
+        JsonObject identified=RagIndexIdentity.identify(source);
+        try {
+            client.putJson("/" + aliasName() + "/_doc/" + encode(chunkId)+"?require_alias=true&version_type=external&version="+generation, identified);
+        } catch(ElasticsearchException conflict) {
+            if(conflict.status()!=409)throw conflict;
+            var existing=client.findJson("/"+aliasName()+"/_doc/"+encode(chunkId));
+            if(existing.isPresent()) {
+                JsonObject row=existing.get();JsonObject stored=row.getJsonObject("_source");
+                if(row.getJsonNumber("_version")!=null&&row.getJsonNumber("_version").longValue()==generation
+                        &&stored!=null&&identified.getString("operation_hash").equals(stored.getString("operation_hash","")))return;
+            }
+            throw conflict;
+        }
     }
 
     /** 删除分块文档；索引不存在说明还没有向量，无需删除。 */
-    public void deleteChunk(String chunkId) {
-        if (chunkId == null || chunkId.isBlank()) {
-            return;
+    public void deleteChunk(String chunkId, long generation) {
+        if(generation<=0)throw new IllegalArgumentException("RAG DELETE requires a positive generation");
+        ensureReady();
+        if(writeAliasTarget().isEmpty())throw new ElasticsearchException("RAG write alias is missing",404,"");
+        try {
+            client.deleteJson("/"+aliasName()+"/_doc/"+encode(chunkId)+"?version_type=external&version="+generation);
+        } catch(ElasticsearchException conflict) {
+            if(conflict.status()!=409)throw conflict;
+            var current=client.findJson("/"+aliasName()+"/_doc/"+encode(chunkId));
+            if(current.isPresent()&&current.get().getJsonNumber("_version").longValue()>generation)return;
+            throw conflict;
         }
-        if (!client.exists("/" + indexName())) {
-            return;
-        }
-        client.deleteJson("/" + indexName() + "/_doc/" + chunkId);
+    }
+
+    private static String encode(String value) {
+        return java.net.URLEncoder.encode(value, java.nio.charset.StandardCharsets.UTF_8).replace("+","%20");
     }
 
     private boolean ensureAlias() {

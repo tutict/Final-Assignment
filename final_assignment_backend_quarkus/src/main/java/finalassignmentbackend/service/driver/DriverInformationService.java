@@ -3,57 +3,23 @@ import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import finalassignmentbackend.config.websocket.WsAction;
 import finalassignmentbackend.entity.DriverInformation;
-import finalassignmentbackend.entity.SysRequestHistory;
 import finalassignmentbackend.mapper.DriverInformationMapper;
-import finalassignmentbackend.mapper.SysRequestHistoryMapper;
-import io.quarkus.cache.CacheInvalidate;
-import io.quarkus.cache.CacheResult;
 import io.quarkus.runtime.annotations.RegisterForReflection;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import jakarta.transaction.Transactional;
 
-import java.time.LocalDateTime;
 import java.util.List;
-import java.util.Objects;
-import java.util.logging.Level;
-import java.util.logging.Logger;
 
 @ApplicationScoped
 @RegisterForReflection
 public class DriverInformationService {
 
-    private static final Logger log = Logger.getLogger(DriverInformationService.class.getName());
-
     @Inject
     DriverInformationMapper driverInformationMapper;
 
-    @Inject
-    SysRequestHistoryMapper sysRequestHistoryMapper;
-
     @Transactional
-    @CacheInvalidate(cacheName = "driverCache")
-    @WsAction(service = "DriverInformationService", action = "checkAndInsertIdempotency", roles = {"SUPER_ADMIN", "ADMIN", "TRAFFIC_POLICE"})
-    public void checkAndInsertIdempotency(String idempotencyKey, DriverInformation driverInformation, String action) {
-        Objects.requireNonNull(driverInformation, "Driver information must not be null");
-        if (isBlank(idempotencyKey)) {
-            throw new IllegalArgumentException("Idempotency key must not be blank");
-        }
-        SysRequestHistory existing = sysRequestHistoryMapper.selectByIdempotencyKey(idempotencyKey);
-        if (existing != null) {
-            throw new RuntimeException("Duplicate driver request detected");
-        }
-        SysRequestHistory history = buildHistory(idempotencyKey);
-        sysRequestHistoryMapper.insert(history);
-        history.setBusinessStatus("SUCCESS");
-        history.setBusinessId(driverInformation.getDriverId());
-        history.setRequestParams("PENDING");
-        history.setUpdatedAt(LocalDateTime.now());
-        sysRequestHistoryMapper.updateById(history);
-    }
 
-    @Transactional
-    @CacheInvalidate(cacheName = "driverCache")
     public DriverInformation createDriver(DriverInformation driverInformation) {
         validateDriver(driverInformation);
         driverInformationMapper.insert(driverInformation);
@@ -61,7 +27,7 @@ public class DriverInformationService {
     }
 
     @Transactional
-    @CacheInvalidate(cacheName = "driverCache")
+
     public DriverInformation updateDriver(DriverInformation driverInformation) {
         validateDriverId(driverInformation);
         int rows = driverInformationMapper.updateById(driverInformation);
@@ -72,7 +38,7 @@ public class DriverInformationService {
     }
 
     @Transactional
-    @CacheInvalidate(cacheName = "driverCache")
+
     @WsAction(service = "DriverInformationService", action = "deleteDriver", roles = {"SUPER_ADMIN", "ADMIN", "TRAFFIC_POLICE"})
     public void deleteDriver(Long driverId) {
         validateDriverId(driverId);
@@ -82,7 +48,6 @@ public class DriverInformationService {
         }
     }
 
-    @CacheResult(cacheName = "driverCache")
     @WsAction(service = "DriverInformationService", action = "getDriverById", roles = {"SUPER_ADMIN", "ADMIN", "TRAFFIC_POLICE"})
     public DriverInformation getDriverById(Long driverId) {
         validateDriverId(driverId);
@@ -136,38 +101,6 @@ public class DriverInformationService {
         return fetchFromDatabase(wrapper, page, size);
     }
 
-    public boolean shouldSkipProcessing(String idempotencyKey) {
-        SysRequestHistory history = sysRequestHistoryMapper.selectByIdempotencyKey(idempotencyKey);
-        return history != null
-                && "SUCCESS".equalsIgnoreCase(history.getBusinessStatus())
-                && "DONE".equalsIgnoreCase(history.getRequestParams());
-    }
-
-    public void markHistorySuccess(String idempotencyKey, Long driverId) {
-        SysRequestHistory history = sysRequestHistoryMapper.selectByIdempotencyKey(idempotencyKey);
-        if (history == null) {
-            log.log(Level.WARNING, "Cannot mark success for missing idempotency key {0}", idempotencyKey);
-            return;
-        }
-        history.setBusinessStatus("SUCCESS");
-        history.setBusinessId(driverId);
-        history.setRequestParams("DONE");
-        history.setUpdatedAt(LocalDateTime.now());
-        sysRequestHistoryMapper.updateById(history);
-    }
-
-    public void markHistoryFailure(String idempotencyKey, String reason) {
-        SysRequestHistory history = sysRequestHistoryMapper.selectByIdempotencyKey(idempotencyKey);
-        if (history == null) {
-            log.log(Level.WARNING, "Cannot mark failure for missing idempotency key {0}", idempotencyKey);
-            return;
-        }
-        history.setBusinessStatus("FAILED");
-        history.setRequestParams(truncate(reason));
-        history.setUpdatedAt(LocalDateTime.now());
-        sysRequestHistoryMapper.updateById(history);
-    }
-
     public List<DriverInformation> searchDrivers(String keywords, int page, int size) {
         if (isBlank(keywords)) {
             return List.of();
@@ -179,15 +112,6 @@ public class DriverInformationService {
                 .or().likeRight("driver_license_number", keywords)
                 .orderByDesc("updated_at");
         return fetchFromDatabase(wrapper, page, size);
-    }
-
-    private SysRequestHistory buildHistory(String key) {
-        SysRequestHistory history = new SysRequestHistory();
-        history.setIdempotencyKey(key);
-        history.setBusinessStatus("PROCESSING");
-        history.setCreatedAt(LocalDateTime.now());
-        history.setUpdatedAt(LocalDateTime.now());
-        return history;
     }
 
     private List<DriverInformation> fetchFromDatabase(QueryWrapper<DriverInformation> wrapper, int page, int size) {
@@ -229,10 +153,4 @@ public class DriverInformationService {
         return value == null || value.trim().isEmpty();
     }
 
-    private String truncate(String value) {
-        if (value == null) {
-            return null;
-        }
-        return value.length() <= 500 ? value : value.substring(0, 500);
-    }
 }

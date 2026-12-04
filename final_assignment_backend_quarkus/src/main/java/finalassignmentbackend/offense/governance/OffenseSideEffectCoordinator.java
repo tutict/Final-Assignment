@@ -2,10 +2,12 @@ package finalassignmentbackend.offense.governance;
 
 import java.util.Objects;
 
-public final class OffenseSideEffectCoordinator {
+@jakarta.enterprise.context.ApplicationScoped
+public class OffenseSideEffectCoordinator {
 
     private final AfterCommitBoundary afterCommitBoundary;
 
+    @jakarta.inject.Inject
     public OffenseSideEffectCoordinator(AfterCommitBoundary afterCommitBoundary) {
         this.afterCommitBoundary = Objects.requireNonNull(afterCommitBoundary, "afterCommitBoundary must not be null");
     }

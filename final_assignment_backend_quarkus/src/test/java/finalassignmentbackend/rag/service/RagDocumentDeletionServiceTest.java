@@ -5,7 +5,6 @@ import finalassignmentbackend.mapper.RagDocumentMapper;
 import finalassignmentbackend.mapper.RagEmbeddingTaskMapper;
 import finalassignmentbackend.rag.elasticsearch.RagIndexManager;
 import finalassignmentbackend.rag.entity.RagChunk;
-import finalassignmentbackend.rag.entity.RagEmbeddingTask;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -33,10 +32,21 @@ class RagDocumentDeletionServiceTest {
         deletedDocuments = 0;
         indexManager = new FakeIndexManager();
         service = new RagDocumentDeletionService();
+        service.afterCommitBoundary = new finalassignmentbackend.offense.governance.AfterCommitBoundary(
+                finalassignmentbackend.testutil.TransactionRegistries.noTransaction());
         service.documentMapper = documentMapper();
         service.chunkMapper = chunkMapper();
         service.taskMapper = taskMapper();
         service.indexManager = indexManager;
+        service.processing = new finalassignmentbackend.rag.embedding.RagProcessingStore() {
+            @Override public void lockDocumentChunks(String documentId) { }
+            @Override public Deletion deleteChunk(String chunkId) {
+                deletedChunks++;
+                int count=deletedTasks==0?3:0;
+                deletedTasks+=count;
+                return new Deletion(chunkId,1,count);
+            }
+        };
     }
 
     @Test
@@ -138,7 +148,7 @@ class RagDocumentDeletionServiceTest {
         private RuntimeException failure;
 
         @Override
-        public void deleteChunk(String chunkId) {
+        public void deleteChunk(String chunkId, long generation) {
             if (failure != null) {
                 throw failure;
             }

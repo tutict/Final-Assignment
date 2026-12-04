@@ -31,6 +31,8 @@ import java.util.logging.Logger;
 @Tag(name = "Payment Management", description = "Payment record management")
 @RolesAllowed({"SUPER_ADMIN", "ADMIN", "TRAFFIC_POLICE", "FINANCE"})
 public class PaymentRecordController {
+    @Inject
+    finalassignmentbackend.reliability.LedgerHttp ledgerHttp;
 
     private static final Logger LOG = Logger.getLogger(PaymentRecordController.class.getName());
 
@@ -53,46 +55,42 @@ public class PaymentRecordController {
     @RunOnVirtualThread
     public Response createPayment(PaymentRecord request,
                                   @HeaderParam("Idempotency-Key") String idempotencyKey) {
-        if (!hasKey(idempotencyKey)) {
-            return Response.status(Response.Status.BAD_REQUEST)
-                    .entity(java.util.Map.of("errorCode", "MISSING_HEADER", "message", "Missing required header: Idempotency-Key"))
-                    .build();
-        }
-        boolean useKey = true;
-        try {
-            if (useKey) {
-                if (paymentRecordService.shouldSkipProcessing(idempotencyKey)) {
-                    return Response.status(208).build();
+        return createPaymentInternal(request, idempotencyKey);
+    }
+
+    private Response createPaymentInternal(PaymentRecord request, String idempotencyKey) {
+        return ledgerHttp.write(idempotencyKey, new finalassignmentbackend.reliability.LedgerScope("PaymentRecordController_CREATE", "POST", "PaymentRecordController.createPaymentInternal"), request, () -> {
+            if (!hasKey(idempotencyKey)) {
+                return Response.status(Response.Status.BAD_REQUEST)
+                        .entity(java.util.Map.of("errorCode", "MISSING_HEADER", "message", "Missing required header: Idempotency-Key"))
+                        .build();
+            }
+            try {
+
+                PaymentRecord saved = paymentRecordService.createPaymentRecord(request);
+
+                if (paymentEventPublisher != null) {
+                    paymentEventPublisher.sendCreate(idempotencyKey, saved);
                 }
-                paymentRecordService.checkAndInsertIdempotency(idempotencyKey, request, "create");
-            }
-            PaymentRecord saved = paymentRecordService.createPaymentRecord(request);
-            if (useKey && saved.getPaymentId() != null) {
-                paymentRecordService.markHistorySuccess(idempotencyKey, saved.getPaymentId());
-            }
-            if (paymentEventPublisher != null) {
-                paymentEventPublisher.sendCreate(idempotencyKey, saved);
-            }
-            return Response.status(Response.Status.CREATED).entity(saved).build();
-        } catch (finalassignmentbackend.reliability.IdempotencyReplayException ex) {
-            return Response.status(208).build();
-        } catch (finalassignmentbackend.reliability.IdempotencyConflictException ex) {
-            if (metrics != null) {
-                metrics.idempotencyConflict();
-            }
-            return Response.status(Response.Status.CONFLICT).build();
-        } catch (finalassignmentbackend.reliability.IdempotencyInProgressException ex) {
-            return Response.status(Response.Status.CONFLICT).header("Retry-After", "1").build();
-        } catch (Exception ex) {
-            if (finalassignmentbackend.reliability.DuplicateKeySignals.duplicateKey(ex)) {
+                return Response.status(Response.Status.CREATED).entity(saved).build();
+            } catch (finalassignmentbackend.reliability.IdempotencyReplayException ex) {
+                return Response.status(208).build();
+            } catch (finalassignmentbackend.reliability.IdempotencyConflictException ex) {
+                if (metrics != null) {
+                    metrics.idempotencyConflict();
+                }
+                return Response.status(Response.Status.CONFLICT).build();
+            } catch (finalassignmentbackend.reliability.IdempotencyInProgressException ex) {
                 return Response.status(Response.Status.CONFLICT).header("Retry-After", "1").build();
+            } catch (Exception ex) {
+                if (finalassignmentbackend.reliability.DuplicateKeySignals.duplicateKey(ex)) {
+                    return Response.status(Response.Status.CONFLICT).header("Retry-After", "1").build();
+                }
+
+                LOG.log(Level.SEVERE, "Create payment record failed", ex);
+                return Response.status(resolveStatus(ex)).build();
             }
-            if (useKey) {
-                paymentRecordService.markHistoryFailure(idempotencyKey, ex.getMessage());
-            }
-            LOG.log(Level.SEVERE, "Create payment record failed", ex);
-            return Response.status(resolveStatus(ex)).build();
-        }
+        });
     }
 
     @PUT
@@ -101,32 +99,25 @@ public class PaymentRecordController {
     public Response updatePayment(@PathParam("paymentId") Long paymentId,
                                   PaymentRecord request,
                                   @HeaderParam("Idempotency-Key") String idempotencyKey) {
-        boolean useKey = hasKey(idempotencyKey);
-        try {
-            request.setPaymentId(paymentId);
-            if (useKey) {
-                paymentRecordService.checkAndInsertIdempotency(idempotencyKey, request, "update");
+        return ledgerHttp.write(idempotencyKey, new finalassignmentbackend.reliability.LedgerScope("PaymentRecordController_UPDATE", "PUT", "PaymentRecordController.updatePayment" + "/" + paymentId), request, () -> {
+            try {
+                request.setPaymentId(paymentId);
+
+                PaymentRecord updated = paymentRecordService.updatePaymentRecord(request);
+
+                return Response.ok(updated).build();
+            } catch (finalassignmentbackend.reliability.PaymentOptimisticLockException ex) {
+
+                return Response.status(Response.Status.CONFLICT).build();
+            } catch (Exception ex) {
+                if (finalassignmentbackend.reliability.DuplicateKeySignals.duplicateKey(ex)) {
+                    return Response.status(Response.Status.CONFLICT).header("Retry-After", "1").build();
+                }
+
+                LOG.log(Level.SEVERE, "Update payment record failed", ex);
+                return Response.status(resolveStatus(ex)).build();
             }
-            PaymentRecord updated = paymentRecordService.updatePaymentRecord(request);
-            if (useKey && updated.getPaymentId() != null) {
-                paymentRecordService.markHistorySuccess(idempotencyKey, updated.getPaymentId());
-            }
-            return Response.ok(updated).build();
-        } catch (finalassignmentbackend.reliability.PaymentOptimisticLockException ex) {
-            if (useKey) {
-                paymentRecordService.markHistoryFailure(idempotencyKey, ex.getMessage());
-            }
-            return Response.status(Response.Status.CONFLICT).build();
-        } catch (Exception ex) {
-            if (finalassignmentbackend.reliability.DuplicateKeySignals.duplicateKey(ex)) {
-                return Response.status(Response.Status.CONFLICT).header("Retry-After", "1").build();
-            }
-            if (useKey) {
-                paymentRecordService.markHistoryFailure(idempotencyKey, ex.getMessage());
-            }
-            LOG.log(Level.SEVERE, "Update payment record failed", ex);
-            return Response.status(resolveStatus(ex)).build();
-        }
+        });
     }
 
     @DELETE
@@ -291,14 +282,15 @@ public class PaymentRecordController {
     public Response findByDriver(@PathParam("driverId") Long driverId,
                                  @QueryParam("page") Integer page,
                                  @QueryParam("size") Integer size) {
+        if (!driverAccessGuard.canAccessDriver(securityContext, driverId)) return driverAccessGuard.forbidden();
         int resolvedPage = page == null ? 1 : page;
         int resolvedSize = size == null ? 20 : size;
         return Response.ok(paymentRecordService.findByDriverId(driverId, resolvedPage, resolvedSize)).build();
     }
 
-
     @POST
     @Path("/driver/{driverId}")
+    @RolesAllowed({"SUPER_ADMIN", "ADMIN", "TRAFFIC_POLICE", "FINANCE", "USER"})
     @RunOnVirtualThread
     public Response createDriverPayment(@PathParam("driverId") Long driverId,
                                         PaymentRecord request,
@@ -307,15 +299,13 @@ public class PaymentRecordController {
             return Response.status(Response.Status.FORBIDDEN).entity(java.util.Map.of("error", "Forbidden")).build();
         }
         request.setDriverId(driverId);
-        return createPayment(request, idempotencyKey);
+        return createPaymentInternal(request, idempotencyKey);
     }
     private boolean hasKey(String value) {
         return value != null && !value.isBlank();
     }
 
     private Response.Status resolveStatus(Exception ex) {
-        return (ex instanceof IllegalArgumentException || ex instanceof IllegalStateException)
-                ? Response.Status.BAD_REQUEST
-                : Response.Status.INTERNAL_SERVER_ERROR;
+        return finalassignmentbackend.reliability.WriteFailureStatus.of(ex);
     }
 }

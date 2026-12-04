@@ -30,6 +30,8 @@ import java.util.stream.Collectors;
 @Tag(name = "Backup & Restore", description = "System backup and restore management")
 @RolesAllowed({"SUPER_ADMIN", "ADMIN"})
 public class BackupRestoreController {
+    @Inject
+    finalassignmentbackend.reliability.LedgerHttp ledgerHttp;
 
     private static final Logger LOG = Logger.getLogger(BackupRestoreController.class.getName());
 
@@ -40,26 +42,18 @@ public class BackupRestoreController {
     @RunOnVirtualThread
     public Response create(SysBackupRestore request,
                            @HeaderParam("Idempotency-Key") String idempotencyKey) {
-        boolean useKey = hasKey(idempotencyKey);
-        try {
-            if (useKey) {
-                if (backupRestoreService.shouldSkipProcessing(idempotencyKey)) {
-                    return Response.status(208).build();
-                }
-                backupRestoreService.checkAndInsertIdempotency(idempotencyKey, request, "create");
+        return ledgerHttp.write(idempotencyKey, new finalassignmentbackend.reliability.LedgerScope("BackupRestoreController_CREATE", "POST", "BackupRestoreController.create"), request, () -> {
+            try {
+
+                SysBackupRestore saved = backupRestoreService.createSysBackupRestore(request);
+
+                return Response.status(Response.Status.CREATED).entity(saved).build();
+            } catch (Exception ex) {
+
+                LOG.log(Level.SEVERE, "Create backup task failed", ex);
+                return Response.status(resolveStatus(ex)).build();
             }
-            SysBackupRestore saved = backupRestoreService.createSysBackupRestore(request);
-            if (useKey && saved.getBackupId() != null) {
-                backupRestoreService.markHistorySuccess(idempotencyKey, saved.getBackupId());
-            }
-            return Response.status(Response.Status.CREATED).entity(saved).build();
-        } catch (Exception ex) {
-            if (useKey) {
-                backupRestoreService.markHistoryFailure(idempotencyKey, ex.getMessage());
-            }
-            LOG.log(Level.SEVERE, "Create backup task failed", ex);
-            return Response.status(resolveStatus(ex)).build();
-        }
+        });
     }
 
     @PUT
@@ -68,24 +62,19 @@ public class BackupRestoreController {
     public Response update(@PathParam("backupId") Long backupId,
                            SysBackupRestore request,
                            @HeaderParam("Idempotency-Key") String idempotencyKey) {
-        boolean useKey = hasKey(idempotencyKey);
-        try {
-            request.setBackupId(backupId);
-            if (useKey) {
-                backupRestoreService.checkAndInsertIdempotency(idempotencyKey, request, "update");
+        return ledgerHttp.write(idempotencyKey, new finalassignmentbackend.reliability.LedgerScope("BackupRestoreController_UPDATE", "PUT", "BackupRestoreController.update" + "/" + backupId), request, () -> {
+            try {
+                request.setBackupId(backupId);
+
+                SysBackupRestore updated = backupRestoreService.updateSysBackupRestore(request);
+
+                return Response.ok(updated).build();
+            } catch (Exception ex) {
+
+                LOG.log(Level.SEVERE, "Update backup task failed", ex);
+                return Response.status(resolveStatus(ex)).build();
             }
-            SysBackupRestore updated = backupRestoreService.updateSysBackupRestore(request);
-            if (useKey && updated.getBackupId() != null) {
-                backupRestoreService.markHistorySuccess(idempotencyKey, updated.getBackupId());
-            }
-            return Response.ok(updated).build();
-        } catch (Exception ex) {
-            if (useKey) {
-                backupRestoreService.markHistoryFailure(idempotencyKey, ex.getMessage());
-            }
-            LOG.log(Level.SEVERE, "Update backup task failed", ex);
-            return Response.status(resolveStatus(ex)).build();
-        }
+        });
     }
 
     @DELETE
@@ -216,8 +205,6 @@ public class BackupRestoreController {
     }
 
     private Response.Status resolveStatus(Exception ex) {
-        return (ex instanceof IllegalArgumentException || ex instanceof IllegalStateException)
-                ? Response.Status.BAD_REQUEST
-                : Response.Status.INTERNAL_SERVER_ERROR;
+        return finalassignmentbackend.reliability.WriteFailureStatus.of(ex);
     }
 }

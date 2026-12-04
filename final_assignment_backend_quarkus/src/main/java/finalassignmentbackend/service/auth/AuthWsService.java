@@ -19,7 +19,6 @@ import finalassignmentbackend.entity.SysUser;
 import finalassignmentbackend.entity.SysUserRole;
 import finalassignmentbackend.enums.DataScope;
 import finalassignmentbackend.enums.RoleType;
-import io.quarkus.cache.CacheResult;
 import io.quarkus.runtime.annotations.RegisterForReflection;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
@@ -69,20 +68,35 @@ public class AuthWsService {
     @Inject
     DriverInformationService driverInformationService;
 
+    @Inject
+    LoginAttemptLimiter loginAttemptLimiter;
+
+    @Inject
+    finalassignmentbackend.reliability.LedgerExecutor ledgerExecutor;
+
     @WsAction(service = "AuthWsService", action = "login", allowAuthenticated = true)
     public Map<String, Object> login(LoginRequest loginRequest) {
+        return login(loginRequest, "unknown");
+    }
+
+    public Map<String, Object> login(LoginRequest loginRequest, String remoteIp) {
         validateLoginRequest(loginRequest);
+        requireBlacklistAvailable();
+        long retryAfter = loginAttemptLimiter.reserveAccount(loginRequest.getUsername());
+        if (retryAfter > 0) throw new LoginRateLimitedException(retryAfter);
 
         logger.info(() -> String.format("[WS] Attempting to authenticate user: %s", loginRequest.getUsername()));
         SysUser user = sysUserService.findByUsernameForAuthentication(loginRequest.getUsername());
+
+        if (user != null) requireActiveUser(user);
 
         if (user != null && authenticateUser(user, loginRequest.getPassword())) {
             RoleAggregation aggregation = aggregateRoles(user.getUserId());
             List<String> roles = aggregation.getRoleNames();
             if (roles.isEmpty()) {
                 logger.severe(() -> String.format("No roles found for user: %s", loginRequest.getUsername()));
-                recordFailedLogin(loginRequest.getUsername(), "NO_ROLES_ASSIGNED");
-                throw new RuntimeException("No roles assigned to user.");
+                recordFailedLogin(loginRequest.getUsername(), "NO_ROLES_ASSIGNED", remoteIp);
+                throw new AuthenticationFailedException("No roles assigned to user.");
             }
             String rolesString = String.join(",", aggregation.getRoleCodes());
             String dataScopeCode = aggregation.getDataScope().getCode();
@@ -120,26 +134,26 @@ public class AuthWsService {
         }
 
         logger.severe(() -> String.format("Authentication failed (WS) for user: %s", loginRequest.getUsername()));
-        recordFailedLogin(loginRequest.getUsername(), "INVALID_CREDENTIALS");
-        throw new RuntimeException("Invalid username or password.");
+        recordFailedLogin(loginRequest.getUsername(), "INVALID_CREDENTIALS", remoteIp);
+        throw new AuthenticationFailedException("Invalid username or password.");
     }
 
-    @Transactional
+    @Transactional(Transactional.TxType.NOT_SUPPORTED)
     @WsAction(service = "AuthWsService", action = "registerUser", roles = {"SUPER_ADMIN", "ADMIN"})
     public String registerUser(RegisterRequest registerRequest) {
         validateRegisterRequest(registerRequest);
+        ledgerExecutor.execute(registerRequest.getIdempotencyKey(),
+                new finalassignmentbackend.reliability.LedgerScope("USER_REGISTER", "POST", "/api/auth/register"),
+                registerRequest, () -> registerInternal(registerRequest), SysUser::getUserId);
+        return "CREATED";
+    }
+
+    private SysUser registerInternal(RegisterRequest registerRequest) {
         logger.info(() -> String.format("Attempting to register user: %s", registerRequest.getUsername()));
 
         if (sysUserService.findByUsername(registerRequest.getUsername()) != null) {
             logger.severe(() -> String.format("Username already exists: %s", registerRequest.getUsername()));
-            throw new RuntimeException("Username already exists: " + registerRequest.getUsername());
-        }
-
-        String idempotencyKey = registerRequest.getIdempotencyKey();
-        if (idempotencyKey != null && !idempotencyKey.isBlank()) {
-            SysUser probe = new SysUser();
-            probe.setUsername(registerRequest.getUsername());
-            sysUserService.checkAndInsertIdempotency(idempotencyKey, probe, "create");
+            throw new finalassignmentbackend.exception.BusinessException("CONFLICT", "Username already exists: " + registerRequest.getUsername());
         }
 
         SysUser newUser = new SysUser();
@@ -159,7 +173,7 @@ public class AuthWsService {
         assignRole(savedUser, role);
 
         logger.info(() -> String.format("User registered successfully: %s", registerRequest.getUsername()));
-        return "CREATED";
+        return savedUser;
     }
 
     @WsAction(service = "AuthWsService", action = "getAllUsers", roles = {"SUPER_ADMIN", "ADMIN"})
@@ -180,15 +194,17 @@ public class AuthWsService {
         if (request == null || isBlank(request.getRefreshToken())) {
             throw new AuthenticationFailedException("Refresh token is required");
         }
+        requireBlacklistAvailable();
         Long userId = refreshTokenService.validateRefreshToken(request.getRefreshToken());
         SysUser user = sysUserService.findById(userId);
         if (user == null) {
             throw new AuthenticationFailedException("Refresh token user no longer exists");
         }
+        requireActiveUser(user);
 
         RoleAggregation aggregation = aggregateRoles(user.getUserId());
         if (aggregation.getRoleNames().isEmpty()) {
-            throw new RuntimeException("No roles assigned to user.");
+            throw new AuthenticationFailedException("No roles assigned to user.");
         }
         String accessToken = issueAccessToken(user, aggregation, String.join(",", aggregation.getRoleCodes()));
         String newRefreshToken = refreshTokenService.rotateRefreshToken(userId, request.getRefreshToken());
@@ -204,21 +220,24 @@ public class AuthWsService {
     /**
      * 登出：撤销该用户所有 refresh token，并把当前 access token 加入黑名单直至其自然过期。
      */
-    @Transactional
+    @Transactional(Transactional.TxType.NOT_SUPPORTED)
     public void logout(String username, String bearerToken) {
         if (isBlank(username)) {
             throw new AuthenticationFailedException("Authenticated user is required");
         }
-        SysUser user = sysUserService.findByUsername(username);
-        if (user == null) {
-            throw new AuthenticationFailedException("Authenticated user no longer exists");
-        }
-
-        refreshTokenService.revokeUserTokens(user.getUserId());
-
         String token = extractBearerToken(bearerToken);
-        long remaining = tokenProvider.getExpirationMs(token);
-        tokenBlacklistService.blacklist(token, remaining);
+        RuntimeException failure = null;
+        try {
+            SysUser user = sysUserService.findByUsername(username);
+            if (user == null) throw new AuthenticationFailedException("Authenticated user no longer exists");
+            refreshTokenService.revokeUserTokens(user.getUserId());
+        } catch (RuntimeException error) { failure = error; }
+        try { tokenBlacklistService.blacklist(token, tokenProvider.getExpirationMs(token)); }
+        catch (RuntimeException error) { if (failure == null) failure = error; else failure.addSuppressed(error); }
+        if (failure != null) {
+            if (failure instanceof AuthenticationFailedException && failure.getSuppressed().length == 0) throw failure;
+            throw new AuthFailure(failure);
+        }
     }
 
     /**
@@ -288,17 +307,17 @@ public class AuthWsService {
     }
 
     private void validateLoginRequest(LoginRequest loginRequest) {
-        Objects.requireNonNull(loginRequest, "Login request must not be null");
+        if (loginRequest == null) throw new IllegalArgumentException("Login request must not be null");
         if (loginRequest.getUsername() == null || loginRequest.getUsername().isBlank()) {
-            throw new RuntimeException("Invalid username");
+            throw new IllegalArgumentException("Invalid username");
         }
         if (loginRequest.getPassword() == null || loginRequest.getPassword().isBlank()) {
-            throw new RuntimeException("Invalid password");
+            throw new IllegalArgumentException("Invalid password");
         }
     }
 
     private void validateRegisterRequest(RegisterRequest registerRequest) {
-        Objects.requireNonNull(registerRequest, "Register request must not be null");
+        if (registerRequest == null) throw new IllegalArgumentException("Register request must not be null");
         if (registerRequest.getUsername() == null || registerRequest.getUsername().isBlank()) {
             throw new IllegalArgumentException("Username must not be blank");
         }
@@ -316,6 +335,14 @@ public class AuthWsService {
             return BCrypt.checkpw(password, storedPassword);
         }
         return Objects.equals(storedPassword, password);
+    }
+
+    private static void requireActiveUser(SysUser user) {
+        if (!"Active".equalsIgnoreCase(user.getStatus())) throw new AuthenticationFailedException("Account is inactive");
+    }
+
+    private void requireBlacklistAvailable() {
+        if (!tokenBlacklistService.redisReachable()) throw new AuthFailure(new IllegalStateException("Token blacklist unavailable"));
     }
 
     private SysRole resolveOrCreateRole(String requestedRole) {
@@ -344,9 +371,10 @@ public class AuthWsService {
         sysUserRoleService.createRelation(relation);
     }
 
-    private void recordFailedLogin(String username, String reason) {
+    private void recordFailedLogin(String username, String reason, String remoteIp) {
         AuditLoginLog loginLog = new AuditLoginLog();
         loginLog.setUsername(username);
+        loginLog.setLoginIp(isBlank(remoteIp) ? "unknown" : remoteIp);
         loginLog.setLoginTime(LocalDateTime.now());
         loginLog.setLoginResult("FAILED");
         loginLog.setFailureReason(reason);
@@ -396,9 +424,9 @@ public class AuthWsService {
                     roleTypes.stream().distinct().collect(Collectors.toList()),
                     aggregatedScope
             );
-        } catch (Exception ex) {
+        } catch (RuntimeException ex) {
             logger.log(Level.WARNING, "Failed to aggregate roles for userId=" + userId, ex);
-            return RoleAggregation.empty();
+            throw new AuthFailure(ex);
         }
     }
 

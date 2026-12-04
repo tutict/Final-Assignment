@@ -29,6 +29,8 @@ import java.util.logging.Logger;
 @Tag(name = "Permission Management", description = "System permission management")
 @RolesAllowed({"SUPER_ADMIN", "ADMIN"})
 public class PermissionManagementController {
+    @Inject
+    finalassignmentbackend.reliability.LedgerHttp ledgerHttp;
 
     private static final Logger LOG = Logger.getLogger(PermissionManagementController.class.getName());
 
@@ -39,26 +41,18 @@ public class PermissionManagementController {
     @RunOnVirtualThread
     public Response create(SysPermission request,
                            @HeaderParam("Idempotency-Key") String idempotencyKey) {
-        boolean useKey = hasKey(idempotencyKey);
-        try {
-            if (useKey) {
-                if (sysPermissionService.shouldSkipProcessing(idempotencyKey)) {
-                    return Response.status(208).build();
-                }
-                sysPermissionService.checkAndInsertIdempotency(idempotencyKey, request, "create");
+        return ledgerHttp.write(idempotencyKey, new finalassignmentbackend.reliability.LedgerScope("PermissionManagementController_CREATE", "POST", "PermissionManagementController.create"), request, () -> {
+            try {
+
+                SysPermission saved = sysPermissionService.createSysPermission(request);
+
+                return Response.status(Response.Status.CREATED).entity(saved).build();
+            } catch (Exception ex) {
+
+                LOG.log(Level.SEVERE, "Create permission failed", ex);
+                return Response.status(resolveStatus(ex)).build();
             }
-            SysPermission saved = sysPermissionService.createSysPermission(request);
-            if (useKey && saved.getPermissionId() != null) {
-                sysPermissionService.markHistorySuccess(idempotencyKey, saved.getPermissionId());
-            }
-            return Response.status(Response.Status.CREATED).entity(saved).build();
-        } catch (Exception ex) {
-            if (useKey) {
-                sysPermissionService.markHistoryFailure(idempotencyKey, ex.getMessage());
-            }
-            LOG.log(Level.SEVERE, "Create permission failed", ex);
-            return Response.status(resolveStatus(ex)).build();
-        }
+        });
     }
 
     @PUT
@@ -67,24 +61,19 @@ public class PermissionManagementController {
     public Response update(@PathParam("permissionId") Integer permissionId,
                            SysPermission request,
                            @HeaderParam("Idempotency-Key") String idempotencyKey) {
-        boolean useKey = hasKey(idempotencyKey);
-        try {
-            request.setPermissionId(permissionId);
-            if (useKey) {
-                sysPermissionService.checkAndInsertIdempotency(idempotencyKey, request, "update");
+        return ledgerHttp.write(idempotencyKey, new finalassignmentbackend.reliability.LedgerScope("PermissionManagementController_UPDATE", "PUT", "PermissionManagementController.update" + "/" + permissionId), request, () -> {
+            try {
+                request.setPermissionId(permissionId);
+
+                SysPermission updated = sysPermissionService.updateSysPermission(request);
+
+                return Response.ok(updated).build();
+            } catch (Exception ex) {
+
+                LOG.log(Level.SEVERE, "Update permission failed", ex);
+                return Response.status(resolveStatus(ex)).build();
             }
-            SysPermission updated = sysPermissionService.updateSysPermission(request);
-            if (useKey && updated.getPermissionId() != null) {
-                sysPermissionService.markHistorySuccess(idempotencyKey, updated.getPermissionId());
-            }
-            return Response.ok(updated).build();
-        } catch (Exception ex) {
-            if (useKey) {
-                sysPermissionService.markHistoryFailure(idempotencyKey, ex.getMessage());
-            }
-            LOG.log(Level.SEVERE, "Update permission failed", ex);
-            return Response.status(resolveStatus(ex)).build();
-        }
+        });
     }
 
     @DELETE
@@ -282,8 +271,6 @@ public class PermissionManagementController {
     }
 
     private Response.Status resolveStatus(Exception ex) {
-        return (ex instanceof IllegalArgumentException || ex instanceof IllegalStateException)
-                ? Response.Status.BAD_REQUEST
-                : Response.Status.INTERNAL_SERVER_ERROR;
+        return finalassignmentbackend.reliability.WriteFailureStatus.of(ex);
     }
 }

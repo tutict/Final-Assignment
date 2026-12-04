@@ -23,6 +23,13 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class RagEmbeddingWorkerTest {
+    @Test void failedLookupAndFailurePersistenceDoNotAbandonTheRestOfTheBatch() {
+        store.tasks.add(pendingTask("task-1","chunk-1"));store.tasks.add(pendingTask("task-2","chunk-2"));
+        store.chunks.put("chunk-1",chunk("chunk-1","doc-1"));store.chunks.put("chunk-2",chunk("chunk-2","doc-1"));
+        store.documents.put("doc-1",document("doc-1"));store.failLookupId="chunk-1";store.failFailurePersistence=true;
+        var result=org.junit.jupiter.api.Assertions.assertDoesNotThrow(()->worker.processPendingBatch(10));
+        assertEquals(1,result.succeededTasks());assertEquals(1,result.failedTasks());
+    }
 
     private RagProperties properties;
     private FakeStore store;
@@ -168,6 +175,7 @@ class RagEmbeddingWorkerTest {
 
     private static RagChunk chunk(String id, String documentId) {
         RagChunk chunk = new RagChunk();
+        chunk.setProcessingGeneration(1L);
         chunk.setId(id);
         chunk.setDocumentId(documentId);
         chunk.setContent("违章处理流程");
@@ -230,6 +238,13 @@ class RagEmbeddingWorkerTest {
     }
 
     private static final class FakeStore implements RagEmbeddingTaskStore {
+        private String failLookupId;
+        private boolean failFailurePersistence;
+        @Override public String maxChunkId() {return chunks.keySet().stream().max(String::compareTo).orElse(null);}
+        @Override public List<RagChunk> selectChunksPage(String after,String through,int limit) {
+            return chunks.values().stream().filter(chunk->(after==null||chunk.getId().compareTo(after)>0)&&chunk.getId().compareTo(through)<=0)
+                    .sorted(java.util.Comparator.comparing(RagChunk::getId)).limit(limit).toList();
+        }
 
         private final List<RagEmbeddingTask> tasks = new ArrayList<>();
         private final Map<String, RagChunk> chunks = new LinkedHashMap<>();
@@ -278,6 +293,7 @@ class RagEmbeddingWorkerTest {
 
         @Override
         public RagChunk findChunk(String chunkId) {
+            if(chunkId.equals(failLookupId))throw new IllegalStateException("temporary lookup failure");
             return chunks.get(chunkId);
         }
 
@@ -296,6 +312,7 @@ class RagEmbeddingWorkerTest {
 
         @Override
         public void markFailed(RagEmbeddingTask task, String message, int maxAttempts, Duration retryDelay) {
+            if(failFailurePersistence)throw new IllegalStateException("temporary failure persistence outage");
             int attempts = task.getAttemptCount() == null ? 0 : task.getAttemptCount();
             statuses.put(task.getId(), attempts >= Math.max(1, maxAttempts)
                     ? RagEmbeddingStatus.POISONED
@@ -327,12 +344,21 @@ class RagEmbeddingWorkerTest {
         }
 
         @Override
+        public finalassignmentbackend.rag.embedding.RagProcessingStore.QueueCounts requeueChunk(RagChunk chunk, String provider, String model) {
+            int changed=resetChunk(chunk,model);
+            int updated=resetTasks(chunk.getId(),provider,model);
+            if(updated==0)createPendingTask(chunk.getId(),provider,model);
+            return new finalassignmentbackend.rag.embedding.RagProcessingStore.QueueCounts(changed,updated,updated==0?1:0);
+        }
+
+        @Override
+        public boolean currentClaim(RagEmbeddingTask claim) { return true; }
+
         public int resetChunk(RagChunk chunk, String model) {
             chunk.setStatus(RagEmbeddingStatus.CHUNK_PENDING_EMBEDDING);
             return 1;
         }
 
-        @Override
         public int resetTasks(String chunkId, String provider, String model) {
             int updated = 0;
             for (RagEmbeddingTask task : tasks) {
@@ -344,7 +370,6 @@ class RagEmbeddingWorkerTest {
             return updated;
         }
 
-        @Override
         public void createPendingTask(String chunkId, String provider, String model) {
             RagEmbeddingTask task = pendingTask("emb_" + chunkId, chunkId);
             tasks.add(task);

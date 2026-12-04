@@ -41,5 +41,7 @@ public class RagChunk implements Serializable {
     private LocalDateTime createdAt;
     @TableField("updated_at")
     private LocalDateTime updatedAt;
+    @TableField("processing_generation")
+    private Long processingGeneration;
 }
 

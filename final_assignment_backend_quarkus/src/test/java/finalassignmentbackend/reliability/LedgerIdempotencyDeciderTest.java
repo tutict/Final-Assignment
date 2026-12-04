@@ -28,7 +28,7 @@ class LedgerIdempotencyDeciderTest {
     @Test
     void failedHistoryCanRetry() {
         assertEquals(LedgerIdempotencyDecider.Outcome.RETRY,
-                LedgerIdempotencyDecider.decide(true, "FAILED", "boom", "sha256:a", Duration.ofMinutes(5)));
+                LedgerIdempotencyDecider.decide(true, "FAILED", "sha256:a", "sha256:a", Duration.ofMinutes(5)));
     }
 
     @Test
