@@ -79,6 +79,7 @@ rag:
     batch-size: ${RAG_EMBEDDING_BATCH_SIZE:25}
     max-attempts: ${RAG_EMBEDDING_MAX_ATTEMPTS:3}
     retry-delay: ${RAG_EMBEDDING_RETRY_DELAY:PT1M}
+    lease-duration: ${RAG_EMBEDDING_LEASE_DURATION:PT5M}
     poll-interval-ms: ${RAG_EMBEDDING_POLL_INTERVAL_MS:30000}
   index:
     name: rag_chunk_v1

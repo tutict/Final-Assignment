@@ -51,7 +51,9 @@ class RagEmbeddingServiceTest {
         RagDocument document = document();
         when(taskMapper.selectList(any(QueryWrapper.class))).thenReturn(List.of(task));
         when(taskMapper.selectById(any(Serializable.class))).thenReturn(task);
+        when(taskMapper.update(isNull(), any(UpdateWrapper.class))).thenReturn(1);
         when(chunkMapper.selectById(any(Serializable.class))).thenReturn(chunk);
+        when(chunkMapper.updateById(any(RagChunk.class))).thenReturn(1);
         when(documentMapper.selectById(any(Serializable.class))).thenReturn(document);
         when(embeddingProvider.providerName()).thenReturn("test");
         when(embeddingProvider.modelName()).thenReturn("test-embed");
@@ -63,7 +65,8 @@ class RagEmbeddingServiceTest {
                 documentMapper,
                 embeddingProvider,
                 vectorIndexService,
-                properties
+                properties,
+                mock(org.springframework.transaction.PlatformTransactionManager.class)
         );
 
         RagEmbeddingService.RagEmbeddingBatchResult result = service.processPendingBatch(10);
@@ -80,9 +83,12 @@ class RagEmbeddingServiceTest {
         assertThat(chunkCaptor.getValue().getEmbeddingModel()).isEqualTo("test-embed");
         assertThat(chunkCaptor.getValue().getEmbeddingHash()).hasSize(64);
 
-        ArgumentCaptor<RagEmbeddingTask> taskCaptor = ArgumentCaptor.forClass(RagEmbeddingTask.class);
-        verify(taskMapper, atLeastOnce()).updateById(taskCaptor.capture());
-        assertThat(taskCaptor.getAllValues().get(taskCaptor.getAllValues().size() - 1).getStatus()).isEqualTo("SUCCEEDED");
+        ArgumentCaptor<UpdateWrapper> taskUpdateCaptor = ArgumentCaptor.forClass(UpdateWrapper.class);
+        verify(taskMapper, atLeastOnce()).update(isNull(), taskUpdateCaptor.capture());
+        UpdateWrapper<?> completionUpdate = taskUpdateCaptor.getAllValues()
+                .get(taskUpdateCaptor.getAllValues().size() - 1);
+        assertThat(completionUpdate.getParamNameValuePairs().values()).contains("SUCCEEDED");
+        assertThat(task.getStatus()).isEqualTo("SUCCEEDED");
     }
 
     @Test

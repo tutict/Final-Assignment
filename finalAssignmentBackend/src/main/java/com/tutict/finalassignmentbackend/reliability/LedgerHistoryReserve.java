@@ -49,7 +49,7 @@ public class LedgerHistoryReserve {
     public void markSuccess(String idempotencyKey, Long businessId) {
         SysRequestHistory history = historyMapper.selectByIdempotencyKey(idempotencyKey);
         if (history == null) {
-            return;
+            throw new IllegalStateException("Reserved ledger history is missing");
         }
         history.setBusinessStatus("SUCCESS");
         if (businessId != null) {
@@ -59,19 +59,19 @@ public class LedgerHistoryReserve {
             history.setRequestParams("DONE");
         }
         history.setUpdatedAt(java.time.LocalDateTime.now());
-        historyMapper.updateById(history);
+        if (historyMapper.updateById(history) != 1) {
+            throw new IllegalStateException("Ledger success could not be recorded");
+        }
     }
 
     public void markFailed(String idempotencyKey, String reason) {
         SysRequestHistory history = historyMapper.selectByIdempotencyKey(idempotencyKey);
-        if (history == null || "SUCCESS".equalsIgnoreCase(history.getBusinessStatus())) {
+        if (history == null) {
             return;
         }
-        history.setBusinessStatus("FAILED");
         String value = reason == null || reason.isBlank() ? "FAILED" : reason;
-        history.setRequestParams(value.length() <= 500 ? value : value.substring(0, 500));
-        history.setUpdatedAt(java.time.LocalDateTime.now());
-        historyMapper.updateById(history);
+        String stored = value.length() <= 500 ? value : value.substring(0, 500);
+        historyMapper.markFailedIfNotSuccess(history.getId(), stored, java.time.LocalDateTime.now());
     }
 
     private void apply(SysRequestHistory existing, String fingerprint, String businessType, String method, String url, Long businessId) {
@@ -87,6 +87,20 @@ public class LedgerHistoryReserve {
             }
             case IN_PROGRESS -> throw new IdempotencyInProgressException("Idempotency-Key is already in progress");
             case INSERT, RETRY -> {
+                LocalDateTime now = LocalDateTime.now();
+                int claimed = historyMapper.claimProcessing(
+                        existing.getId(),
+                        businessType,
+                        method,
+                        url,
+                        fingerprint,
+                        businessId != null ? businessId : existing.getBusinessId(),
+                        now,
+                        existing.getBusinessStatus(),
+                        existing.getUpdatedAt());
+                if (claimed == 0) {
+                    throw new IdempotencyInProgressException("Idempotency-Key is already in progress");
+                }
                 existing.setBusinessType(businessType);
                 existing.setRequestMethod(method);
                 existing.setRequestUrl(url);
@@ -95,8 +109,7 @@ public class LedgerHistoryReserve {
                     existing.setBusinessId(businessId);
                 }
                 existing.setBusinessStatus("PROCESSING");
-                existing.setUpdatedAt(LocalDateTime.now());
-                historyMapper.updateById(existing);
+                existing.setUpdatedAt(now);
             }
         }
     }

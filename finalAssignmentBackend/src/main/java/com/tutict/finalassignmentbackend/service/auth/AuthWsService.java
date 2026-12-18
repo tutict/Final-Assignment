@@ -27,6 +27,7 @@ import com.tutict.finalassignmentbackend.service.driver.DriverInformationService
 import lombok.Data;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.cache.annotation.CacheEvict;
+import org.springframework.dao.DataAccessException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -116,6 +117,7 @@ public class AuthWsService {
         }
 
         if (user != null && authenticateUser(user, loginRequest.getPassword())) {
+            requireActiveUser(user, loginRequest.getUsername());
             RoleAggregation aggregation = requireRoles(user, loginRequest.getUsername());
             List<String> roleNames = aggregation.getRoleNames();
             List<String> roleCodes = aggregation.getRoleCodes();
@@ -196,6 +198,7 @@ public class AuthWsService {
         if (user == null) {
             throw new BadCredentialsException("Refresh token user no longer exists");
         }
+        requireActiveUser(user, user.getUsername());
 
         RoleAggregation aggregation = requireRoles(user, user.getUsername());
         String accessToken = issueAccessToken(user, aggregation, String.join(",", aggregation.getRoleCodes()));
@@ -209,7 +212,6 @@ public class AuthWsService {
                 .build();
     }
 
-    @Transactional
     public void logout(String username, String bearerToken) {
         if (!StringUtils.hasText(username)) {
             throw new BadCredentialsException("Authenticated user is required");
@@ -223,11 +225,14 @@ public class AuthWsService {
 
         String token = extractBearerToken(bearerToken);
         long remaining = tokenProvider.getExpirationMs(token);
-        tokenBlacklistService.blacklist(token, remaining);
-
-        // Revoke unconsumed WS tickets and close active connections
-        wsTicketService.invalidateUserTickets(username);
-        netWorkHandler.closeUserConnections(username);
+        try {
+            tokenBlacklistService.blacklist(token, remaining);
+        } catch (RuntimeException ex) {
+            throw new AuthDependencyUnavailableException("Access-token revocation dependency unavailable", ex);
+        } finally {
+            wsTicketService.invalidateUserTickets(username);
+            netWorkHandler.closeUserConnections(username);
+        }
     }
 
     @Transactional
@@ -347,6 +352,15 @@ public class AuthWsService {
         sysRequestHistoryMapper.updateById(history);
     }
 
+    private void requireActiveUser(SysUser user, String usernameForLog) {
+        if (user != null && "Active".equalsIgnoreCase(user.getStatus())) {
+            return;
+        }
+        logger.warning(() -> String.format("Inactive account rejected for user: %s", usernameForLog));
+        recordFailedLogin(usernameForLog, "ACCOUNT_INACTIVE");
+        throw new BadCredentialsException("Invalid username or password.");
+    }
+
     private RoleAggregation requireRoles(SysUser user, String usernameForLog) {
         RoleAggregation aggregation = aggregateRoles(user.getUserId());
         if (aggregation.getRoleNames().isEmpty()) {
@@ -419,12 +433,14 @@ public class AuthWsService {
     }
 
     private void validateLoginRequest(LoginRequest loginRequest) {
-        Objects.requireNonNull(loginRequest, "Login request must not be null");
+        if (loginRequest == null) {
+            throw new IllegalArgumentException("Login request must not be null");
+        }
         if (!StringUtils.hasText(loginRequest.getUsername())) {
-            throw new RuntimeException("Invalid username");
+            throw new IllegalArgumentException("Invalid username");
         }
         if (!StringUtils.hasText(loginRequest.getPassword())) {
-            throw new RuntimeException("Invalid password");
+            throw new IllegalArgumentException("Invalid password");
         }
     }
 
@@ -530,6 +546,9 @@ public class AuthWsService {
                     roleTypes.stream().distinct().collect(Collectors.toList()),
                     aggregatedScope
             );
+        } catch (DataAccessException ex) {
+            logger.log(Level.SEVERE, "Role lookup dependency failed for userId=" + userId, ex);
+            throw ex;
         } catch (Exception ex) {
             logger.log(Level.WARNING, "Failed to aggregate roles for userId=" + userId, ex);
             return RoleAggregation.empty();

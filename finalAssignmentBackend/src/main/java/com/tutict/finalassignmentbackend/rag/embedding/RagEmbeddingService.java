@@ -1,6 +1,7 @@
 package com.tutict.finalassignmentbackend.rag.embedding;
 
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.tutict.finalassignmentbackend.ai.rag.retrieval.EmbeddingProvider;
 import com.tutict.finalassignmentbackend.rag.config.RagProperties;
 import com.tutict.finalassignmentbackend.rag.entity.RagChunk;
@@ -12,11 +13,14 @@ import com.tutict.finalassignmentbackend.rag.mapper.RagEmbeddingTaskMapper;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.LocalDateTime;
+import java.time.Duration;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -37,6 +41,8 @@ public class RagEmbeddingService {
     private final EmbeddingProvider embeddingProvider;
     private final RagChunkVectorIndexService vectorIndexService;
     private final RagProperties properties;
+    private final Duration leaseDuration;
+    private final TransactionTemplate completionTransaction;
     private final AtomicBoolean running = new AtomicBoolean(false);
 
     public RagEmbeddingService(
@@ -45,7 +51,8 @@ public class RagEmbeddingService {
             RagDocumentMapper documentMapper,
             EmbeddingProvider embeddingProvider,
             RagChunkVectorIndexService vectorIndexService,
-            RagProperties properties
+            RagProperties properties,
+            PlatformTransactionManager transactionManager
     ) {
         this.taskMapper = taskMapper;
         this.chunkMapper = chunkMapper;
@@ -53,6 +60,11 @@ public class RagEmbeddingService {
         this.embeddingProvider = embeddingProvider;
         this.vectorIndexService = vectorIndexService;
         this.properties = properties;
+        this.leaseDuration = properties.getEmbedding().getLeaseDuration();
+        if (leaseDuration == null || leaseDuration.isZero() || leaseDuration.isNegative()) {
+            throw new IllegalArgumentException("rag.embedding.lease-duration must be positive");
+        }
+        this.completionTransaction = new TransactionTemplate(transactionManager);
     }
 
     @Scheduled(fixedDelayString = "${rag.embedding.poll-interval-ms:30000}")
@@ -88,8 +100,10 @@ public class RagEmbeddingService {
         int limit = Math.min(Math.max(1, requestedLimit), 500);
         LocalDateTime now = LocalDateTime.now();
         return taskMapper.selectList(new QueryWrapper<RagEmbeddingTask>()
-                .in("status", List.of(STATUS_PENDING, STATUS_FAILED))
-                .and(wrapper -> wrapper.isNull("next_retry_at").or().le("next_retry_at", now))
+                .and(candidates -> candidates.in("status", List.of(STATUS_PENDING, STATUS_FAILED))
+                        .and(retry -> retry.isNull("next_retry_at").or().le("next_retry_at", now))
+                        .or(expired -> expired.eq("status", STATUS_RUNNING)
+                                .le("updated_at", now.minus(leaseDuration))))
                 .orderByAsc("created_at")
                 .last("LIMIT " + limit));
     }
@@ -99,7 +113,47 @@ public class RagEmbeddingService {
         if (currentTask == null || !isRunnable(currentTask)) {
             return false;
         }
-        markRunning(currentTask);
+        int observedAttempts = safeAttemptCount(currentTask);
+        LocalDateTime now = LocalDateTime.now();
+        boolean recovering = STATUS_RUNNING.equals(currentTask.getStatus());
+        if (recovering && observedAttempts >= Math.max(1, properties.getEmbedding().getMaxAttempts())) {
+            taskMapper.update(null, new UpdateWrapper<RagEmbeddingTask>()
+                    .eq("id", currentTask.getId())
+                    .eq("status", STATUS_RUNNING)
+                    .eq("attempt_count", observedAttempts)
+                    .le("updated_at", now.minus(leaseDuration))
+                    .set("status", STATUS_POISONED)
+                    .set("last_error", "Embedding lease expired after maximum attempts")
+                    .set("next_retry_at", null)
+                    .set("updated_at", now));
+            return false;
+        }
+        int claimedAttempt = observedAttempts + 1;
+        UpdateWrapper<RagEmbeddingTask> claim = new UpdateWrapper<RagEmbeddingTask>()
+                .eq("id", currentTask.getId())
+                .eq("status", currentTask.getStatus())
+                .eq("attempt_count", observedAttempts)
+                .set("status", STATUS_RUNNING)
+                .set("provider", embeddingProvider.providerName())
+                .set("model", embeddingProvider.modelName())
+                .set("attempt_count", claimedAttempt)
+                .set("next_retry_at", null)
+                .set("last_error", null)
+                .set("updated_at", now);
+        if (recovering) {
+            claim.le("updated_at", now.minus(leaseDuration));
+        }
+        int claimed = taskMapper.update(null, claim);
+        if (claimed == 0) {
+            return false;
+        }
+        currentTask.setStatus(STATUS_RUNNING);
+        currentTask.setProvider(embeddingProvider.providerName());
+        currentTask.setModel(embeddingProvider.modelName());
+        currentTask.setAttemptCount(claimedAttempt);
+        currentTask.setNextRetryAt(null);
+        currentTask.setLastError(null);
+        currentTask.setUpdatedAt(now);
         try {
             RagChunk chunk = chunkMapper.selectById(currentTask.getChunkId());
             if (chunk == null) {
@@ -112,9 +166,7 @@ public class RagEmbeddingService {
                 return false;
             }
             float[] vector = embeddingProvider.embed(chunk.getContent());
-            vectorIndexService.index(document, chunk, vector, embeddingProvider.providerName(), embeddingProvider.modelName());
-            markSucceeded(currentTask, chunk, vector);
-            return true;
+            return markSucceeded(currentTask, document, chunk, vector);
         } catch (RuntimeException error) {
             markFailed(currentTask, error);
             return false;
@@ -122,6 +174,9 @@ public class RagEmbeddingService {
     }
 
     private boolean isRunnable(RagEmbeddingTask task) {
+        if (STATUS_RUNNING.equals(task.getStatus())) {
+            return task.getUpdatedAt() != null && !task.getUpdatedAt().isAfter(LocalDateTime.now().minus(leaseDuration));
+        }
         if (!STATUS_PENDING.equals(task.getStatus()) && !STATUS_FAILED.equals(task.getStatus())) {
             return false;
         }
@@ -129,50 +184,66 @@ public class RagEmbeddingService {
         return nextRetryAt == null || !nextRetryAt.isAfter(LocalDateTime.now());
     }
 
-    private void markRunning(RagEmbeddingTask task) {
-        task.setStatus(STATUS_RUNNING);
-        task.setProvider(embeddingProvider.providerName());
-        task.setModel(embeddingProvider.modelName());
-        task.setAttemptCount(safeAttemptCount(task) + 1);
-        task.setNextRetryAt(null);
-        task.setLastError(null);
-        task.setUpdatedAt(LocalDateTime.now());
-        taskMapper.updateById(task);
-    }
-
-    private void markSucceeded(RagEmbeddingTask task, RagChunk chunk, float[] vector) {
+    private boolean markSucceeded(RagEmbeddingTask task, RagDocument document, RagChunk chunk, float[] vector) {
         LocalDateTime now = LocalDateTime.now();
-        chunk.setStatus("EMBEDDED");
-        chunk.setEmbeddingModel(embeddingProvider.modelName());
-        chunk.setEmbeddingHash(embeddingHash(chunk, vector));
-        chunk.setUpdatedAt(now);
-        chunkMapper.updateById(chunk);
-
+        boolean completed = Boolean.TRUE.equals(completionTransaction.execute(status -> {
+            int fenced = taskMapper.update(null, new UpdateWrapper<RagEmbeddingTask>()
+                    .eq("id", task.getId())
+                    .eq("status", STATUS_RUNNING)
+                    .eq("attempt_count", safeAttemptCount(task))
+                    .set("status", STATUS_SUCCEEDED)
+                    .set("last_error", null)
+                    .set("next_retry_at", null)
+                    .set("updated_at", now));
+            if (fenced == 0) {
+                return false;
+            }
+            // The fenced UPDATE holds the task row until this transaction finishes,
+            // so a reclaimed/requeued worker cannot publish after a newer owner.
+            vectorIndexService.index(document, chunk, vector, embeddingProvider.providerName(), embeddingProvider.modelName());
+            chunk.setStatus("EMBEDDED");
+            chunk.setEmbeddingModel(embeddingProvider.modelName());
+            chunk.setEmbeddingHash(embeddingHash(chunk, vector));
+            chunk.setUpdatedAt(now);
+            if (chunkMapper.updateById(chunk) != 1) {
+                throw new IllegalStateException("RAG chunk completion could not be recorded");
+            }
+            return true;
+        }));
+        if (!completed) {
+            return false;
+        }
         task.setStatus(STATUS_SUCCEEDED);
         task.setLastError(null);
         task.setNextRetryAt(null);
         task.setUpdatedAt(now);
-        taskMapper.updateById(task);
+
+        return true;
     }
 
     private void markFailed(RagEmbeddingTask task, RuntimeException error) {
         LocalDateTime now = LocalDateTime.now();
         int maxAttempts = Math.max(1, properties.getEmbedding().getMaxAttempts());
-        task.setStatus(safeAttemptCount(task) >= maxAttempts ? STATUS_POISONED : STATUS_FAILED);
-        task.setLastError(clip(error.getMessage()));
-        task.setNextRetryAt(STATUS_FAILED.equals(task.getStatus())
-                ? now.plus(properties.getEmbedding().getRetryDelay())
-                : null);
-        task.setUpdatedAt(now);
-        taskMapper.updateById(task);
+        boolean poison = safeAttemptCount(task) >= maxAttempts;
+        taskMapper.update(null, new UpdateWrapper<RagEmbeddingTask>()
+                .eq("id", task.getId())
+                .eq("status", STATUS_RUNNING)
+                .eq("attempt_count", safeAttemptCount(task))
+                .set("status", poison ? STATUS_POISONED : STATUS_FAILED)
+                .set("last_error", clip(error.getMessage()))
+                .set("next_retry_at", poison ? null : now.plus(properties.getEmbedding().getRetryDelay()))
+                .set("updated_at", now));
     }
 
     private void poison(RagEmbeddingTask task, String message) {
-        task.setStatus(STATUS_POISONED);
-        task.setLastError(clip(message));
-        task.setNextRetryAt(null);
-        task.setUpdatedAt(LocalDateTime.now());
-        taskMapper.updateById(task);
+        taskMapper.update(null, new UpdateWrapper<RagEmbeddingTask>()
+                .eq("id", task.getId())
+                .eq("status", STATUS_RUNNING)
+                .eq("attempt_count", safeAttemptCount(task))
+                .set("status", STATUS_POISONED)
+                .set("last_error", clip(message))
+                .set("next_retry_at", null)
+                .set("updated_at", LocalDateTime.now()));
     }
 
     private String embeddingHash(RagChunk chunk, float[] vector) {

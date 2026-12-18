@@ -18,26 +18,31 @@ public class IdempotentRequestExecutor {
             Consumer<Exception> markFailure
     ) {
         boolean keyed = StringUtils.hasText(idempotencyKey);
+        if (keyed) {
+            if (duplicateCheck != null && Boolean.TRUE.equals(duplicateCheck.get())) {
+                return IdempotentExecution.skipped();
+            }
+            if (registerProcessing != null) {
+                // Claim failures are not business failures: the row belongs to someone else
+                // or still being processed, so do not mark it FAILED here.
+                registerProcessing.run();
+            }
+        }
+        T result;
         try {
-            if (keyed) {
-                if (duplicateCheck != null && Boolean.TRUE.equals(duplicateCheck.get())) {
-                    return IdempotentExecution.skipped();
-                }
-                if (registerProcessing != null) {
-                    registerProcessing.run();
-                }
-            }
-            T result = action.get();
-            if (keyed && markSuccess != null) {
-                markSuccess.accept(result);
-            }
-            return IdempotentExecution.completed(result);
+            result = action.get();
         } catch (Exception ex) {
             if (keyed && markFailure != null) {
                 markFailure.accept(ex);
             }
             throw propagate(ex);
         }
+        if (keyed && markSuccess != null) {
+            // Recording success happens after the action catch: a failure while storing the
+            // SUCCESS marker must not convert an already executed mutation into FAILED.
+            markSuccess.accept(result);
+        }
+        return IdempotentExecution.completed(result);
     }
 
     private RuntimeException propagate(Exception ex) {

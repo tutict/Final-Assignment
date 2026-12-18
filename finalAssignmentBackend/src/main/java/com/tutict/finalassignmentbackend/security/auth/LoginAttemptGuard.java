@@ -55,8 +55,12 @@ public class LoginAttemptGuard {
     }
 
     public LoginDecision inspect(String username, HttpServletRequest request) {
+        return inspectPeer(username, clientIp(request));
+    }
+
+    public LoginDecision inspectPeer(String username, String peerAddress) {
         String accountKey = accountKey(username);
-        String ipKey = ipKey(request);
+        String ipKey = "ip:" + (StringUtils.hasText(peerAddress) ? peerAddress : "unknown");
         long now = System.currentTimeMillis();
 
         LoginDecision accountDecision = inspectKey(accountKey, now, maxAccountAttempts);
@@ -128,10 +132,6 @@ public class LoginAttemptGuard {
                 ? username.trim().toLowerCase(Locale.ROOT)
                 : "<blank>";
         return "account:" + normalizedUser;
-    }
-
-    private String ipKey(HttpServletRequest request) {
-        return "ip:" + clientIp(request);
     }
 
     private String clientIp(HttpServletRequest request) {

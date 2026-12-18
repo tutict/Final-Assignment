@@ -6,6 +6,7 @@ import com.tutict.finalassignmentbackend.dto.response.UserProfileResponse;
 import com.tutict.finalassignmentbackend.dto.response.UserResponse;
 import com.tutict.finalassignmentbackend.security.auth.LoginAttemptGuard;
 import com.tutict.finalassignmentbackend.service.auth.AuthWsService;
+import com.tutict.finalassignmentbackend.service.auth.AuthDependencyUnavailableException;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.media.Content;
@@ -18,6 +19,7 @@ import jakarta.annotation.security.PermitAll;
 import jakarta.annotation.security.RolesAllowed;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
+import org.springframework.dao.DataAccessException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -105,14 +107,30 @@ public class AuthController {
                                 "message", "Login attempts are too frequent, please try again later",
                                 "retryAfterSeconds", decision.retryAfterSeconds()));
             }
+            String usernameForLog = loginRequest == null ? "<null>" : loginRequest.getUsername();
             try {
                 Map<String, Object> result = authWsService.login(loginRequest);
                 loginAttemptGuard.recordSuccess(decision);
-                LOG.log(Level.INFO, "Login succeeded for username: {0}", loginRequest.getUsername());
+                LOG.log(Level.INFO, "Login succeeded for username: {0}", usernameForLog);
                 return ResponseEntity.ok(result);
+            } catch (IllegalArgumentException ex) {
+                LOG.log(Level.WARNING, "Invalid login request for username: {0}", usernameForLog);
+                return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+                        .body(Map.of(
+                                "success", false,
+                                "errorCode", "INVALID_ARGUMENT",
+                                "message", ex.getMessage() == null ? "Invalid login request" : ex.getMessage()));
+            } catch (DataAccessException ex) {
+                LOG.log(Level.SEVERE, "Login dependency unavailable for username: {0}, error: {1}",
+                        new Object[]{usernameForLog, ex.getClass().getSimpleName()});
+                return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                        .header("Retry-After", "1")
+                        .body(Map.of(
+                                "success", false,
+                                "errorCode", "AUTH_DEPENDENCY_UNAVAILABLE",
+                                "message", "Authentication service temporarily unavailable"));
             } catch (Exception ex) {
                 loginAttemptGuard.recordFailure(decision);
-                String usernameForLog = loginRequest == null ? "<null>" : loginRequest.getUsername();
                 LOG.log(Level.SEVERE, "Login failed for username: {0}, error: {1}",
                         new Object[]{usernameForLog, ex.getClass().getSimpleName()});
                 return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
@@ -217,7 +235,15 @@ public class AuthController {
     public ResponseEntity<com.tutict.finalassignmentbackend.dto.response.ApiResponse<Void>> logout(
             @RequestHeader("Authorization") String bearerToken,
             @AuthenticationPrincipal String username) {
-        authWsService.logout(username, bearerToken);
+        try {
+            authWsService.logout(username, bearerToken);
+        } catch (AuthDependencyUnavailableException ex) {
+            LOG.log(Level.WARNING, "Logout revocation dependency unavailable for user: {0}", username);
+            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                    .header("Retry-After", "1")
+                    .body(com.tutict.finalassignmentbackend.dto.response.ApiResponse.error(
+                            "AUTH_DEPENDENCY_UNAVAILABLE", "Authentication service temporarily unavailable"));
+        }
         return ResponseEntity.ok(com.tutict.finalassignmentbackend.dto.response.ApiResponse.ok(null));
     }
 

@@ -506,10 +506,7 @@ public class SysUserService {
             LOG.log(Level.WARNING, "Cannot mark failure for missing idempotency key {0}", idempotencyKey);
             return;
         }
-        history.setBusinessStatus("FAILED");
-        history.setRequestParams(truncate(reason));
-        history.setUpdatedAt(LocalDateTime.now());
-        sysRequestHistoryMapper.updateById(history);
+        sysRequestHistoryMapper.markFailedIfNotSuccess(history.getId(), truncate(reason), LocalDateTime.now());
     }
 
     

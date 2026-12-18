@@ -8,6 +8,7 @@ import com.tutict.finalassignmentbackend.rag.entity.RagChunk;
 import com.tutict.finalassignmentbackend.rag.entity.RagDocument;
 import com.tutict.finalassignmentbackend.rag.entity.RagEmbeddingTask;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.tutict.finalassignmentbackend.rag.embedding.RagChunkVectorIndexService;
 import com.tutict.finalassignmentbackend.rag.mapper.RagChunkMapper;
 import com.tutict.finalassignmentbackend.rag.mapper.RagDocumentMapper;
@@ -17,6 +18,8 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -73,16 +76,25 @@ public class RagIndexingService {
             chunks.add(ragChunk);
             tasks.add(embeddingTaskService.ensurePendingTask(ragChunk));
         }
-        List<String> removedChunkIds = chunkService.replaceExcept(
+        List<String> removedChunkIds = chunkService.findStaleChunkIds(
                 document.getId(),
                 chunks.stream().map(RagChunk::getId).toList()
         );
         embeddingTaskService.deleteByChunkIds(removedChunkIds);
+        chunkService.deleteByIds(removedChunkIds);
         documentService.markIndexed(document);
         RagChunkVectorIndexService vectors = vectorIndexService == null ? null : vectorIndexService.getIfAvailable();
-        if (vectors != null) {
-            for (String chunkId : removedChunkIds) {
-                vectors.deleteByChunkId(chunkId);
+        if (vectors != null && !removedChunkIds.isEmpty()) {
+            Runnable deleteVectors = () -> removedChunkIds.forEach(vectors::deleteByChunkId);
+            if (TransactionSynchronizationManager.isActualTransactionActive()) {
+                TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                    @Override
+                    public void afterCommit() {
+                        deleteVectors.run();
+                    }
+                });
+            } else {
+                deleteVectors.run();
             }
         }
         return new RagIndexingResult(document, List.copyOf(chunks), List.copyOf(tasks));
@@ -109,6 +121,7 @@ class RagDocumentService {
     }
 
     RagDocument upsert(RagSourceDocument source) {
+        String aclScope = normalizeAclScope(source.aclScope());
         String id = RagHashSupport.stableId(
                 "doc",
                 source.sourceTable(),
@@ -131,7 +144,7 @@ class RagDocumentService {
         document.setTitle(source.title());
         document.setContentHash(contentHash);
         document.setStatus("READY");
-        document.setAclScope(normalizeAclScope(source.aclScope()));
+        document.setAclScope(aclScope);
         document.setRoute(source.route());
         document.setMetadataJson(source.metadataJson());
         document.setUpdatedAt(now);
@@ -150,8 +163,11 @@ class RagDocumentService {
     }
 
     private static String normalizeAclScope(String aclScope) {
-        String normalized = aclScope == null ? "PUBLIC" : aclScope.toUpperCase(Locale.ROOT);
-        return ACL_SCOPES.contains(normalized) ? normalized : "PUBLIC";
+        String normalized = aclScope == null ? "PUBLIC" : aclScope.trim().toUpperCase(Locale.ROOT);
+        if (!ACL_SCOPES.contains(normalized)) {
+            throw new IllegalArgumentException("Unsupported RAG ACL scope");
+        }
+        return normalized;
     }
 }
 
@@ -165,7 +181,7 @@ class RagChunkService {
         this.mapper = mapper;
     }
 
-    List<String> replaceExcept(String documentId, List<String> keepIds) {
+    List<String> findStaleChunkIds(String documentId, List<String> keepIds) {
         Set<String> keep = new HashSet<>(keepIds == null ? List.of() : keepIds);
         List<RagChunk> existing = mapper.selectList(new QueryWrapper<RagChunk>().eq("document_id", documentId));
         List<String> removed = new ArrayList<>();
@@ -176,10 +192,13 @@ class RagChunkService {
             if (documentId != null && !documentId.equals(chunk.getDocumentId())) {
                 continue;
             }
-            mapper.deleteById(chunk.getId());
             removed.add(chunk.getId());
         }
         return removed;
+    }
+
+    void deleteByIds(List<String> chunkIds) {
+        chunkIds.forEach(mapper::deleteById);
     }
 
     RagChunk upsert(RagDocument document, Chunker.Chunk chunk) {
@@ -264,10 +283,16 @@ class RagEmbeddingTaskService {
         LocalDateTime now = LocalDateTime.now();
         RagEmbeddingTask task = mapper.selectById(taskKey);
         if (task != null) {
+            mapper.update(null, new UpdateWrapper<RagEmbeddingTask>()
+                    .eq("id", task.getId())
+                    .set("status", STATUS_PENDING)
+                    .set("next_retry_at", null)
+                    .set("last_error", null)
+                    .set("updated_at", now));
             task.setStatus(STATUS_PENDING);
             task.setNextRetryAt(null);
+            task.setLastError(null);
             task.setUpdatedAt(now);
-            mapper.updateById(task);
             return task;
         }
 

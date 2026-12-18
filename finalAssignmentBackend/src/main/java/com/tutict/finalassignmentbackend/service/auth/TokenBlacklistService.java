@@ -13,7 +13,11 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import com.tutict.finalassignmentbackend.reliability.BlacklistAccessPolicy;
 import java.util.HexFormat;
-import java.util.concurrent.ConcurrentHashMap;
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
+import com.github.benmanes.caffeine.cache.Expiry;
+import com.github.benmanes.caffeine.cache.RemovalCause;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.TimeUnit;
 
 @Service
@@ -24,13 +28,36 @@ public class TokenBlacklistService {
 
     private final RedisTemplate<String, Object> redisTemplate;
     private final boolean failOpenWhenUnavailable;
-    private final ConcurrentHashMap<String, Long> localRevocations = new ConcurrentHashMap<>();
+    private final Cache<String, Long> localRevocations;
+    private final AtomicLong evictedRevocationsUntil = new AtomicLong();
 
     public TokenBlacklistService(
             @Qualifier("blacklistRedisTemplate") RedisTemplate<String, Object> redisTemplate,
             @Value("${app.security.token-blacklist.fail-open:false}") boolean failOpenWhenUnavailable) {
         this.redisTemplate = redisTemplate;
         this.failOpenWhenUnavailable = failOpenWhenUnavailable;
+        this.localRevocations = Caffeine.newBuilder()
+                .maximumSize(20_000)
+                .expireAfter(new Expiry<String, Long>() {
+                    @Override
+                    public long expireAfterCreate(String key, Long until, long currentTime) {
+                        return TimeUnit.MILLISECONDS.toNanos(Math.max(0, until - System.currentTimeMillis()));
+                    }
+                    @Override
+                    public long expireAfterUpdate(String key, Long until, long currentTime, long currentDuration) {
+                        return expireAfterCreate(key, until, currentTime);
+                    }
+                    @Override
+                    public long expireAfterRead(String key, Long until, long currentTime, long currentDuration) {
+                        return currentDuration;
+                    }
+                })
+                .evictionListener((String key, Long until, RemovalCause cause) -> {
+                    if (cause == RemovalCause.SIZE && until != null) {
+                        evictedRevocationsUntil.accumulateAndGet(until, Math::max);
+                    }
+                })
+                .build();
     }
 
     public void blacklist(String token, long ttlMillis) {
@@ -64,7 +91,9 @@ public class TokenBlacklistService {
             return BlacklistAccessPolicy.Verdict.CLEAR;
         } catch (RuntimeException ex) {
             LOG.error("Failed to check access token blacklist", ex);
-            return locallyRevoked(token)
+            // Once active entries were evicted, Redis outage loses revocation knowledge.
+            // Conservatively deny until those entries expire rather than admit a revoked token.
+            return locallyRevoked(token) || evictedRevocationsUntil.get() > System.currentTimeMillis()
                     ? BlacklistAccessPolicy.Verdict.REVOKED
                     : BlacklistAccessPolicy.Verdict.UNAVAILABLE;
         }
@@ -88,16 +117,17 @@ public class TokenBlacklistService {
     }
 
     private void remember(String token, long ttlMillis) {
-        localRevocations.put(sha256(token), System.currentTimeMillis() + Math.max(ttlMillis, 1));
+        localRevocations.asMap().merge(sha256(token), System.currentTimeMillis() + Math.max(ttlMillis, 1), Math::max);
     }
 
     private boolean locallyRevoked(String token) {
-        Long until = localRevocations.get(sha256(token));
+        String digest = sha256(token);
+        Long until = localRevocations.getIfPresent(digest);
         if (until == null) {
             return false;
         }
-        if (until < System.currentTimeMillis()) {
-            localRevocations.remove(sha256(token));
+        if (until <= System.currentTimeMillis()) {
+            localRevocations.asMap().remove(digest, until);
             return false;
         }
         return true;

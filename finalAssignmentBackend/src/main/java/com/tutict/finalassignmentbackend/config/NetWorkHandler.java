@@ -7,7 +7,12 @@ import com.tutict.finalassignmentbackend.config.login.jwt.TokenProvider;
 import com.tutict.finalassignmentbackend.config.websocket.WsActionRegistry;
 import com.tutict.finalassignmentbackend.config.websocket.WsTicketService;
 import com.tutict.finalassignmentbackend.dto.response.ApiResponse;
+import com.tutict.finalassignmentbackend.reliability.WsTokenAccessPolicy;
 import com.tutict.finalassignmentbackend.service.auth.TokenBlacklistService;
+import com.tutict.finalassignmentbackend.service.auth.AuthWsService;
+import com.tutict.finalassignmentbackend.security.auth.LoginAttemptGuard;
+import org.springframework.dao.DataAccessException;
+import org.springframework.security.authentication.BadCredentialsException;
 import io.netty.handler.codec.http.HttpResponseStatus;
 import io.vertx.core.AbstractVerticle;
 import io.vertx.core.MultiMap;
@@ -28,6 +33,7 @@ import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Component;
 
 import java.lang.reflect.Method;
+import java.lang.reflect.InvocationTargetException;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -58,6 +64,7 @@ public class NetWorkHandler extends AbstractVerticle {
     private final WsActionRegistry wsActionRegistry;
     private final WsTicketService wsTicketService;
     private final TokenBlacklistService tokenBlacklistService;
+    private final LoginAttemptGuard loginAttemptGuard;
 
     private final ObjectMapper objectMapper;
     private final CorsProperties corsProperties;
@@ -69,13 +76,15 @@ public class NetWorkHandler extends AbstractVerticle {
                           WsTicketService wsTicketService,
                           TokenBlacklistService tokenBlacklistService,
                           ObjectMapper objectMapper,
-                          CorsProperties corsProperties) {
+                          CorsProperties corsProperties,
+                          LoginAttemptGuard loginAttemptGuard) {
         this.tokenProvider = tokenProvider;
         this.wsActionRegistry = wsActionRegistry;
         this.wsTicketService = wsTicketService;
         this.tokenBlacklistService = tokenBlacklistService;
         this.objectMapper = objectMapper;
         this.corsProperties = corsProperties;
+        this.loginAttemptGuard = loginAttemptGuard;
     }
 
     @PostConstruct
@@ -104,7 +113,21 @@ public class NetWorkHandler extends AbstractVerticle {
         router.post("/api/ws-ticket").handler(ctx -> {
             HttpServerRequest request = ctx.request();
             String token = extractBearerToken(request);
-            if (token == null || tokenBlacklistService.isBlacklisted(token) || !tokenProvider.validateToken(token)) {
+            if (token == null) {
+                ctx.response().setStatusCode(401).setStatusMessage("Unauthorized").end();
+                return;
+            }
+            WsTokenAccessPolicy.Decision tokenGate = WsTokenAccessPolicy.decide(tokenBlacklistService.inspect(token));
+            if (tokenGate == WsTokenAccessPolicy.Decision.DENY) {
+                ctx.response().setStatusCode(401).setStatusMessage("Unauthorized").end();
+                return;
+            }
+            if (tokenGate == WsTokenAccessPolicy.Decision.SHED) {
+                ctx.response().setStatusCode(503).putHeader("Retry-After", "1")
+                        .setStatusMessage("Service Unavailable").end();
+                return;
+            }
+            if (!tokenProvider.validateToken(token)) {
                 ctx.response().setStatusCode(401).setStatusMessage("Unauthorized").end();
                 return;
             }
@@ -135,13 +158,20 @@ public class NetWorkHandler extends AbstractVerticle {
 
         router.route("/eventbus/*").handler(ctx -> {
             HttpServerRequest request = ctx.request();
-            HandshakePrincipal principal = authenticateWebSocketHandshake(request);
-            if (principal == null) {
-                log.warn("Rejected unauthenticated WebSocket handshake, path={}", request.path());
-                ctx.response().setStatusCode(401).setStatusMessage("Unauthorized").end();
+            HandshakeAttempt attempt = authenticateWebSocketHandshake(request);
+            if (attempt.principal() == null) {
+                log.warn("Rejected unauthenticated WebSocket handshake, path={}, status={}", request.path(),
+                        attempt.failureStatus());
+                if (attempt.failureStatus() == 503) {
+                    ctx.response().setStatusCode(503).putHeader("Retry-After", "1")
+                            .setStatusMessage("Service Unavailable").end();
+                } else {
+                    ctx.response().setStatusCode(401).setStatusMessage("Unauthorized").end();
+                }
                 return;
             }
 
+            HandshakePrincipal principal = attempt.principal();
             String username = principal.username();
             List<String> roles = principal.roles();
             request.toWebSocket().onSuccess(ws -> {
@@ -198,21 +228,30 @@ public class NetWorkHandler extends AbstractVerticle {
                 .allowCredentials(true));
     }
 
-    private HandshakePrincipal authenticateWebSocketHandshake(HttpServerRequest request) {
+    private HandshakeAttempt authenticateWebSocketHandshake(HttpServerRequest request) {
         String token = extractBearerToken(request);
-        if (token != null && !tokenBlacklistService.isBlacklisted(token) && tokenProvider.validateToken(token)) {
-            return new HandshakePrincipal(
-                    tokenProvider.getUsernameFromToken(token),
-                    tokenProvider.extractRoles(token)
-            );
+        if (token != null) {
+            WsTokenAccessPolicy.Decision tokenGate = WsTokenAccessPolicy.decide(tokenBlacklistService.inspect(token));
+            if (tokenGate == WsTokenAccessPolicy.Decision.DENY) {
+                return HandshakeAttempt.rejected(401);
+            }
+            if (tokenGate == WsTokenAccessPolicy.Decision.SHED) {
+                return HandshakeAttempt.rejected(503);
+            }
+            if (tokenProvider.validateToken(token)) {
+                return HandshakeAttempt.accepted(new HandshakePrincipal(
+                        tokenProvider.getUsernameFromToken(token),
+                        tokenProvider.extractRoles(token)
+                ));
+            }
         }
 
         WsTicketService.Ticket ticket = wsTicketService.consume(request.params().get("ws_ticket"));
         if (ticket != null) {
-            return new HandshakePrincipal(ticket.username(), ticket.roles());
+            return HandshakeAttempt.accepted(new HandshakePrincipal(ticket.username(), ticket.roles()));
         }
 
-        return null;
+        return HandshakeAttempt.rejected(401);
     }
 
     private String extractBearerToken(HttpServerRequest request) {
@@ -277,6 +316,11 @@ public class NetWorkHandler extends AbstractVerticle {
                         invokeArgs[i] = convertJsonToParam(argNode, pt);
                     }
 
+                    if ("AuthWsService".equals(handler.getWsAction().service())
+                            && "login".equals(handler.getWsAction().action())) {
+                        handleLoginAction(ws, requestId, bean, method, invokeArgs);
+                        return;
+                    }
                     Object result = method.invoke(bean, invokeArgs);
 
                     if (method.getReturnType() != void.class && result != null) {
@@ -320,6 +364,45 @@ public class NetWorkHandler extends AbstractVerticle {
         return Arrays.stream(requiredRoles)
                 .map(this::normalizeRole)
                 .anyMatch(grantedRoles::contains);
+    }
+
+    private void handleLoginAction(ServerWebSocket ws, String requestId, Object bean, Method method, Object[] args)
+            throws IllegalAccessException {
+        AuthWsService.LoginRequest request = args[0] instanceof AuthWsService.LoginRequest login ? login : null;
+        LoginAttemptGuard.LoginDecision decision = loginAttemptGuard.inspectPeer(
+                request == null ? null : request.getUsername(), ws.remoteAddress().host());
+        if (!decision.allowed()) {
+            writeLoginError(ws, requestId, "LOGIN_RATE_LIMITED",
+                    "Login attempts are too frequent, please try again later", decision.retryAfterSeconds());
+            return;
+        }
+        try {
+            Object result = method.invoke(bean, args);
+            loginAttemptGuard.recordSuccess(decision);
+            writeWsResult(ws, requestId, result);
+        } catch (InvocationTargetException ex) {
+            Throwable cause = ex.getCause();
+            if (cause instanceof BadCredentialsException) {
+                loginAttemptGuard.recordFailure(decision);
+                writeLoginError(ws, requestId, "UNAUTHORIZED", "Invalid credentials", 0);
+            } else if (cause instanceof IllegalArgumentException) {
+                writeLoginError(ws, requestId, "INVALID_ARGUMENT", "Invalid login request", 0);
+            } else if (cause instanceof DataAccessException) {
+                writeLoginError(ws, requestId, "AUTH_DEPENDENCY_UNAVAILABLE",
+                        "Authentication service temporarily unavailable", 1);
+            } else {
+                log.error("WebSocket login failed", cause);
+                writeLoginError(ws, requestId, "INTERNAL_ERROR", "Authentication service temporarily unavailable", 1);
+            }
+        }
+    }
+
+    private void writeLoginError(ServerWebSocket ws, String requestId, String code, String message, long retryAfter) {
+        Map<String, Object> response = baseWsResponse(requestId);
+        response.put("error", message);
+        response.put("errorCode", code);
+        if (retryAfter > 0) response.put("retryAfterSeconds", retryAfter);
+        writeWsResponse(ws, response);
     }
 
     private String normalizeRole(String role) {
@@ -395,6 +478,16 @@ public class NetWorkHandler extends AbstractVerticle {
         } catch (JsonProcessingException e) {
             log.error("Error serializing HTTP response", e);
             response.setStatusCode(500).setStatusMessage("Internal server error").end();
+        }
+    }
+
+    private record HandshakeAttempt(HandshakePrincipal principal, int failureStatus) {
+        static HandshakeAttempt accepted(HandshakePrincipal principal) {
+            return new HandshakeAttempt(principal, 0);
+        }
+
+        static HandshakeAttempt rejected(int status) {
+            return new HandshakeAttempt(null, status);
         }
     }
 
