@@ -35,7 +35,7 @@ spring:
         sessionVariables: max_execution_time=3000
     url: ${RAG_DB_URL:jdbc:mysql://localhost:3309/rag?useSSL=false&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true}
     username: ${RAG_DB_USERNAME:root}
-    password: ${RAG_DB_PASSWORD:root}
+    password: ${RAG_DB_PASSWORD:${DB_PASSWORD:${SPRING_DATASOURCE_PASSWORD:}}}
   sql:
     init:
       mode: ${RAG_SQL_INIT_MODE:never}

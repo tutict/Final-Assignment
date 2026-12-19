@@ -4,7 +4,7 @@ spring:
   datasource:
     url: ${AUTH_TEST_DB_URL:jdbc:mysql://localhost:3306/traffic_test?createDatabaseIfNotExist=true&useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&useSSL=false}
     username: ${AUTH_TEST_DB_USERNAME:root}
-    password: ${AUTH_TEST_DB_PASSWORD:root}
+    password: ${AUTH_TEST_DB_PASSWORD:${TEST_DB_PASSWORD:${DB_PASSWORD:${SPRING_DATASOURCE_PASSWORD:}}}}
     driver-class-name: com.mysql.cj.jdbc.Driver
     hikari:
       connection-timeout: ${DB_CONNECTION_TIMEOUT_MS:250}

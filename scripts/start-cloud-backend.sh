@@ -22,6 +22,8 @@ done
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+. "$SCRIPT_DIR/use-local-mysql.sh"
+load_local_mysql_environment "$ROOT_DIR"
 CLOUD_DIR="$ROOT_DIR/finalAssignmentCloud"
 [ -f "$CLOUD_DIR/pom.xml" ] || { echo "Spring Cloud project not found: $CLOUD_DIR" >&2; exit 1; }
 
@@ -61,7 +63,7 @@ export INTERNAL_SERVICE_TOKEN="${INTERNAL_SERVICE_TOKEN:-dev-internal-service-to
 export SPRING_PROFILES_ACTIVE="${SPRING_PROFILES_ACTIVE:-$PROFILE}"
 export SPRING_DATASOURCE_URL="${SPRING_DATASOURCE_URL:-jdbc:mysql://localhost:3306/traffic?useSSL=false&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true}"
 export SPRING_DATASOURCE_USERNAME="${SPRING_DATASOURCE_USERNAME:-root}"
-export SPRING_DATASOURCE_PASSWORD="${SPRING_DATASOURCE_PASSWORD:-root}"
+export SPRING_DATASOURCE_PASSWORD="${SPRING_DATASOURCE_PASSWORD:?Set DB_PASSWORD or provide LOCAL_MYSQL_PASSWORD_FILE for local root on port 3306}"
 export AUTH_DB_URL="${AUTH_DB_URL:-$SPRING_DATASOURCE_URL}"
 export AUTH_DB_USERNAME="${AUTH_DB_USERNAME:-$SPRING_DATASOURCE_USERNAME}"
 export AUTH_DB_PASSWORD="${AUTH_DB_PASSWORD:-$SPRING_DATASOURCE_PASSWORD}"

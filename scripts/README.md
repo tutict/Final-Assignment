@@ -2,6 +2,22 @@
 
 Run these scripts from the repository root.
 
+## Local MySQL credentials
+
+Local startup does not supply a fixed MySQL password. Set `DB_PASSWORD` or
+`SPRING_DATASOURCE_PASSWORD` explicitly. After a local account rotation, the
+ignored `.secrets/local-mysql/password` file can supply credentials for `root`
+on `localhost` / `127.0.0.1` / `::1`, port 3306. The startup scripts load this
+file automatically; explicit environment values are preserved. It is never
+loaded for a remote host, another port or another account.
+
+For manual Maven startup on Windows, run `& .\scripts\use-local-mysql.ps1 -RequireCredential`
+in the same PowerShell session first. For POSIX shells, source
+`scripts/use-local-mysql.sh` and call `load_local_mysql_environment "$PWD"`.
+Keep credential files outside Git and never paste their contents into logs or reports.
+Docker validation uses the separate `scripts/start-spring-verification.ps1`
+fixture credential; it does not use the live local administrator password.
+
 ## Main Startup
 
 Windows:

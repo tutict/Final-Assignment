@@ -9,7 +9,7 @@ server:
 
 spring:
   datasource:
-    password: ${DB_PASSWORD:root}
+    password: ${DB_PASSWORD:}
     hikari:
       maximum-pool-size: 32
       minimum-idle: 8
