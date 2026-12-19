@@ -1,5 +1,6 @@
 package com.tutict.finalassignmentcloud.traffic.reliability;
 
+import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.tutict.finalassignmentcloud.entity.SysRequestHistory;
 import com.tutict.finalassignmentcloud.reliability.IdempotencyConflictException;
 import com.tutict.finalassignmentcloud.reliability.IdempotencyInProgressException;
@@ -12,6 +13,7 @@ import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.HexFormat;
+import java.util.Objects;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -24,8 +26,49 @@ public class WorkflowEventLedger {
 
     interface Store {
         SysRequestHistory find(String key);
+
         void insert(SysRequestHistory row);
+
         void update(SysRequestHistory row);
+
+        /**
+         * 当前读（加锁读），避免可重复读快照看不到并发事务刚提交的幂等行。
+         */
+        default SysRequestHistory findForUpdate(String key) {
+            return find(key);
+        }
+
+        /**
+         * 仅当行仍处于观察到的状态与更新时间时才允许重试接管。
+         */
+        default boolean claimRetry(SysRequestHistory row, String expectedStatus, LocalDateTime expectedUpdatedAt) {
+            SysRequestHistory current = find(row.getIdempotencyKey());
+            if (current == null
+                    || !Objects.equals(current.getBusinessStatus(), expectedStatus)
+                    || !Objects.equals(current.getUpdatedAt(), expectedUpdatedAt)) {
+                return false;
+            }
+            update(row);
+            return true;
+        }
+
+        default boolean markSuccessIfProcessing(SysRequestHistory row) {
+            SysRequestHistory current = find(row.getIdempotencyKey());
+            if (current == null || !"PROCESSING".equalsIgnoreCase(current.getBusinessStatus())) {
+                return false;
+            }
+            update(row);
+            return true;
+        }
+
+        default boolean markFailedIfProcessing(SysRequestHistory row) {
+            SysRequestHistory current = find(row.getIdempotencyKey());
+            if (current == null || !"PROCESSING".equalsIgnoreCase(current.getBusinessStatus())) {
+                return false;
+            }
+            update(row);
+            return true;
+        }
     }
 
     private final Store store;
@@ -39,6 +82,11 @@ public class WorkflowEventLedger {
             }
 
             @Override
+            public SysRequestHistory findForUpdate(String key) {
+                return mapper.selectByIdempotencyKeyForUpdate(key);
+            }
+
+            @Override
             public void insert(SysRequestHistory row) {
                 mapper.insert(row);
             }
@@ -46,6 +94,49 @@ public class WorkflowEventLedger {
             @Override
             public void update(SysRequestHistory row) {
                 mapper.updateById(row);
+            }
+
+            @Override
+            public boolean claimRetry(SysRequestHistory row, String expectedStatus, LocalDateTime expectedUpdatedAt) {
+                UpdateWrapper<SysRequestHistory> update = new UpdateWrapper<>();
+                update.eq("idempotency_key", row.getIdempotencyKey())
+                        .eq("business_status", expectedStatus);
+                if (expectedUpdatedAt == null) {
+                    update.isNull("updated_at");
+                } else {
+                    update.eq("updated_at", expectedUpdatedAt);
+                }
+                update.set("request_method", row.getRequestMethod())
+                        .set("request_url", row.getRequestUrl())
+                        .set("request_params", row.getRequestParams())
+                        .set("business_type", row.getBusinessType())
+                        .set("business_id", row.getBusinessId())
+                        .set("business_status", row.getBusinessStatus())
+                        .set("updated_at", row.getUpdatedAt());
+                return mapper.update(null, update) > 0;
+            }
+
+            @Override
+            public boolean markSuccessIfProcessing(SysRequestHistory row) {
+                UpdateWrapper<SysRequestHistory> update = new UpdateWrapper<>();
+                update.eq("idempotency_key", row.getIdempotencyKey())
+                        .eq("business_status", "PROCESSING")
+                        .set("business_status", row.getBusinessStatus())
+                        .set("business_id", row.getBusinessId())
+                        .set("request_params", row.getRequestParams())
+                        .set("updated_at", row.getUpdatedAt());
+                return mapper.update(null, update) > 0;
+            }
+
+            @Override
+            public boolean markFailedIfProcessing(SysRequestHistory row) {
+                UpdateWrapper<SysRequestHistory> update = new UpdateWrapper<>();
+                update.eq("idempotency_key", row.getIdempotencyKey())
+                        .eq("business_status", "PROCESSING")
+                        .set("business_status", row.getBusinessStatus())
+                        .set("request_params", row.getRequestParams())
+                        .set("updated_at", row.getUpdatedAt());
+                return mapper.update(null, update) > 0;
             }
         });
     }
@@ -55,7 +146,14 @@ public class WorkflowEventLedger {
     }
 
     public static String fingerprint(long businessId, String event) {
+        return fingerprint(businessId, event, null);
+    }
+
+    private static String fingerprint(long businessId, String event, String reason) {
         String canonical = businessId + "|" + normalize(event);
+        if (reason != null && !reason.isBlank()) {
+            canonical += "|reason:" + reason.trim();
+        }
         try {
             byte[] hash = MessageDigest.getInstance("SHA-256").digest(canonical.getBytes(StandardCharsets.UTF_8));
             return "sha256:" + HexFormat.of().formatHex(hash);
@@ -65,11 +163,15 @@ public class WorkflowEventLedger {
     }
 
     public void reserve(String idempotencyKey, String businessType, String url, long businessId, String event) {
+        reserve(idempotencyKey, businessType, url, businessId, event, null);
+    }
+
+    public void reserve(String idempotencyKey, String businessType, String url, long businessId, String event, String reason) {
         String key = idempotencyKey == null ? "" : idempotencyKey.trim();
         if (key.isEmpty()) {
             throw new IllegalArgumentException("Idempotency-Key must not be blank");
         }
-        String fingerprint = fingerprint(businessId, event);
+        String fingerprint = fingerprint(businessId, event, reason);
         SysRequestHistory existing = store.find(key);
         if (existing == null) {
             SysRequestHistory created = processing(key, businessType, url, fingerprint, businessId);
@@ -77,7 +179,8 @@ public class WorkflowEventLedger {
                 store.insert(created);
                 return;
             } catch (RuntimeException ex) {
-                existing = store.find(key);
+                // 唯一键冲突后用当前读回读并发请求刚提交的行，而不是事务快照。
+                existing = store.findForUpdate(key);
                 if (existing == null) {
                     throw ex;
                 }
@@ -89,16 +192,21 @@ public class WorkflowEventLedger {
     public void markSuccess(String idempotencyKey, long businessId) {
         SysRequestHistory history = store.find(trim(idempotencyKey));
         if (history == null) {
-            LOG.log(Level.WARNING, "Cannot mark workflow success for missing key {0}", idempotencyKey);
+            throw new IllegalStateException("Cannot complete workflow without a reserved claim");
+        }
+        if ("SUCCESS".equalsIgnoreCase(history.getBusinessStatus())) {
             return;
         }
-        history.setBusinessStatus("SUCCESS");
-        history.setBusinessId(businessId);
-        if (history.getRequestParams() == null || !history.getRequestParams().startsWith("sha256:")) {
-            history.setRequestParams("DONE");
+        SysRequestHistory updated = copyOf(history);
+        updated.setBusinessStatus("SUCCESS");
+        updated.setBusinessId(businessId);
+        if (updated.getRequestParams() == null || !updated.getRequestParams().startsWith("sha256:")) {
+            updated.setRequestParams("DONE");
         }
-        history.setUpdatedAt(LocalDateTime.now());
-        store.update(history);
+        updated.setUpdatedAt(LocalDateTime.now());
+        if (!store.markSuccessIfProcessing(updated)) {
+            throw new IllegalStateException("Workflow claim is no longer PROCESSING");
+        }
     }
 
     public void markFailed(String idempotencyKey, String reason) {
@@ -110,13 +218,23 @@ public class WorkflowEventLedger {
         if (!"PROCESSING".equalsIgnoreCase(history.getBusinessStatus())) {
             return;
         }
-        history.setBusinessStatus("FAILED");
-        history.setRequestParams(truncate(reason));
-        history.setUpdatedAt(LocalDateTime.now());
-        store.update(history);
+        SysRequestHistory updated = copyOf(history);
+        updated.setBusinessStatus("FAILED");
+        // FAILED 仍须绑定原请求；错误原因只进入日志，不能替代用于冲突判断的指纹。
+        LOG.log(Level.WARNING, "Workflow failed for key {0}: {1}",
+                new Object[]{idempotencyKey, truncate(reason)});
+        updated.setUpdatedAt(LocalDateTime.now());
+        store.markFailedIfProcessing(updated);
     }
 
     private void applyExisting(SysRequestHistory existing, String businessType, String url, String fingerprint, long businessId) {
+        if (!Objects.equals(existing.getBusinessType(), businessType)
+                || !Objects.equals(existing.getRequestUrl(), url)
+                || !Objects.equals(existing.getBusinessId(), businessId)
+                || (existing.getRequestParams() != null && existing.getRequestParams().startsWith("sha256:")
+                    && !existing.getRequestParams().equals(fingerprint))) {
+            throw new IdempotencyConflictException();
+        }
         LocalDateTime stamp = existing.getUpdatedAt() != null ? existing.getUpdatedAt() : existing.getCreatedAt();
         Duration age = stamp == null ? Duration.ZERO : Duration.between(stamp, LocalDateTime.now());
         LedgerIdempotencyDecider.Outcome outcome = LedgerIdempotencyDecider.decide(
@@ -126,17 +244,38 @@ public class WorkflowEventLedger {
             case CONFLICT -> throw new IdempotencyConflictException();
             case IN_PROGRESS -> throw new IdempotencyInProgressException();
             case RETRY -> {
-                existing.setRequestMethod("POST");
-                existing.setRequestUrl(url);
-                existing.setRequestParams(fingerprint);
-                existing.setBusinessType(businessType);
-                existing.setBusinessId(businessId);
-                existing.setBusinessStatus("PROCESSING");
-                existing.setUpdatedAt(LocalDateTime.now());
-                store.update(existing);
+                SysRequestHistory claimed = copyOf(existing);
+                claimed.setRequestMethod("POST");
+                claimed.setRequestUrl(url);
+                claimed.setRequestParams(fingerprint);
+                claimed.setBusinessType(businessType);
+                claimed.setBusinessId(businessId);
+                claimed.setBusinessStatus("PROCESSING");
+                claimed.setUpdatedAt(LocalDateTime.now());
+                if (!store.claimRetry(claimed, existing.getBusinessStatus(), existing.getUpdatedAt())) {
+                    throw new IdempotencyInProgressException();
+                }
             }
             default -> throw new IllegalStateException("Unexpected idempotency outcome");
         }
+    }
+
+    private static SysRequestHistory copyOf(SysRequestHistory source) {
+        SysRequestHistory copy = new SysRequestHistory();
+        copy.setId(source.getId());
+        copy.setIdempotencyKey(source.getIdempotencyKey());
+        copy.setRequestMethod(source.getRequestMethod());
+        copy.setRequestUrl(source.getRequestUrl());
+        copy.setRequestParams(source.getRequestParams());
+        copy.setBusinessType(source.getBusinessType());
+        copy.setBusinessId(source.getBusinessId());
+        copy.setBusinessStatus(source.getBusinessStatus());
+        copy.setUserId(source.getUserId());
+        copy.setRequestIp(source.getRequestIp());
+        copy.setCreatedAt(source.getCreatedAt());
+        copy.setUpdatedAt(source.getUpdatedAt());
+        copy.setDeletedAt(source.getDeletedAt());
+        return copy;
     }
 
     private static SysRequestHistory processing(String key, String businessType, String url, String fingerprint, long businessId) {

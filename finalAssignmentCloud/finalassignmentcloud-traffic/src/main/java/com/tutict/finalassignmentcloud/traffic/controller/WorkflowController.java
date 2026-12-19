@@ -29,6 +29,8 @@ import java.util.logging.Level;
 import java.util.logging.Logger;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.interceptor.TransactionAspectSupport;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -67,6 +69,7 @@ public class WorkflowController {
     }
 
     @PostMapping("/offenses/{offenseId}/events/{event}")
+    @Transactional
     @Operation(summary = "触发违法记录状态事件")
     public ResponseEntity<?> triggerOffenseEvent(@PathVariable Long offenseId,
                                                  @PathVariable OffenseProcessEvent event,
@@ -103,13 +106,14 @@ public class WorkflowController {
             workflowEventLedger.markSuccess(idempotencyKey, offenseId);
             return ResponseEntity.ok(updated);
         } catch (RuntimeException ex) {
-            workflowEventLedger.markFailed(idempotencyKey, ex.getMessage());
+            TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
             LOG.log(Level.WARNING, "Offense workflow update failed", ex);
             return ResponseEntity.internalServerError().build();
         }
     }
 
     @PostMapping("/payments/{paymentId}/events/{event}")
+    @Transactional
     @Operation(summary = "触发支付状态事件")
     public ResponseEntity<?> triggerPaymentEvent(@PathVariable Long paymentId,
                                                  @PathVariable PaymentEvent event,
@@ -146,13 +150,14 @@ public class WorkflowController {
             workflowEventLedger.markSuccess(idempotencyKey, paymentId);
             return ResponseEntity.ok(updated);
         } catch (RuntimeException ex) {
-            workflowEventLedger.markFailed(idempotencyKey, ex.getMessage());
+            TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
             LOG.log(Level.WARNING, "Payment workflow update failed", ex);
             return ResponseEntity.internalServerError().build();
         }
     }
 
     @PostMapping("/appeals/{appealId}/events/{event}")
+    @Transactional
     @Operation(summary = "触发申诉状态事件")
     public ResponseEntity<?> triggerAppealEvent(@PathVariable Long appealId,
                                                 @PathVariable AppealProcessEvent event,
@@ -170,7 +175,8 @@ public class WorkflowController {
         String eventName = event.name();
         try {
             workflowEventLedger.reserve(idempotencyKey, "APPEAL_STATUS",
-                    "/api/workflow/appeals/" + appealId + "/events/" + eventName, appealId, eventName);
+                    "/api/workflow/appeals/" + appealId + "/events/" + eventName, appealId, eventName,
+                    event == AppealProcessEvent.REJECT && payload != null ? payload.getReason() : null);
         } catch (IdempotencyReplayException ex) {
             return ResponseEntity.status(HttpStatus.ALREADY_REPORTED).build();
         } catch (IdempotencyConflictException ex) {
@@ -192,7 +198,7 @@ public class WorkflowController {
             workflowEventLedger.markSuccess(idempotencyKey, appealId);
             return ResponseEntity.ok(updated);
         } catch (RuntimeException ex) {
-            workflowEventLedger.markFailed(idempotencyKey, ex.getMessage());
+            TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
             LOG.log(Level.WARNING, "Appeal workflow update failed", ex);
             return ResponseEntity.internalServerError().build();
         }

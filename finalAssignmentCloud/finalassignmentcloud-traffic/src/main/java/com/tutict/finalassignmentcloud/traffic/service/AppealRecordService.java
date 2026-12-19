@@ -118,6 +118,15 @@ public class AppealRecordService {
     }
 
     private void publishAppealStatusChanged(AppealRecord record) {
+        AfterCommit.execute(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                sendAppealStatusChanged(record);
+            }
+        });
+    }
+
+    private void sendAppealStatusChanged(AppealRecord record) {
         String target = record.getCreatedBy();
         if (!StringUtils.hasText(target)) {
             // 没有归属用户时广播会把申诉状态泄露给所有在线会话。

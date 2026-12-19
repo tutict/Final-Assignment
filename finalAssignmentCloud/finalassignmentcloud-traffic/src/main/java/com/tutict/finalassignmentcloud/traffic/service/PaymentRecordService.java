@@ -83,38 +83,8 @@ public class PaymentRecordService {
     @WsAction(service = "PaymentRecordService", action = "checkAndInsertIdempotency")
     public void checkAndInsertIdempotency(String idempotencyKey, PaymentRecord paymentRecord, String action) {
         Objects.requireNonNull(paymentRecord, "PaymentRecord must not be null");
-        if (idempotencyKey == null || idempotencyKey.isBlank()) {
-            throw new IllegalArgumentException("Idempotency-Key must not be blank");
-        }
-        String fingerprint = fingerprint(paymentRecord);
-        SysRequestHistory history = sysRequestHistoryMapper.selectByIdempotencyKey(idempotencyKey);
-        if (history == null) {
-            SysRequestHistory created = new SysRequestHistory();
-            created.setIdempotencyKey(idempotencyKey);
-            created.setBusinessStatus("PROCESSING");
-            created.setBusinessType("PAYMENT_" + action);
-            created.setRequestParams(fingerprint);
-            created.setCreatedAt(LocalDateTime.now());
-            created.setUpdatedAt(LocalDateTime.now());
-            sysRequestHistoryMapper.insert(created);
-            return;
-        }
-        LocalDateTime stamp = history.getUpdatedAt() != null ? history.getUpdatedAt() : history.getCreatedAt();
-        Duration age = stamp == null ? Duration.ZERO : Duration.between(stamp, LocalDateTime.now());
-        LedgerIdempotencyDecider.Outcome outcome = LedgerIdempotencyDecider.decide(
-                true, history.getBusinessStatus(), history.getRequestParams(), fingerprint, age);
-        switch (outcome) {
-            case REPLAY -> throw new IdempotencyReplayException();
-            case CONFLICT -> throw new IdempotencyConflictException();
-            case IN_PROGRESS -> throw new IdempotencyInProgressException();
-            case RETRY -> {
-                history.setBusinessStatus("PROCESSING");
-                history.setRequestParams(fingerprint);
-                history.setUpdatedAt(LocalDateTime.now());
-                sysRequestHistoryMapper.updateById(history);
-            }
-            default -> throw new IllegalStateException("Unexpected idempotency outcome");
-        }
+        HistoryReserve.reserve(sysRequestHistoryMapper, idempotencyKey,
+                "PAYMENT_" + action.toUpperCase(java.util.Locale.ROOT), fingerprint(paymentRecord));
     }
 
     @Transactional

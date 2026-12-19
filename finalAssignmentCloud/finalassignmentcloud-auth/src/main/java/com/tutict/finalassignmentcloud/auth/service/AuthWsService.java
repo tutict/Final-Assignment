@@ -101,6 +101,11 @@ public class AuthWsService {
         SysUser user = safeGetByUsername(loginRequest.getUsername());
 
         if (user != null && authenticateUser(user, loginRequest.getPassword())) {
+            if (!isActiveUser(user)) {
+                logger.severe(() -> String.format("Login rejected for inactive user: %s", loginRequest.getUsername()));
+                recordFailedLogin(loginRequest.getUsername(), "ACCOUNT_INACTIVE");
+                throw new BadCredentialsException("Invalid username or password.");
+            }
             RoleAggregation aggregation = aggregateRoles(user.getUserId());
             List<String> roleNames = aggregation.getRoleNames();
             List<String> roleCodes = aggregation.getRoleCodes();
@@ -218,7 +223,9 @@ public class AuthWsService {
                 .build();
     }
 
-    @Transactional
+    // 注册跨 auth/user 两个服务：本地 @Transactional 只能回滚台账，回滚不了已建好的远程用户。
+    // 因此不把远程副作用包进本地事务，改为“预留台账（已提交）→ 停用态建号 → 绑角色 → 激活 → 标记成功”，
+    // 任一步失败都保持账号为 Inactive（登录/刷新只接受 Active），不留下可用的无角色账号。
     @CacheEvict(cacheNames = {"AuthCache", "usernameExistsCache"}, allEntries = true)
     @WsAction(service = "AuthWsService", action = "registerUser")
     public String registerUser(RegisterRequest registerRequest) {
@@ -243,10 +250,20 @@ public class AuthWsService {
             throw new UsernameAlreadyExistsException(registerRequest.getUsername());
         }
 
+        // 公开注册只允许普通用户角色；角色提升必须由管理员在用户管理接口完成。
+        if (StringUtils.hasText(registerRequest.getRole())
+                && !"USER".equalsIgnoreCase(registerRequest.getRole().trim())) {
+            logger.warning(() -> String.format(
+                    "Ignoring requested role %s during public registration of %s",
+                    registerRequest.getRole(), registerRequest.getUsername()));
+        }
+        // 角色解析/创建必须在建号之前完成：角色服务失败时不留下孤儿用户。
+        SysRole role = resolveOrCreateRole("USER");
+
         InternalUserCreateRequest createRequest = new InternalUserCreateRequest();
         createRequest.setUsername(registerRequest.getUsername());
         createRequest.setPassword(passwordEncoder.encode(registerRequest.getPassword()));
-        createRequest.setStatus("Active");
+        createRequest.setStatus("Inactive");
         createRequest.setCreatedAt(LocalDateTime.now());
         createRequest.setUpdatedAt(LocalDateTime.now());
         InternalUserProfile created = createUserInternal(createRequest, registerRequest.getUsername());
@@ -261,21 +278,41 @@ public class AuthWsService {
             throw new RuntimeException("User creation failed; unable to load user info");
         }
 
-        // 公开注册只允许普通用户角色；角色提升必须由管理员在用户管理接口完成。
-        if (StringUtils.hasText(registerRequest.getRole())
-                && !"USER".equalsIgnoreCase(registerRequest.getRole().trim())) {
-            logger.warning(() -> String.format(
-                    "Ignoring requested role %s during public registration of %s",
-                    registerRequest.getRole(), registerRequest.getUsername()));
+        try {
+            assignRole(savedUser, role);
+            updateUserStatus(savedUser.getUserId(), "Active");
+        } catch (RuntimeException ex) {
+            deactivateOrphanUser(savedUser.getUserId(), registerRequest.getUsername(), ex);
+            throw ex;
         }
-        SysRole role = resolveOrCreateRole("USER");
-        assignRole(savedUser, role);
 
         if (StringUtils.hasText(idempotencyKey)) {
             registrationIdempotency.markSuccess(idempotencyKey, savedUser.getUserId());
         }
         logger.info(() -> String.format("User registered successfully: %s", registerRequest.getUsername()));
         return "CREATED";
+    }
+
+    private void updateUserStatus(Long userId, String status) {
+        SysUser patch = new SysUser();
+        patch.setUserId(userId);
+        patch.setStatus(status);
+        userClient.updateUser(userId, patch);
+    }
+
+    private void deactivateOrphanUser(Long userId, String username, RuntimeException cause) {
+        if (userId == null) {
+            return;
+        }
+        try {
+            updateUserStatus(userId, "Inactive");
+            logger.log(Level.SEVERE, "Registration failed after user creation; deactivated user id=" + userId
+                    + " username=" + username, cause);
+        } catch (RuntimeException compensationFailure) {
+            cause.addSuppressed(compensationFailure);
+            logger.log(Level.SEVERE, "Registration failed and compensating deactivation also failed for user id="
+                    + userId + " username=" + username, compensationFailure);
+        }
     }
 
     /**
@@ -302,6 +339,9 @@ public class AuthWsService {
         SysUser user = safeGetById(userId);
         if (user == null) {
             throw new BadCredentialsException("Refresh token user no longer exists");
+        }
+        if (!isActiveUser(user)) {
+            throw new BadCredentialsException("Refresh token user is inactive");
         }
 
         RoleAggregation aggregation = aggregateRoles(user.getUserId());
@@ -335,7 +375,12 @@ public class AuthWsService {
 
         String token = extractBearerToken(bearerToken);
         long remaining = tokenProvider.getExpirationMs(token);
-        tokenBlacklistService.blacklist(token, remaining);
+        try {
+            tokenBlacklistService.blacklist(token, remaining);
+        } catch (RuntimeException ex) {
+            // 刷新令牌已经吊销，访问令牌黑名单写失败不能把整个登出事务回滚掉。
+            logger.log(Level.WARNING, "Access token blacklist write failed during logout; refresh tokens remain revoked", ex);
+        }
     }
 
     @CacheEvict(cacheNames = "AuthCache", allEntries = true)
@@ -417,11 +462,11 @@ public class AuthWsService {
         Objects.requireNonNull(loginRequest, "Login request must not be null");
         if (!StringUtils.hasText(loginRequest.getUsername())) {
             logger.severe("Authentication failed: username is null or empty");
-            throw new RuntimeException("Invalid username");
+            throw new IllegalArgumentException("Username must not be blank");
         }
         if (!StringUtils.hasText(loginRequest.getPassword())) {
             logger.severe("Authentication failed: password is null or empty");
-            throw new RuntimeException("Invalid password");
+            throw new IllegalArgumentException("Password must not be blank");
         }
     }
 
@@ -437,6 +482,10 @@ public class AuthWsService {
 
     private boolean authenticateUser(SysUser user, String password) {
         return StringUtils.hasText(user.getPassword()) && passwordEncoder.matches(password, user.getPassword());
+    }
+
+    private boolean isActiveUser(SysUser user) {
+        return user != null && "Active".equalsIgnoreCase(user.getStatus());
     }
 
     private SysRole resolveOrCreateRole(String requestedRole) {
@@ -517,6 +566,8 @@ public class AuthWsService {
                     roleTypes.stream().distinct().collect(Collectors.toList()),
                     aggregatedScope
             );
+        } catch (DependencyUnavailableException ex) {
+            throw ex;
         } catch (Exception ex) {
             logger.log(Level.WARNING, "Failed to aggregate roles for userId=" + userId, ex);
             return RoleAggregation.empty();

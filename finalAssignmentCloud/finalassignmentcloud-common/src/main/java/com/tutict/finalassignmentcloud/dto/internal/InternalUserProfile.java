@@ -18,6 +18,7 @@ public class InternalUserProfile {
     private String idCardNumber;
     private String email;
     private String contactNumber;
+    private String status;
 
     public static InternalUserProfile fromEntity(SysUser user) {
         if (user == null) {
@@ -30,6 +31,7 @@ public class InternalUserProfile {
         profile.setIdCardNumber(user.getIdCardNumber());
         profile.setEmail(user.getEmail());
         profile.setContactNumber(user.getContactNumber());
+        profile.setStatus(user.getStatus());
         return profile;
     }
 
@@ -41,6 +43,7 @@ public class InternalUserProfile {
         user.setIdCardNumber(idCardNumber);
         user.setEmail(email);
         user.setContactNumber(contactNumber);
+        user.setStatus(status);
         return user;
     }
 }

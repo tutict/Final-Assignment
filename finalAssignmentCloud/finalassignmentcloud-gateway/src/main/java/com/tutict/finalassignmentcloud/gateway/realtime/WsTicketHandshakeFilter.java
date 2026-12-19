@@ -62,21 +62,27 @@ public class WsTicketHandshakeFilter implements WebFilter, Ordered {
                     log.warn("WebSocket ticket lookup failed", ex);
                     return Mono.error(new TicketLookupException());
                 })
+                // fromCallable 将 null 转为空流，必须在 flatMap 之前处理票据未命中。
+                .switchIfEmpty(Mono.error(new InvalidTicketException()))
                 .flatMap(payload -> {
-                    if (payload == null) {
-                        return reject(exchange, HttpStatus.UNAUTHORIZED, "UNAUTHORIZED",
-                                "Missing or invalid WebSocket ticket");
-                    }
-                    WsPrincipal principal = new WsPrincipal(payload.username(), payload.roles());
+                    WsPrincipal principal = new WsPrincipal(payload.username(), payload.roles(), payload.generation());
                     return chain.filter(exchange.mutate().principal(Mono.just(principal)).build());
                 })
+                .onErrorResume(InvalidTicketException.class,
+                        ex -> reject(exchange, HttpStatus.UNAUTHORIZED, "UNAUTHORIZED",
+                                "Missing or invalid WebSocket ticket"))
                 .onErrorResume(TicketLookupException.class,
                         ex -> reject(exchange, HttpStatus.SERVICE_UNAVAILABLE, "WS_TICKET_UNAVAILABLE",
                                 "WebSocket ticket service is unavailable"));
     }
 
     private boolean isOriginAllowed(String origin) {
-        if (allowedOrigins.isEmpty() || origin == null || origin.isBlank()) {
+        if (allowedOrigins.isEmpty()) {
+            // 允许列表缺失时失败关闭，避免部署漏配变成任意来源可连。
+            return false;
+        }
+        if (origin == null || origin.isBlank()) {
+            // 非浏览器客户端不发送 Origin；票据仍是一次性且必须携带。
             return true;
         }
         return allowedOrigins.contains(origin.trim().toLowerCase(Locale.ROOT));
@@ -100,5 +106,8 @@ public class WsTicketHandshakeFilter implements WebFilter, Ordered {
     }
 
     private static final class TicketLookupException extends RuntimeException {
+    }
+
+    private static final class InvalidTicketException extends RuntimeException {
     }
 }

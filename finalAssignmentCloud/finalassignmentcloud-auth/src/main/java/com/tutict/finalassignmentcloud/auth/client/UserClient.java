@@ -9,6 +9,7 @@ import org.springframework.cloud.openfeign.FeignClient;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 
 import java.util.List;
@@ -35,6 +36,13 @@ public interface UserClient {
 
     @GetMapping("/api/users/internal/{userId}")
     InternalUserProfile getById(@PathVariable("userId") Long userId);
+
+    /**
+     * 更新内部用户档案。当前唯一用途是注册流程的状态补偿/激活（Inactive → Active），
+     * 对应 user 模块既有 {@code PUT /api/users/internal/{userId}} 端点，未新增服务端契约。
+     */
+    @PutMapping("/api/users/internal/{userId}")
+    InternalUserProfile updateUser(@PathVariable("userId") Long userId, @RequestBody SysUser request);
 
     @GetMapping("/api/users/internal/{userId}/roles")
     List<SysUserRole> listUserRoles(@PathVariable("userId") Long userId);

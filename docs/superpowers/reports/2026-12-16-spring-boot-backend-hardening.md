@@ -205,22 +205,15 @@ Lightweight，唯一实施者四轴自审：Spec PASS（请求的 Docker 验证�
 
 ## Reproducing Docker validation from a clean checkout
 
-The committed fixture is `finalAssignmentBackend/src/test/resources/docker-validation/compose.yml`, byte-identical to the isolated fixture used for the passing validation. The eight IT cases are intentionally opt-in; ordinary Surefire runs keep their existing selection. From repository root, run:
+The committed fixture is `finalAssignmentBackend/src/test/resources/docker-validation/compose.yml`, updated to use an ignored local random secret file; historical validation used the earlier fixture. The eight IT cases are intentionally opt-in; ordinary Surefire runs keep their existing selection. From repository root, run:
 
 ```powershell
-docker compose -p codex-spring-verify-20261218 -f finalAssignmentBackend/src/test/resources/docker-validation/compose.yml up -d
-$env:TEST_DB_URL='jdbc:mysql://127.0.0.1:13316/traffic_test?createDatabaseIfNotExist=true&useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&useSSL=false'
-$env:TEST_DB_USERNAME='root'
-$env:TEST_DB_PASSWORD='root'
-$env:TEST_ES_URI='http://127.0.0.1:19210'
-$env:TEST_REDIS_PORT='16379'
-$env:TEST_KAFKA_SERVERS='127.0.0.1:19092'
-$env:SPRING_ELASTICSEARCH_URIS=$env:TEST_ES_URI
+& .\scripts\start-spring-verification.ps1
 mvn -f finalAssignmentBackend/pom.xml test '-Dtest=*Test,RagDockerValidationIT'
-docker compose -p codex-spring-verify-20261218 -f finalAssignmentBackend/src/test/resources/docker-validation/compose.yml down --volumes --remove-orphans
+docker compose -p codex-spring-verify-secure -f finalAssignmentBackend/src/test/resources/docker-validation/compose.yml down
 ```
 
-Wait for all four container health checks before Maven. The local fixture credentials are test-only. Maven uses cached dependencies with `-o` when available; a fresh machine first needs the declared project dependencies and fixture images. Local raw `artifacts/` logs are intentionally not part of the source commit; this report records exact commands/results and the committed IT/fixture can reproduce the assertions.
+The setup script generates and reuses a random local credential and waits for all four health checks. Keep the ignored .secrets/spring-verification/mysql-root-password file with the test volume; never paste its contents into reports or commands. Historical commits retain earlier credential text until explicitly authorized publication/history cleanup. Maven uses cached dependencies with `-o` when available; a fresh machine first needs the declared project dependencies and fixture images. Local raw `artifacts/` logs are intentionally not part of the source commit; this report records exact commands/results and the committed IT/fixture can reproduce the assertions.
 
 Publication preparation: the user authorized commit/push conditional on clean four-axis review. Current report sections remain pre-publication evidence snapshots; publication SHA/remote confirmation are recorded separately after they actually occur. No merge/deployment claim is made.
 
