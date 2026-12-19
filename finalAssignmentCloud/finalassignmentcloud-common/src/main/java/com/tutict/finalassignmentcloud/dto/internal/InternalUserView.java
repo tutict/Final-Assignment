@@ -17,6 +17,7 @@ public class InternalUserView {
     private String idCardNumber;
     private String email;
     private String contactNumber;
+    private String status;
 
     public static InternalUserView fromEntity(SysUser user) {
         if (user == null) {
@@ -30,6 +31,7 @@ public class InternalUserView {
         view.setIdCardNumber(user.getIdCardNumber());
         view.setEmail(user.getEmail());
         view.setContactNumber(user.getContactNumber());
+        view.setStatus(user.getStatus());
         return view;
     }
 
@@ -42,6 +44,7 @@ public class InternalUserView {
         user.setIdCardNumber(idCardNumber);
         user.setEmail(email);
         user.setContactNumber(contactNumber);
+        user.setStatus(status);
         return user;
     }
 }

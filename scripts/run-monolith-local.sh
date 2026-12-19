@@ -2,6 +2,8 @@
 # 启动单体 Spring Boot 后端（外部 8080 / 内部 9080），供前后端联调使用。
 set -u
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+. "$ROOT/scripts/use-local-mysql.sh"
+load_local_mysql_environment "$ROOT"
 LOG_DIR="${1:-$ROOT/artifacts/startup/monolith}"
 mkdir -p "$LOG_DIR"
 
@@ -20,7 +22,7 @@ export MANAGEMENT_HEALTH_REDIS_ENABLED=false
 export SPRING_AI_OLLAMA_INIT_PULL_MODEL_STRATEGY=never
 export SPRING_DATASOURCE_URL="${SPRING_DATASOURCE_URL:-jdbc:mysql://localhost:3306/traffic}"
 export SPRING_DATASOURCE_USERNAME="${SPRING_DATASOURCE_USERNAME:-root}"
-export SPRING_DATASOURCE_PASSWORD="${SPRING_DATASOURCE_PASSWORD:-root}"
+export SPRING_DATASOURCE_PASSWORD="${SPRING_DATASOURCE_PASSWORD:?Set DB_PASSWORD or provide LOCAL_MYSQL_PASSWORD_FILE for local root on port 3306}"
 export SPRING_DATASOURCE_DRIVER_CLASS_NAME="${SPRING_DATASOURCE_DRIVER_CLASS_NAME:-com.mysql.cj.jdbc.Driver}"
 export SPRING_DATA_REDIS_HOST=localhost
 export SPRING_DATA_REDIS_PORT=6379

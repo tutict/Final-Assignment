@@ -1,0 +1,88 @@
+services:
+  mysql:
+    image: mysql:8.4
+    labels:
+      codex.validation: spring-docker-20261218
+    environment:
+      MYSQL_ROOT_PASSWORD_FILE: /run/secrets/mysql-root-password
+      MYSQL_DATABASE: traffic_test
+      TZ: Asia/Shanghai
+    ports:
+      - "127.0.0.1:13316:3306"
+    volumes:
+      - mysql-data:/var/lib/mysql
+    secrets:
+      - mysql-root-password
+    command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci"]
+    healthcheck:
+      test: ["CMD-SHELL", "MYSQL_PWD=\"$$(cat /run/secrets/mysql-root-password)\" mysqladmin ping --silent -h 127.0.0.1 -uroot"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    mem_limit: 1g
+  redis:
+    image: redis:7-alpine
+    labels:
+      codex.validation: spring-docker-20261218
+    ports:
+      - "127.0.0.1:16379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    mem_limit: 256m
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:9.4.1
+    labels:
+      codex.validation: spring-docker-20261218
+    environment:
+      discovery.type: single-node
+      xpack.security.enabled: "false"
+      ES_JAVA_OPTS: -Xms512m -Xmx512m
+    ports:
+      - "127.0.0.1:19210:9200"
+    volumes:
+      - es-data:/usr/share/elasticsearch/data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:9200/_cluster/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 40
+    mem_limit: 1536m
+  redpanda:
+    image: docker.redpanda.com/redpandadata/redpanda:v26.1.9
+    labels:
+      codex.validation: spring-docker-20261218
+    command:
+      - redpanda
+      - start
+      - --overprovisioned
+      - --smp
+      - "1"
+      - --memory
+      - 512M
+      - --reserve-memory
+      - 0M
+      - --node-id
+      - "0"
+      - --check=false
+      - --kafka-addr
+      - INTERNAL://0.0.0.0:29092,OUTSIDE://0.0.0.0:9092
+      - --advertise-kafka-addr
+      - INTERNAL://redpanda:29092,OUTSIDE://127.0.0.1:19092
+    ports:
+      - "127.0.0.1:19092:9092"
+      - "127.0.0.1:19644:9644"
+    healthcheck:
+      test: ["CMD", "rpk", "cluster", "info", "-X", "brokers=127.0.0.1:9092"]
+      interval: 5s
+      timeout: 3s
+      retries: 40
+    mem_limit: 1g
+volumes:
+  mysql-data:
+  es-data:
+secrets:
+  mysql-root-password:
+    file: ${SPRING_VERIFY_SECRET_FILE:?Run scripts/start-spring-verification.ps1 first}

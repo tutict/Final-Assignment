@@ -10,6 +10,7 @@ import org.eclipse.microprofile.reactive.messaging.Emitter;
 
 @ApplicationScoped
 public class PaymentEventPublisher {
+    @Inject finalassignmentbackend.offense.governance.AfterCommitBoundary afterCommitBoundary;
 
     @Inject
     @Channel("payment-create-out")
@@ -22,6 +23,6 @@ public class PaymentEventPublisher {
     ReliabilityMetrics metrics;
 
     public void sendCreate(String key, PaymentRecord record) {
-        PaymentEventPublish.send(emitter, objectMapper, metrics, key, record);
+        afterCommitBoundary.afterCommit(() -> PaymentEventPublish.send(emitter, objectMapper, metrics, key, record));
     }
 }

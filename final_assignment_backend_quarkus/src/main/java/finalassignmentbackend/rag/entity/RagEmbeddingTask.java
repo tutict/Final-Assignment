@@ -37,5 +37,11 @@ public class RagEmbeddingTask implements Serializable {
     private LocalDateTime createdAt;
     @TableField("updated_at")
     private LocalDateTime updatedAt;
+    @TableField("processing_generation")
+    private Long processingGeneration;
+    @TableField("lease_owner")
+    private String leaseOwner;
+    @TableField("lease_until")
+    private LocalDateTime leaseUntil;
 }
 

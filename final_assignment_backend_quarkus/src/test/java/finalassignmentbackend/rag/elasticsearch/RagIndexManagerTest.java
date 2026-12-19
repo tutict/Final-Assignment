@@ -86,9 +86,9 @@ class RagIndexManagerTest {
         client.indexPresent = true;
         client.aliasPresent = true;
 
-        target.indexChunk("chk_123", Json.createObjectBuilder().add("chunk_id", "chk_123").build());
+        target.indexChunk("chk_123", Json.createObjectBuilder().add("chunk_id", "chk_123").add("processing_generation",1).build());
 
-        assertTrue(client.calls.contains("PUT /rag_chunk_quarkus_v1/_doc/chk_123"));
+        assertTrue(client.calls.contains("PUT /rag_chunk_quarkus_current/_doc/chk_123?require_alias=true&version_type=external&version=1"));
     }
 
     @Test
@@ -97,9 +97,9 @@ class RagIndexManagerTest {
         client.indexPresent = true;
         client.aliasPresent = true;
 
-        target.deleteChunk("chk_123");
+        target.deleteChunk("chk_123",1);
 
-        assertTrue(client.calls.contains("DELETE /rag_chunk_quarkus_v1/_doc/chk_123"));
+        assertTrue(client.calls.contains("DELETE /rag_chunk_quarkus_current/_doc/chk_123?version_type=external&version=1"));
     }
 
     @Test
@@ -125,10 +125,10 @@ class RagIndexManagerTest {
         client.aliasPresent = true;
 
         target.migrateToNewIndex("rag_chunk_quarkus_v2");
-        target.indexChunk("chk_123", Json.createObjectBuilder().add("chunk_id", "chk_123").build());
+        target.indexChunk("chk_123", Json.createObjectBuilder().add("chunk_id", "chk_123").add("processing_generation",1).build());
 
         assertEquals("rag_chunk_quarkus_v2", target.indexName());
-        assertTrue(client.calls.contains("PUT /rag_chunk_quarkus_v2/_doc/chk_123"));
+        assertTrue(client.calls.contains("PUT /rag_chunk_quarkus_current/_doc/chk_123?require_alias=true&version_type=external&version=1"));
     }
 
     @Test
@@ -179,9 +179,11 @@ class RagIndexManagerTest {
                 return Optional.empty();
             }
             jakarta.json.JsonObjectBuilder indices = Json.createObjectBuilder();
+            if(aliasTargets.isEmpty())return Optional.of(Json.createObjectBuilder().add("rag_chunk_quarkus_v1",
+                    Json.createObjectBuilder().add("aliases",Json.createObjectBuilder().add("rag_chunk_quarkus_current",Json.createObjectBuilder().add("is_write_index",true)))).build());
             aliasTargets.forEach((index, writeIndex) -> indices.add(index,
-                    Json.createObjectBuilder().add("rag_chunk_quarkus_current",
-                            Json.createObjectBuilder().add("is_write_index", writeIndex))));
+                    Json.createObjectBuilder().add("aliases",Json.createObjectBuilder().add("rag_chunk_quarkus_current",
+                            Json.createObjectBuilder().add("is_write_index", writeIndex)))));
             return Optional.of(indices.build());
         }
 

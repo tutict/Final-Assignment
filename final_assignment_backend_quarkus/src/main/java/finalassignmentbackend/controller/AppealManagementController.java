@@ -34,6 +34,8 @@ import java.util.logging.Logger;
 @Tag(name = "Appeal Management", description = "Appeal Management Controller for managing appeals")
 @RolesAllowed({"SUPER_ADMIN", "ADMIN", "TRAFFIC_POLICE", "APPEAL_REVIEWER"})
 public class AppealManagementController {
+    @Inject
+    finalassignmentbackend.reliability.LedgerHttp ledgerHttp;
 
     private static final Logger LOG = Logger.getLogger(AppealManagementController.class.getName());
 
@@ -49,39 +51,29 @@ public class AppealManagementController {
     @Inject
     AppealReviewService appealReviewService;
 
-
-
     @POST
     @RolesAllowed({"SUPER_ADMIN", "ADMIN", "TRAFFIC_POLICE", "APPEAL_REVIEWER", "USER"})
     @RunOnVirtualThread
     public Response createAppeal(AppealRecord request,
                                  @HeaderParam("Idempotency-Key") String idempotencyKey) {
-        boolean useKey = hasKey(idempotencyKey);
-        try {
-            if (useKey) {
-                if (appealManagementService.shouldSkipProcessing(idempotencyKey)) {
-                    return Response.status(208).build();
-                }
-                appealManagementService.checkAndInsertIdempotency(idempotencyKey, request, "create");
+        return ledgerHttp.write(idempotencyKey, new finalassignmentbackend.reliability.LedgerScope("AppealManagementController_CREATE", "POST", "AppealManagementController.createAppeal"), request, () -> {
+            try {
+
+                AppealRecord saved = appealManagementService.createAppeal(request);
+
+                return Response.status(Response.Status.CREATED).entity(saved).build();
+            } catch (finalassignmentbackend.reliability.IdempotencyReplayException ex) {
+                return Response.status(208).build();
+            } catch (finalassignmentbackend.reliability.IdempotencyConflictException ex) {
+                return Response.status(409).build();
+            } catch (finalassignmentbackend.reliability.IdempotencyInProgressException ex) {
+                return Response.status(409).build();
+            } catch (Exception ex) {
+
+                LOG.log(Level.SEVERE, "Create appeal failed", ex);
+                return Response.status(resolveStatus(ex)).build();
             }
-            AppealRecord saved = appealManagementService.createAppeal(request);
-            if (useKey && saved.getAppealId() != null) {
-                appealManagementService.markHistorySuccess(idempotencyKey, saved.getAppealId());
-            }
-            return Response.status(Response.Status.CREATED).entity(saved).build();
-        } catch (finalassignmentbackend.reliability.IdempotencyReplayException ex) {
-            return Response.status(208).build();
-        } catch (finalassignmentbackend.reliability.IdempotencyConflictException ex) {
-            return Response.status(409).build();
-        } catch (finalassignmentbackend.reliability.IdempotencyInProgressException ex) {
-            return Response.status(409).build();
-        } catch (Exception ex) {
-            if (useKey) {
-                appealManagementService.markHistoryFailure(idempotencyKey, ex.getMessage());
-            }
-            LOG.log(Level.SEVERE, "Create appeal failed", ex);
-            return Response.status(resolveStatus(ex)).build();
-        }
+        });
     }
 
     @PUT
@@ -90,30 +82,25 @@ public class AppealManagementController {
     public Response updateAppeal(@PathParam("appealId") Long appealId,
                                  AppealRecord request,
                                  @HeaderParam("Idempotency-Key") String idempotencyKey) {
-        boolean useKey = hasKey(idempotencyKey);
-        try {
-            request.setAppealId(appealId);
-            if (useKey) {
-                appealManagementService.checkAndInsertIdempotency(idempotencyKey, request, "update");
+        return ledgerHttp.write(idempotencyKey, new finalassignmentbackend.reliability.LedgerScope("AppealManagementController_UPDATE", "PUT", "AppealManagementController.updateAppeal" + "/" + appealId), request, () -> {
+            try {
+                request.setAppealId(appealId);
+
+                AppealRecord updated = appealManagementService.updateAppeal(request);
+
+                return Response.ok(updated).build();
+            } catch (finalassignmentbackend.reliability.IdempotencyReplayException ex) {
+                return Response.status(208).build();
+            } catch (finalassignmentbackend.reliability.IdempotencyConflictException ex) {
+                return Response.status(409).build();
+            } catch (finalassignmentbackend.reliability.IdempotencyInProgressException ex) {
+                return Response.status(409).build();
+            } catch (Exception ex) {
+
+                LOG.log(Level.SEVERE, "Update appeal failed", ex);
+                return Response.status(resolveStatus(ex)).build();
             }
-            AppealRecord updated = appealManagementService.updateAppeal(request);
-            if (useKey && updated.getAppealId() != null) {
-                appealManagementService.markHistorySuccess(idempotencyKey, updated.getAppealId());
-            }
-            return Response.ok(updated).build();
-        } catch (finalassignmentbackend.reliability.IdempotencyReplayException ex) {
-            return Response.status(208).build();
-        } catch (finalassignmentbackend.reliability.IdempotencyConflictException ex) {
-            return Response.status(409).build();
-        } catch (finalassignmentbackend.reliability.IdempotencyInProgressException ex) {
-            return Response.status(409).build();
-        } catch (Exception ex) {
-            if (useKey) {
-                appealManagementService.markHistoryFailure(idempotencyKey, ex.getMessage());
-            }
-            LOG.log(Level.SEVERE, "Update appeal failed", ex);
-            return Response.status(resolveStatus(ex)).build();
-        }
+        });
     }
 
     @DELETE
@@ -296,33 +283,25 @@ public class AppealManagementController {
     public Response createReview(@PathParam("appealId") Long appealId,
                                  AppealReview review,
                                  @HeaderParam("Idempotency-Key") String idempotencyKey) {
-        boolean useKey = hasKey(idempotencyKey);
-        try {
-            review.setAppealId(appealId);
-            if (useKey) {
-                if (appealReviewService.shouldSkipProcessing(idempotencyKey)) {
-                    return Response.status(208).build();
-                }
-                appealReviewService.checkAndInsertIdempotency(idempotencyKey, review, "create");
+        return ledgerHttp.write(idempotencyKey, new finalassignmentbackend.reliability.LedgerScope("AppealManagementController_CREATE", "POST", "AppealManagementController.createReview" + "/" + appealId), review, () -> {
+            try {
+                review.setAppealId(appealId);
+
+                AppealReview saved = appealReviewService.createReview(review);
+
+                return Response.status(Response.Status.CREATED).entity(saved).build();
+            } catch (finalassignmentbackend.reliability.IdempotencyReplayException ex) {
+                return Response.status(208).build();
+            } catch (finalassignmentbackend.reliability.IdempotencyConflictException ex) {
+                return Response.status(409).build();
+            } catch (finalassignmentbackend.reliability.IdempotencyInProgressException ex) {
+                return Response.status(409).build();
+            } catch (Exception ex) {
+
+                LOG.log(Level.SEVERE, "Create appeal review failed", ex);
+                return Response.status(resolveStatus(ex)).build();
             }
-            AppealReview saved = appealReviewService.createReview(review);
-            if (useKey && saved.getReviewId() != null) {
-                appealReviewService.markHistorySuccess(idempotencyKey, saved.getReviewId());
-            }
-            return Response.status(Response.Status.CREATED).entity(saved).build();
-        } catch (finalassignmentbackend.reliability.IdempotencyReplayException ex) {
-            return Response.status(208).build();
-        } catch (finalassignmentbackend.reliability.IdempotencyConflictException ex) {
-            return Response.status(409).build();
-        } catch (finalassignmentbackend.reliability.IdempotencyInProgressException ex) {
-            return Response.status(409).build();
-        } catch (Exception ex) {
-            if (useKey) {
-                appealReviewService.markHistoryFailure(idempotencyKey, ex.getMessage());
-            }
-            LOG.log(Level.SEVERE, "Create appeal review failed", ex);
-            return Response.status(resolveStatus(ex)).build();
-        }
+        });
     }
 
     @PUT
@@ -331,30 +310,25 @@ public class AppealManagementController {
     public Response updateReview(@PathParam("reviewId") Long reviewId,
                                  AppealReview review,
                                  @HeaderParam("Idempotency-Key") String idempotencyKey) {
-        boolean useKey = hasKey(idempotencyKey);
-        try {
-            review.setReviewId(reviewId);
-            if (useKey) {
-                appealReviewService.checkAndInsertIdempotency(idempotencyKey, review, "update");
+        return ledgerHttp.write(idempotencyKey, new finalassignmentbackend.reliability.LedgerScope("AppealManagementController_UPDATE", "PUT", "AppealManagementController.updateReview" + "/" + reviewId), review, () -> {
+            try {
+                review.setReviewId(reviewId);
+
+                AppealReview updated = appealReviewService.updateReview(review);
+
+                return Response.ok(updated).build();
+            } catch (finalassignmentbackend.reliability.IdempotencyReplayException ex) {
+                return Response.status(208).build();
+            } catch (finalassignmentbackend.reliability.IdempotencyConflictException ex) {
+                return Response.status(409).build();
+            } catch (finalassignmentbackend.reliability.IdempotencyInProgressException ex) {
+                return Response.status(409).build();
+            } catch (Exception ex) {
+
+                LOG.log(Level.SEVERE, "Update appeal review failed", ex);
+                return Response.status(resolveStatus(ex)).build();
             }
-            AppealReview updated = appealReviewService.updateReview(review);
-            if (useKey && updated.getReviewId() != null) {
-                appealReviewService.markHistorySuccess(idempotencyKey, updated.getReviewId());
-            }
-            return Response.ok(updated).build();
-        } catch (finalassignmentbackend.reliability.IdempotencyReplayException ex) {
-            return Response.status(208).build();
-        } catch (finalassignmentbackend.reliability.IdempotencyConflictException ex) {
-            return Response.status(409).build();
-        } catch (finalassignmentbackend.reliability.IdempotencyInProgressException ex) {
-            return Response.status(409).build();
-        } catch (Exception ex) {
-            if (useKey) {
-                appealReviewService.markHistoryFailure(idempotencyKey, ex.getMessage());
-            }
-            LOG.log(Level.SEVERE, "Update appeal review failed", ex);
-            return Response.status(resolveStatus(ex)).build();
-        }
+        });
     }
 
     @DELETE
@@ -497,8 +471,6 @@ public class AppealManagementController {
     }
 
     private Response.Status resolveStatus(Exception ex) {
-        return (ex instanceof IllegalArgumentException || ex instanceof IllegalStateException)
-                ? Response.Status.BAD_REQUEST
-                : Response.Status.INTERNAL_SERVER_ERROR;
+        return finalassignmentbackend.reliability.WriteFailureStatus.of(ex);
     }
 }

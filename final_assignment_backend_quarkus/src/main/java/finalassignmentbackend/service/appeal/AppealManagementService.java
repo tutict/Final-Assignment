@@ -4,12 +4,7 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import finalassignmentbackend.config.statemachine.states.AppealProcessState;
 import finalassignmentbackend.config.websocket.WsAction;
 import finalassignmentbackend.entity.AppealRecord;
-import finalassignmentbackend.entity.SysRequestHistory;
 import finalassignmentbackend.mapper.AppealRecordMapper;
-import finalassignmentbackend.mapper.SysRequestHistoryMapper;
-import finalassignmentbackend.reliability.HistoryReserve;
-import io.quarkus.cache.CacheInvalidate;
-import io.quarkus.cache.CacheResult;
 import io.quarkus.runtime.annotations.RegisterForReflection;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
@@ -32,23 +27,10 @@ public class AppealManagementService {
     AppealRecordMapper appealRecordMapper;
 
     @Inject
-    SysRequestHistoryMapper sysRequestHistoryMapper;
+    finalassignmentbackend.service.statemachine.StateMachineService states;
 
     @Transactional
-    @CacheInvalidate(cacheName = "appealCache")
-    @WsAction(service = "AppealManagementService", action = "checkAndInsertIdempotency", roles = {"SUPER_ADMIN", "ADMIN", "APPEAL_REVIEWER"})
-    public void checkAndInsertIdempotency(String idempotencyKey, AppealRecord appealRecord, String action) {
-        Objects.requireNonNull(appealRecord, "Appeal record cannot be null");
-        if (isBlank(idempotencyKey)) {
-            throw new IllegalArgumentException("Idempotency key must not be blank");
-        }
-        HistoryReserve.reserve(sysRequestHistoryMapper, idempotencyKey, "APPEAL_" + action.toUpperCase(),
-                HistoryReserve.sha256(appealRecord.getOffenseId() + "|" + appealRecord.getAppealNumber() + "|"
-                        + appealRecord.getAppealReason() + "|" + appealRecord.getAcceptanceStatus()));
-    }
 
-    @Transactional
-    @CacheInvalidate(cacheName = "appealCache")
     public AppealRecord createAppeal(AppealRecord appealRecord) {
         validateAppeal(appealRecord);
         appealRecordMapper.insert(appealRecord);
@@ -56,18 +38,26 @@ public class AppealManagementService {
     }
 
     @Transactional
-    @CacheInvalidate(cacheName = "appealCache")
+
     public AppealRecord updateAppeal(AppealRecord appealRecord) {
+        String requestedState = appealRecord == null ? null : appealRecord.getProcessStatus();
         validateAppealId(appealRecord);
-        int rows = appealRecordMapper.updateById(appealRecord);
+        AppealRecord original = appealRecordMapper.selectById(appealRecord.getAppealId());
+        if (original == null) throw new IllegalStateException("Appeal not found");
+        if (requestedState == null) appealRecord.setProcessStatus(original.getProcessStatus());
+        else if (AppealProcessState.fromCode(requestedState)==null)throw new IllegalArgumentException("Invalid appeal state");
+        Integer expected=appealRecord.getVersion()==null?original.getVersion():appealRecord.getVersion();
+        appealRecord.setVersion(Math.addExact(expected,1));
+        int rows = appealRecordMapper.update(appealRecord, new com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<AppealRecord>()
+                .eq("appeal_id", original.getAppealId()).eq("process_status", original.getProcessStatus()).eq("quarkus_edit_version",expected));
         if (rows == 0) {
-            throw new IllegalStateException("Appeal not found: " + appealRecord.getAppealId());
+            throw new finalassignmentbackend.reliability.PaymentOptimisticLockException("Appeal changed after the edit snapshot");
         }
         return appealRecord;
     }
 
     @Transactional
-    @CacheInvalidate(cacheName = "appealCache")
+
     public AppealRecord updateProcessStatus(Long appealId, AppealProcessState newState) {
         return updateProcessStatus(appealId, newState, null);
     }
@@ -81,9 +71,7 @@ public class AppealManagementService {
         if (record == null) {
             throw new IllegalStateException("Appeal not found: " + appealId);
         }
-        applyAppealStatus(record, newState, rejectionReason);
-        appealRecordMapper.updateById(record);
-        return record;
+        return updateProcessStatusFrom(record, newState, rejectionReason);
     }
 
     static void applyAppealStatus(AppealRecord record, AppealProcessState newState, String rejectionReason) {
@@ -99,7 +87,24 @@ public class AppealManagementService {
     }
 
     @Transactional
-    @CacheInvalidate(cacheName = "appealCache")
+    public AppealRecord updateProcessStatusFrom(AppealRecord original, AppealProcessState state, String reason) {
+        String expected = original.getProcessStatus();
+        Integer version=original.getVersion();
+        if (!states.canTransitionAppealTo(AppealProcessState.fromCode(expected), state))
+            throw new finalassignmentbackend.reliability.PaymentOptimisticLockException("Appeal transition rejected");
+        applyAppealStatus(original, state, reason);
+        com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<AppealRecord> update = new com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<AppealRecord>()
+                .eq("appeal_id", original.getAppealId()).eq("process_status", expected)
+                .eq("quarkus_edit_version",version).set("quarkus_edit_version",Math.addExact(version,1))
+                .set("process_status", original.getProcessStatus()).set("updated_at", original.getUpdatedAt())
+                .set(reason != null && !reason.isBlank() && state == AppealProcessState.REJECTED, "rejection_reason", original.getRejectionReason());
+        if (appealRecordMapper.update(null, update) != 1) throw new finalassignmentbackend.reliability.PaymentOptimisticLockException("Appeal changed after the workflow snapshot");
+        original.setVersion(version+1);
+        return original;
+    }
+
+    @Transactional
+
     @WsAction(service = "AppealManagementService", action = "deleteAppeal", roles = {"SUPER_ADMIN", "ADMIN", "APPEAL_REVIEWER"})
     public void deleteAppeal(Long appealId) {
         validateAppealId(appealId);
@@ -109,7 +114,6 @@ public class AppealManagementService {
         }
     }
 
-    @CacheResult(cacheName = "appealCache")
     @WsAction(service = "AppealManagementService", action = "getAppealById", roles = {"SUPER_ADMIN", "ADMIN", "APPEAL_REVIEWER"})
     public AppealRecord getAppealById(Long appealId) {
         validateAppealId(appealId);
@@ -226,37 +230,6 @@ public class AppealManagementService {
         return fetchFromDatabase(wrapper, page, size);
     }
 
-    public boolean shouldSkipProcessing(String idempotencyKey) {
-        SysRequestHistory history = sysRequestHistoryMapper.selectByIdempotencyKey(idempotencyKey);
-        return history != null
-                && "SUCCESS".equalsIgnoreCase(history.getBusinessStatus())
-                && "DONE".equalsIgnoreCase(history.getRequestParams());
-    }
-
-    public void markHistorySuccess(String idempotencyKey, Long appealId) {
-        SysRequestHistory history = sysRequestHistoryMapper.selectByIdempotencyKey(idempotencyKey);
-        if (history == null) {
-            log.log(Level.WARNING, "Cannot mark success for missing idempotency key {0}", idempotencyKey);
-            return;
-        }
-        history.setBusinessStatus("SUCCESS");
-        history.setBusinessId(appealId);
-        history.setUpdatedAt(LocalDateTime.now());
-        sysRequestHistoryMapper.updateById(history);
-    }
-
-    public void markHistoryFailure(String idempotencyKey, String reason) {
-        SysRequestHistory history = sysRequestHistoryMapper.selectByIdempotencyKey(idempotencyKey);
-        if (history == null) {
-            log.log(Level.WARNING, "Cannot mark failure for missing idempotency key {0}", idempotencyKey);
-            return;
-        }
-        history.setBusinessStatus("FAILED");
-        history.setRequestParams(truncate(reason));
-        history.setUpdatedAt(LocalDateTime.now());
-        sysRequestHistoryMapper.updateById(history);
-    }
-
     public List<AppealRecord> findByDriverId(Long driverId, int page, int size) {
         if (driverId == null || driverId <= 0) {
             return List.of();
@@ -277,15 +250,6 @@ public class AppealManagementService {
         wrapper.eq("created_by", createdBy)
                 .orderByDesc("appeal_time");
         return fetchFromDatabase(wrapper, page, size);
-    }
-
-    private SysRequestHistory buildHistory(String key) {
-        SysRequestHistory history = new SysRequestHistory();
-        history.setIdempotencyKey(key);
-        history.setBusinessStatus("PROCESSING");
-        history.setCreatedAt(LocalDateTime.now());
-        history.setUpdatedAt(LocalDateTime.now());
-        return history;
     }
 
     private List<AppealRecord> fetchFromDatabase(QueryWrapper<AppealRecord> wrapper, int page, int size) {
@@ -354,10 +318,4 @@ public class AppealManagementService {
         }
     }
 
-    private String truncate(String value) {
-        if (value == null) {
-            return null;
-        }
-        return value.length() <= 500 ? value : value.substring(0, 500);
-    }
 }

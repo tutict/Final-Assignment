@@ -105,6 +105,7 @@ public class RagProperties {
         private int batchSize = 25;
         private int maxAttempts = 3;
         private Duration retryDelay = Duration.ofMinutes(1);
+        private Duration leaseDuration = Duration.ofMinutes(5);
         private long pollIntervalMs = 30000;
 
         public boolean isEnabled() {
@@ -161,6 +162,14 @@ public class RagProperties {
 
         public void setRetryDelay(Duration retryDelay) {
             this.retryDelay = retryDelay;
+        }
+
+        public Duration getLeaseDuration() {
+            return leaseDuration;
+        }
+
+        public void setLeaseDuration(Duration leaseDuration) {
+            this.leaseDuration = leaseDuration;
         }
 
         public long getPollIntervalMs() {

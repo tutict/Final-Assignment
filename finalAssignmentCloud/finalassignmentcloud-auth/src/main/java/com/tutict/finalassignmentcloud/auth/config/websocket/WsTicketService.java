@@ -26,6 +26,10 @@ public class WsTicketService {
         return new Ticket(issued.value(), issued.username(), issued.roles(), issued.expiresAt());
     }
 
+    public void revokeUserTickets(String username) {
+        wsTicketStore.revokeUserTickets(username);
+    }
+
     public record Ticket(String value, String username, List<String> roles, Instant expiresAt) {
     }
 }

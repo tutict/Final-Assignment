@@ -1,13 +1,8 @@
 package finalassignmentbackend.service.offense;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
-import finalassignmentbackend.config.websocket.WsAction;
 import finalassignmentbackend.entity.OffenseTypeDict;
-import finalassignmentbackend.entity.SysRequestHistory;
 import finalassignmentbackend.mapper.OffenseTypeDictMapper;
-import finalassignmentbackend.mapper.SysRequestHistoryMapper;
-import io.quarkus.cache.CacheInvalidate;
-import io.quarkus.cache.CacheResult;
 import io.quarkus.runtime.annotations.RegisterForReflection;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
@@ -15,45 +10,16 @@ import jakarta.transaction.Transactional;
 
 import java.time.LocalDateTime;
 import java.util.List;
-import java.util.Objects;
-import java.util.logging.Level;
-import java.util.logging.Logger;
 
 @ApplicationScoped
 @RegisterForReflection
 public class OffenseTypeDictService {
 
-    private static final Logger log = Logger.getLogger(OffenseTypeDictService.class.getName());
-
     @Inject
     OffenseTypeDictMapper offenseTypeDictMapper;
 
-    @Inject
-    SysRequestHistoryMapper sysRequestHistoryMapper;
-
     @Transactional
-    @CacheInvalidate(cacheName = "offenseTypeDictCache")
-    @WsAction(service = "OffenseTypeDictService", action = "checkAndInsertIdempotency", roles = {"SUPER_ADMIN", "ADMIN", "TRAFFIC_POLICE"})
-    public void checkAndInsertIdempotency(String idempotencyKey, OffenseTypeDict dict, String action) {
-        Objects.requireNonNull(dict, "OffenseTypeDict must not be null");
-        if (isBlank(idempotencyKey)) {
-            throw new IllegalArgumentException("Idempotency key must not be blank");
-        }
-        SysRequestHistory history = sysRequestHistoryMapper.selectByIdempotencyKey(idempotencyKey);
-        if (history != null) {
-            throw new RuntimeException("Duplicate offense type dict request detected");
-        }
-        SysRequestHistory newHistory = buildHistory(idempotencyKey);
-        sysRequestHistoryMapper.insert(newHistory);
-        newHistory.setBusinessStatus("SUCCESS");
-        newHistory.setBusinessId(dict.getTypeId() != null ? dict.getTypeId().longValue() : null);
-        newHistory.setRequestParams("PENDING");
-        newHistory.setUpdatedAt(LocalDateTime.now());
-        sysRequestHistoryMapper.updateById(newHistory);
-    }
 
-    @Transactional
-    @CacheInvalidate(cacheName = "offenseTypeDictCache")
     public OffenseTypeDict createDict(OffenseTypeDict dict) {
         validateDict(dict);
         offenseTypeDictMapper.insert(dict);
@@ -61,7 +27,7 @@ public class OffenseTypeDictService {
     }
 
     @Transactional
-    @CacheInvalidate(cacheName = "offenseTypeDictCache")
+
     public OffenseTypeDict updateDict(OffenseTypeDict dict) {
         validateDict(dict);
         requirePositive(dict.getTypeId());
@@ -73,7 +39,7 @@ public class OffenseTypeDictService {
     }
 
     @Transactional
-    @CacheInvalidate(cacheName = "offenseTypeDictCache")
+
     public void deleteDict(Integer typeId) {
         requirePositive(typeId);
         int rows = offenseTypeDictMapper.deleteById(typeId);
@@ -82,7 +48,6 @@ public class OffenseTypeDictService {
         }
     }
 
-    @CacheResult(cacheName = "offenseTypeDictCache")
     public OffenseTypeDict findById(Integer typeId) {
         requirePositive(typeId);
         return offenseTypeDictMapper.selectById(typeId);
@@ -182,47 +147,6 @@ public class OffenseTypeDictService {
         return fetchFromDatabase(wrapper, page, size);
     }
 
-    public boolean shouldSkipProcessing(String idempotencyKey) {
-        SysRequestHistory history = sysRequestHistoryMapper.selectByIdempotencyKey(idempotencyKey);
-        return history != null
-                && "SUCCESS".equalsIgnoreCase(history.getBusinessStatus())
-                && "DONE".equalsIgnoreCase(history.getRequestParams());
-    }
-
-    public void markHistorySuccess(String idempotencyKey, Integer typeId) {
-        SysRequestHistory history = sysRequestHistoryMapper.selectByIdempotencyKey(idempotencyKey);
-        if (history == null) {
-            log.log(Level.WARNING, "Cannot mark success for missing idempotency key {0}", idempotencyKey);
-            return;
-        }
-        history.setBusinessStatus("SUCCESS");
-        history.setBusinessId(typeId != null ? typeId.longValue() : null);
-        history.setRequestParams("DONE");
-        history.setUpdatedAt(LocalDateTime.now());
-        sysRequestHistoryMapper.updateById(history);
-    }
-
-    public void markHistoryFailure(String idempotencyKey, String reason) {
-        SysRequestHistory history = sysRequestHistoryMapper.selectByIdempotencyKey(idempotencyKey);
-        if (history == null) {
-            log.log(Level.WARNING, "Cannot mark failure for missing idempotency key {0}", idempotencyKey);
-            return;
-        }
-        history.setBusinessStatus("FAILED");
-        history.setRequestParams(truncate(reason));
-        history.setUpdatedAt(LocalDateTime.now());
-        sysRequestHistoryMapper.updateById(history);
-    }
-
-    private SysRequestHistory buildHistory(String key) {
-        SysRequestHistory history = new SysRequestHistory();
-        history.setIdempotencyKey(key);
-        history.setBusinessStatus("PROCESSING");
-        history.setCreatedAt(LocalDateTime.now());
-        history.setUpdatedAt(LocalDateTime.now());
-        return history;
-    }
-
     private List<OffenseTypeDict> fetchFromDatabase(QueryWrapper<OffenseTypeDict> wrapper, int page, int size) {
         Page<OffenseTypeDict> mpPage = new Page<>(Math.max(page, 1), Math.max(size, 1));
         offenseTypeDictMapper.selectPage(mpPage, wrapper);
@@ -266,10 +190,4 @@ public class OffenseTypeDictService {
         return value == null || value.trim().isEmpty();
     }
 
-    private String truncate(String value) {
-        if (value == null) {
-            return null;
-        }
-        return value.length() <= 500 ? value : value.substring(0, 500);
-    }
 }

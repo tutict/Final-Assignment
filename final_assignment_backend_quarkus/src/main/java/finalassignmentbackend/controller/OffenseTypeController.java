@@ -28,6 +28,8 @@ import java.util.logging.Logger;
 @Tag(name = "Offense Type Dictionary", description = "Offense type dictionary management")
 @RolesAllowed({"SUPER_ADMIN", "ADMIN", "TRAFFIC_POLICE"})
 public class OffenseTypeController {
+    @Inject
+    finalassignmentbackend.reliability.LedgerHttp ledgerHttp;
 
     private static final Logger LOG = Logger.getLogger(OffenseTypeController.class.getName());
 
@@ -38,26 +40,18 @@ public class OffenseTypeController {
     @RunOnVirtualThread
     public Response create(OffenseTypeDict request,
                            @HeaderParam("Idempotency-Key") String idempotencyKey) {
-        boolean useKey = hasKey(idempotencyKey);
-        try {
-            if (useKey) {
-                if (offenseTypeDictService.shouldSkipProcessing(idempotencyKey)) {
-                    return Response.status(208).build();
-                }
-                offenseTypeDictService.checkAndInsertIdempotency(idempotencyKey, request, "create");
+        return ledgerHttp.write(idempotencyKey, new finalassignmentbackend.reliability.LedgerScope("OffenseTypeController_CREATE", "POST", "OffenseTypeController.create"), request, () -> {
+            try {
+
+                OffenseTypeDict saved = offenseTypeDictService.createDict(request);
+
+                return Response.status(Response.Status.CREATED).entity(saved).build();
+            } catch (Exception ex) {
+
+                LOG.log(Level.SEVERE, "Create offense type failed", ex);
+                return Response.status(resolveStatus(ex)).build();
             }
-            OffenseTypeDict saved = offenseTypeDictService.createDict(request);
-            if (useKey && saved.getTypeId() != null) {
-                offenseTypeDictService.markHistorySuccess(idempotencyKey, saved.getTypeId());
-            }
-            return Response.status(Response.Status.CREATED).entity(saved).build();
-        } catch (Exception ex) {
-            if (useKey) {
-                offenseTypeDictService.markHistoryFailure(idempotencyKey, ex.getMessage());
-            }
-            LOG.log(Level.SEVERE, "Create offense type failed", ex);
-            return Response.status(resolveStatus(ex)).build();
-        }
+        });
     }
 
     @PUT
@@ -66,24 +60,19 @@ public class OffenseTypeController {
     public Response update(@PathParam("typeId") Integer typeId,
                            OffenseTypeDict request,
                            @HeaderParam("Idempotency-Key") String idempotencyKey) {
-        boolean useKey = hasKey(idempotencyKey);
-        try {
-            request.setTypeId(typeId);
-            if (useKey) {
-                offenseTypeDictService.checkAndInsertIdempotency(idempotencyKey, request, "update");
+        return ledgerHttp.write(idempotencyKey, new finalassignmentbackend.reliability.LedgerScope("OffenseTypeController_UPDATE", "PUT", "OffenseTypeController.update" + "/" + typeId), request, () -> {
+            try {
+                request.setTypeId(typeId);
+
+                OffenseTypeDict updated = offenseTypeDictService.updateDict(request);
+
+                return Response.ok(updated).build();
+            } catch (Exception ex) {
+
+                LOG.log(Level.SEVERE, "Update offense type failed", ex);
+                return Response.status(resolveStatus(ex)).build();
             }
-            OffenseTypeDict updated = offenseTypeDictService.updateDict(request);
-            if (useKey && updated.getTypeId() != null) {
-                offenseTypeDictService.markHistorySuccess(idempotencyKey, updated.getTypeId());
-            }
-            return Response.ok(updated).build();
-        } catch (Exception ex) {
-            if (useKey) {
-                offenseTypeDictService.markHistoryFailure(idempotencyKey, ex.getMessage());
-            }
-            LOG.log(Level.SEVERE, "Update offense type failed", ex);
-            return Response.status(resolveStatus(ex)).build();
-        }
+        });
     }
 
     @DELETE
@@ -229,8 +218,6 @@ public class OffenseTypeController {
     }
 
     private Response.Status resolveStatus(Exception ex) {
-        return (ex instanceof IllegalArgumentException || ex instanceof IllegalStateException)
-                ? Response.Status.BAD_REQUEST
-                : Response.Status.INTERNAL_SERVER_ERROR;
+        return finalassignmentbackend.reliability.WriteFailureStatus.of(ex);
     }
 }

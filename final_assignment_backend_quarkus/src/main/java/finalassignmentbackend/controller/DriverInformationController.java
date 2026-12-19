@@ -31,6 +31,8 @@ import java.util.logging.Logger;
 @Tag(name = "Driver Information", description = "Driver information management")
 @RolesAllowed({"SUPER_ADMIN", "ADMIN", "TRAFFIC_POLICE"})
 public class DriverInformationController {
+    @Inject
+    finalassignmentbackend.reliability.LedgerHttp ledgerHttp;
 
     private static final Logger LOG = Logger.getLogger(DriverInformationController.class.getName());
 
@@ -47,28 +49,19 @@ public class DriverInformationController {
     @RunOnVirtualThread
     public Response create(DriverInformation request,
                            @HeaderParam("Idempotency-Key") String idempotencyKey) {
-        boolean useKey = hasKey(idempotencyKey);
-        try {
-            if (useKey) {
-                if (driverInformationService.shouldSkipProcessing(idempotencyKey)) {
-                    return Response.status(208).build();
-                }
-                driverInformationService.checkAndInsertIdempotency(idempotencyKey, request, "create");
-            }
-            DriverInformation saved = driverInformationService.createDriver(request);
-            if (useKey && saved.getDriverId() != null) {
-                driverInformationService.markHistorySuccess(idempotencyKey, saved.getDriverId());
-            }
-            return Response.status(Response.Status.CREATED).entity(saved).build();
-        } catch (Exception ex) {
-            if (useKey) {
-                driverInformationService.markHistoryFailure(idempotencyKey, ex.getMessage());
-            }
-            LOG.log(Level.SEVERE, "Create driver failed", ex);
-            return Response.status(resolveStatus(ex)).build();
-        }
-    }
+        return ledgerHttp.write(idempotencyKey, new finalassignmentbackend.reliability.LedgerScope("DriverInformationController_CREATE", "POST", "DriverInformationController.create"), request, () -> {
+            try {
 
+                DriverInformation saved = driverInformationService.createDriver(request);
+
+                return Response.status(Response.Status.CREATED).entity(saved).build();
+            } catch (Exception ex) {
+
+                LOG.log(Level.SEVERE, "Create driver failed", ex);
+                return Response.status(resolveStatus(ex)).build();
+            }
+        });
+    }
 
     @PUT
     @Path("/{driverId}/name")
@@ -101,41 +94,36 @@ public class DriverInformationController {
     }
 
     private Response updateDriverField(Long driverId, String field, String body, String idempotencyKey) {
-        if (!driverAccessGuard.canAccessDriver(securityContext, driverId)) {
-            return driverAccessGuard.forbidden();
-        }
-        String value = readDriverField(body, field);
-        if (value.isBlank()) {
-            return Response.status(Response.Status.BAD_REQUEST).build();
-        }
-        DriverInformation existing = driverInformationService.getDriverById(driverId);
-        if (existing == null) {
-            return Response.status(Response.Status.NOT_FOUND).build();
-        }
-        switch (field) {
-            case "name" -> existing.setName(value);
-            case "contactNumber" -> existing.setContactNumber(value);
-            case "idCardNumber" -> existing.setIdCardNumber(value);
-            default -> {
+        return ledgerHttp.write(idempotencyKey, new finalassignmentbackend.reliability.LedgerScope("DriverInformationController_UPDATE", "PUT", "DriverInformationController.updateDriverField" + "/" + driverId + "/" + field), body, () -> {
+            if (!driverAccessGuard.canAccessDriver(securityContext, driverId)) {
+                return driverAccessGuard.forbidden();
+            }
+            String value = readDriverField(body, field);
+            if (value.isBlank()) {
                 return Response.status(Response.Status.BAD_REQUEST).build();
             }
-        }
-        boolean useKey = hasKey(idempotencyKey);
-        try {
-            if (useKey) {
-                driverInformationService.checkAndInsertIdempotency(idempotencyKey, existing, "update");
+            DriverInformation existing = driverInformationService.getDriverById(driverId);
+            if (existing == null) {
+                return Response.status(Response.Status.NOT_FOUND).build();
             }
-            DriverInformation updated = driverInformationService.updateDriver(existing);
-            if (useKey && updated.getDriverId() != null) {
-                driverInformationService.markHistorySuccess(idempotencyKey, updated.getDriverId());
+            switch (field) {
+                case "name" -> existing.setName(value);
+                case "contactNumber" -> existing.setContactNumber(value);
+                case "idCardNumber" -> existing.setIdCardNumber(value);
+                default -> {
+                    return Response.status(Response.Status.BAD_REQUEST).build();
+                }
             }
-            return Response.noContent().build();
-        } catch (RuntimeException ex) {
-            if (useKey) {
-                driverInformationService.markHistoryFailure(idempotencyKey, ex.getMessage());
+            try {
+
+                DriverInformation updated = driverInformationService.updateDriver(existing);
+
+                return Response.noContent().build();
+            } catch (RuntimeException ex) {
+
+                throw ex;
             }
-            throw ex;
-        }
+        });
     }
 
     private static String readDriverField(String body, String field) {
@@ -167,27 +155,22 @@ public class DriverInformationController {
     public Response update(@PathParam("driverId") Long driverId,
                            DriverInformation request,
                            @HeaderParam("Idempotency-Key") String idempotencyKey) {
-        boolean useKey = hasKey(idempotencyKey);
-        try {
-            if (!driverAccessGuard.canAccessDriver(securityContext, driverId)) {
-                return driverAccessGuard.forbidden();
+        return ledgerHttp.write(idempotencyKey, new finalassignmentbackend.reliability.LedgerScope("DriverInformationController_UPDATE", "PUT", "DriverInformationController.update" + "/" + driverId), request, () -> {
+            try {
+                if (!driverAccessGuard.canAccessDriver(securityContext, driverId)) {
+                    return driverAccessGuard.forbidden();
+                }
+                request.setDriverId(driverId);
+
+                DriverInformation updated = driverInformationService.updateDriver(request);
+
+                return Response.ok(updated).build();
+            } catch (Exception ex) {
+
+                LOG.log(Level.SEVERE, "Update driver failed", ex);
+                return Response.status(resolveStatus(ex)).build();
             }
-            request.setDriverId(driverId);
-            if (useKey) {
-                driverInformationService.checkAndInsertIdempotency(idempotencyKey, request, "update");
-            }
-            DriverInformation updated = driverInformationService.updateDriver(request);
-            if (useKey && updated.getDriverId() != null) {
-                driverInformationService.markHistorySuccess(idempotencyKey, updated.getDriverId());
-            }
-            return Response.ok(updated).build();
-        } catch (Exception ex) {
-            if (useKey) {
-                driverInformationService.markHistoryFailure(idempotencyKey, ex.getMessage());
-            }
-            LOG.log(Level.SEVERE, "Update driver failed", ex);
-            return Response.status(resolveStatus(ex)).build();
-        }
+        });
     }
 
     @DELETE
@@ -330,8 +313,6 @@ public class DriverInformationController {
     }
 
     private Response.Status resolveStatus(Exception ex) {
-        return (ex instanceof IllegalArgumentException || ex instanceof IllegalStateException)
-                ? Response.Status.BAD_REQUEST
-                : Response.Status.INTERNAL_SERVER_ERROR;
+        return finalassignmentbackend.reliability.WriteFailureStatus.of(ex);
     }
 }

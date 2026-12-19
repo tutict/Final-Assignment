@@ -1,13 +1,8 @@
 package finalassignmentbackend.service.audit;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
-import finalassignmentbackend.config.websocket.WsAction;
 import finalassignmentbackend.entity.AuditOperationLog;
-import finalassignmentbackend.entity.SysRequestHistory;
 import finalassignmentbackend.mapper.AuditOperationLogMapper;
-import finalassignmentbackend.mapper.SysRequestHistoryMapper;
-import io.quarkus.cache.CacheInvalidate;
-import io.quarkus.cache.CacheResult;
 import io.quarkus.runtime.annotations.RegisterForReflection;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
@@ -16,7 +11,6 @@ import jakarta.transaction.Transactional;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeParseException;
 import java.util.List;
-import java.util.Objects;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -29,32 +23,8 @@ public class AuditOperationLogService {
     @Inject
     AuditOperationLogMapper auditOperationLogMapper;
 
-    @Inject
-    SysRequestHistoryMapper sysRequestHistoryMapper;
-
     @Transactional
-    @CacheInvalidate(cacheName = "auditOperationLogCache")
-    @WsAction(service = "AuditOperationLogService", action = "checkAndInsertIdempotency", roles = {"SUPER_ADMIN", "ADMIN"})
-    public void checkAndInsertIdempotency(String idempotencyKey, AuditOperationLog logRecord, String action) {
-        Objects.requireNonNull(logRecord, "AuditOperationLog must not be null");
-        if (isBlank(idempotencyKey)) {
-            throw new IllegalArgumentException("Idempotency key must not be blank");
-        }
-        SysRequestHistory history = sysRequestHistoryMapper.selectByIdempotencyKey(idempotencyKey);
-        if (history != null) {
-            throw new RuntimeException("Duplicate audit operation log request detected");
-        }
-        SysRequestHistory newHistory = buildHistory(idempotencyKey);
-        sysRequestHistoryMapper.insert(newHistory);
-        newHistory.setBusinessStatus("SUCCESS");
-        newHistory.setBusinessId(logRecord.getLogId());
-        newHistory.setRequestParams("PENDING");
-        newHistory.setUpdatedAt(LocalDateTime.now());
-        sysRequestHistoryMapper.updateById(newHistory);
-    }
 
-    @Transactional
-    @CacheInvalidate(cacheName = "auditOperationLogCache")
     public AuditOperationLog createAuditOperationLog(AuditOperationLog logRecord) {
         validateLog(logRecord);
         auditOperationLogMapper.insert(logRecord);
@@ -62,7 +32,7 @@ public class AuditOperationLogService {
     }
 
     @Transactional
-    @CacheInvalidate(cacheName = "auditOperationLogCache")
+
     public AuditOperationLog updateAuditOperationLog(AuditOperationLog logRecord) {
         validateLogId(logRecord);
         int rows = auditOperationLogMapper.updateById(logRecord);
@@ -73,7 +43,7 @@ public class AuditOperationLogService {
     }
 
     @Transactional
-    @CacheInvalidate(cacheName = "auditOperationLogCache")
+
     public void deleteAuditOperationLog(Long logId) {
         validateLogId(logId);
         int rows = auditOperationLogMapper.deleteById(logId);
@@ -82,7 +52,6 @@ public class AuditOperationLogService {
         }
     }
 
-    @CacheResult(cacheName = "auditOperationLogCache")
     public AuditOperationLog findById(Long logId) {
         validateLogId(logId);
         return auditOperationLogMapper.selectById(logId);
@@ -182,47 +151,6 @@ public class AuditOperationLogService {
         return fetchFromDatabase(wrapper, page, size);
     }
 
-    public boolean shouldSkipProcessing(String idempotencyKey) {
-        SysRequestHistory history = sysRequestHistoryMapper.selectByIdempotencyKey(idempotencyKey);
-        return history != null
-                && "SUCCESS".equalsIgnoreCase(history.getBusinessStatus())
-                && "DONE".equalsIgnoreCase(history.getRequestParams());
-    }
-
-    public void markHistorySuccess(String idempotencyKey, Long logId) {
-        SysRequestHistory history = sysRequestHistoryMapper.selectByIdempotencyKey(idempotencyKey);
-        if (history == null) {
-            log.log(Level.WARNING, "Cannot mark success for missing idempotency key {0}", idempotencyKey);
-            return;
-        }
-        history.setBusinessStatus("SUCCESS");
-        history.setBusinessId(logId);
-        history.setRequestParams("DONE");
-        history.setUpdatedAt(LocalDateTime.now());
-        sysRequestHistoryMapper.updateById(history);
-    }
-
-    public void markHistoryFailure(String idempotencyKey, String reason) {
-        SysRequestHistory history = sysRequestHistoryMapper.selectByIdempotencyKey(idempotencyKey);
-        if (history == null) {
-            log.log(Level.WARNING, "Cannot mark failure for missing idempotency key {0}", idempotencyKey);
-            return;
-        }
-        history.setBusinessStatus("FAILED");
-        history.setRequestParams(truncate(reason));
-        history.setUpdatedAt(LocalDateTime.now());
-        sysRequestHistoryMapper.updateById(history);
-    }
-
-    private SysRequestHistory buildHistory(String key) {
-        SysRequestHistory history = new SysRequestHistory();
-        history.setIdempotencyKey(key);
-        history.setBusinessStatus("PROCESSING");
-        history.setCreatedAt(LocalDateTime.now());
-        history.setUpdatedAt(LocalDateTime.now());
-        return history;
-    }
-
     private List<AuditOperationLog> fetchFromDatabase(QueryWrapper<AuditOperationLog> wrapper, int page, int size) {
         Page<AuditOperationLog> mpPage = new Page<>(Math.max(page, 1), Math.max(size, 1));
         auditOperationLogMapper.selectPage(mpPage, wrapper);
@@ -286,10 +214,4 @@ public class AuditOperationLogService {
         return value == null || value.trim().isEmpty();
     }
 
-    private String truncate(String value) {
-        if (value == null) {
-            return null;
-        }
-        return value.length() <= 500 ? value : value.substring(0, 500);
-    }
 }

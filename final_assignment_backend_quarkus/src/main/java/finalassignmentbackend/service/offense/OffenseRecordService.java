@@ -3,17 +3,13 @@ import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import finalassignmentbackend.config.statemachine.states.OffenseProcessState;
-import finalassignmentbackend.config.websocket.WsAction;
 import finalassignmentbackend.entity.DriverInformation;
 import finalassignmentbackend.entity.OffenseRecord;
-import finalassignmentbackend.entity.SysRequestHistory;
 import finalassignmentbackend.entity.VehicleInformation;
 import finalassignmentbackend.mapper.DriverInformationMapper;
 import finalassignmentbackend.mapper.VehicleInformationMapper;
 import finalassignmentbackend.exception.BusinessException;
 import finalassignmentbackend.mapper.OffenseRecordMapper;
-import finalassignmentbackend.mapper.SysRequestHistoryMapper;
-import finalassignmentbackend.offense.governance.AfterCommitBoundary;
 import finalassignmentbackend.offense.governance.FullUpdateCompatibilityMode;
 import finalassignmentbackend.offense.governance.FullUpdateMergePolicy;
 import finalassignmentbackend.offense.governance.MutationSideEffectPolicy;
@@ -28,8 +24,6 @@ import finalassignmentbackend.offense.governance.SemanticIntentClassifier;
 import finalassignmentbackend.offense.governance.StaleFullUpdateRejectedException;
 import finalassignmentbackend.offense.governance.rollout.GovernanceRolloutPolicy;
 import finalassignmentbackend.offense.governance.rollout.GovernanceSourceType;
-import io.quarkus.cache.CacheInvalidate;
-import io.quarkus.cache.CacheResult;
 import io.quarkus.runtime.annotations.RegisterForReflection;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
@@ -53,10 +47,7 @@ public class OffenseRecordService {
     @Inject
     OffenseRecordMapper offenseRecordMapper;
 
-    @Inject
-    SysRequestHistoryMapper sysRequestHistoryMapper;
-
-    @Inject
+@Inject
     OffenseKafkaProducer offenseKafkaProducer;
 
     @Inject
@@ -67,43 +58,15 @@ public class OffenseRecordService {
 
     // 治理组件（对齐 Spring service/offense/OffenseRecordService）。均为无状态纯逻辑，直接实例化。
     private final SemanticIntentClassifier semanticIntentClassifier = new SemanticIntentClassifier();
-    private final OffenseSideEffectCoordinator sideEffectCoordinator =
-            new OffenseSideEffectCoordinator(new AfterCommitBoundary());
+    @Inject
+    OffenseSideEffectCoordinator sideEffectCoordinator;
     private final OffenseUpdateMergeCoordinator updateMergeCoordinator = new OffenseUpdateMergeCoordinator();
     private final OffenseUpdateFreshnessEvaluator updateFreshnessEvaluator = new OffenseUpdateFreshnessEvaluator();
     private final FullUpdateMergePolicy fullUpdateMergePolicy = new FullUpdateMergePolicy();
     private final GovernanceRolloutPolicy governanceRolloutPolicy = new GovernanceRolloutPolicy();
 
     @Transactional
-    @CacheInvalidate(cacheName = "offenseRecordCache")
-    @WsAction(service = "OffenseRecordService", action = "checkAndInsertIdempotency", roles = {"SUPER_ADMIN", "ADMIN", "TRAFFIC_POLICE", "APPEAL_REVIEWER"})
-    public void checkAndInsertIdempotency(String idempotencyKey, OffenseRecord record, String action) {
-        Objects.requireNonNull(record, "Offense record must not be null");
-        if (isBlank(idempotencyKey)) {
-            throw new IllegalArgumentException("Idempotency key must not be blank");
-        }
-        SysRequestHistory history = sysRequestHistoryMapper.selectByIdempotencyKey(idempotencyKey);
-        if (history != null) {
-            throw new RuntimeException("Duplicate offense request detected");
-        }
-        SysRequestHistory newHistory = buildHistory(idempotencyKey);
-        sysRequestHistoryMapper.insert(newHistory);
 
-        // 非 create 动作：service 层发布 Kafka 命令（对齐 Spring 的 publishKafkaLegacy）
-        if (!"create".equalsIgnoreCase(action)) {
-            MutationSideEffectPolicy policy = semanticIntentClassifier.classifyIdempotencyPublish(action);
-            sideEffectCoordinator.publishKafkaLegacy(policy, () -> offenseKafkaProducer.sendUpdate(idempotencyKey, record));
-        }
-
-        newHistory.setBusinessStatus("SUCCESS");
-        newHistory.setBusinessId(record.getOffenseId());
-        newHistory.setRequestParams("PENDING");
-        newHistory.setUpdatedAt(LocalDateTime.now());
-        sysRequestHistoryMapper.updateById(newHistory);
-    }
-
-    @Transactional
-    @CacheInvalidate(cacheName = "offenseRecordCache")
     public OffenseRecord createOffenseRecord(OffenseRecord record) {
         MutationSideEffectPolicy policy = semanticIntentClassifier.classifyCreate();
         resolveParties(record);
@@ -114,7 +77,7 @@ public class OffenseRecordService {
     }
 
     @Transactional
-    @CacheInvalidate(cacheName = "offenseRecordCache")
+
     public OffenseRecord updateOffenseRecord(OffenseRecord record) {
         MutationSideEffectPolicy policy = semanticIntentClassifier.classifyUpdate();
         shadowCompareControllerFullUpdate(record);
@@ -132,7 +95,7 @@ public class OffenseRecordService {
      * 对齐 Spring 的 updateKafkaFullUpdate，是 P0 治理合并的核心入口。
      */
     @Transactional
-    @CacheInvalidate(cacheName = "offenseRecordCache")
+
     public OffenseRecord updateKafkaFullUpdate(OffenseRecord incoming) {
         MutationSideEffectPolicy policy = semanticIntentClassifier.classifyUpdate();
         Objects.requireNonNull(incoming, "OffenseRecord must not be null");
@@ -181,14 +144,20 @@ public class OffenseRecordService {
     }
 
     @Transactional(rollbackOn = Exception.class)
-    @CacheInvalidate(cacheName = "offenseRecordCache")
+
     public OffenseRecord updateProcessStatus(Long offenseId, OffenseProcessState newState) {
-        MutationSideEffectPolicy policy = semanticIntentClassifier.classifyWorkflow();
         requirePositive(offenseId, "Offense ID");
         OffenseRecord existing = offenseRecordMapper.selectById(offenseId);
         if (existing == null) {
             throw new IllegalStateException("OffenseRecord not found for id=" + offenseId);
         }
+        return updateProcessStatusFrom(existing, newState);
+    }
+
+    @Transactional(rollbackOn = Exception.class)
+    public OffenseRecord updateProcessStatusFrom(OffenseRecord existing, OffenseProcessState newState) {
+        MutationSideEffectPolicy policy = semanticIntentClassifier.classifyWorkflow();
+        Long offenseId = existing.getOffenseId();
         // 仅允许状态机计算出的状态覆盖数据库的 process_status 字段
         OffenseRecord incoming = new OffenseRecord();
         incoming.setOffenseId(offenseId);
@@ -236,7 +205,15 @@ public class OffenseRecordService {
     }
 
     @Transactional
-    @CacheInvalidate(cacheName = "offenseRecordCache")
+    public void publishUpdateKafkaAfterCommit(String idempotencyKey, OffenseRecord offenseRecord) {
+        Objects.requireNonNull(offenseRecord, "OffenseRecord must not be null");
+        MutationSideEffectPolicy policy = semanticIntentClassifier.classifyIdempotencyPublish("update");
+        sideEffectCoordinator.publishKafkaAfterCommit(policy,
+                () -> offenseKafkaProducer.sendUpdate(idempotencyKey, offenseRecord));
+    }
+
+    @Transactional
+
     public void deleteOffenseRecord(Long offenseId) {
         requirePositive(offenseId, "Offense ID");
         int rows = offenseRecordMapper.deleteById(offenseId);
@@ -245,7 +222,6 @@ public class OffenseRecordService {
         }
     }
 
-    @CacheResult(cacheName = "offenseRecordCache")
     public OffenseRecord findById(Long offenseId) {
         requirePositive(offenseId, "Offense ID");
         return offenseRecordMapper.selectById(offenseId);
@@ -396,38 +372,6 @@ public class OffenseRecordService {
         wrapper.between("fine_amount", minAmount, maxAmount)
                 .orderByDesc("offense_time");
         return fetchFromDatabase(wrapper, page, size);
-    }
-
-    public boolean shouldSkipProcessing(String idempotencyKey) {
-        SysRequestHistory history = sysRequestHistoryMapper.selectByIdempotencyKey(idempotencyKey);
-        return history != null
-                && "SUCCESS".equalsIgnoreCase(history.getBusinessStatus())
-                && "DONE".equalsIgnoreCase(history.getRequestParams());
-    }
-
-    public void markHistorySuccess(String idempotencyKey, Long offenseId) {
-        SysRequestHistory history = sysRequestHistoryMapper.selectByIdempotencyKey(idempotencyKey);
-        if (history == null) {
-            log.log(Level.WARNING, "Cannot mark success for missing idempotency key {0}", idempotencyKey);
-            return;
-        }
-        history.setBusinessStatus("SUCCESS");
-        history.setBusinessId(offenseId);
-        history.setRequestParams("DONE");
-        history.setUpdatedAt(LocalDateTime.now());
-        sysRequestHistoryMapper.updateById(history);
-    }
-
-    public void markHistoryFailure(String idempotencyKey, String reason) {
-        SysRequestHistory history = sysRequestHistoryMapper.selectByIdempotencyKey(idempotencyKey);
-        if (history == null) {
-            log.log(Level.WARNING, "Cannot mark failure for missing idempotency key {0}", idempotencyKey);
-            return;
-        }
-        history.setBusinessStatus("FAILED");
-        history.setRequestParams(truncate(reason));
-        history.setUpdatedAt(LocalDateTime.now());
-        sysRequestHistoryMapper.updateById(history);
     }
 
     /**
@@ -600,15 +544,6 @@ public class OffenseRecordService {
         return mpPage.getRecords();
     }
 
-    private SysRequestHistory buildHistory(String key) {
-        SysRequestHistory history = new SysRequestHistory();
-        history.setIdempotencyKey(key);
-        history.setBusinessStatus("PROCESSING");
-        history.setCreatedAt(LocalDateTime.now());
-        history.setUpdatedAt(LocalDateTime.now());
-        return history;
-    }
-
     private void validatePagination(int page, int size) {
         if (page < 1 || size < 1) {
             throw new IllegalArgumentException("Page must be >= 1 and size must be >= 1");
@@ -632,7 +567,6 @@ public class OffenseRecordService {
             return null;
         }
     }
-
 
     private void resolveParties(OffenseRecord record) {
         if (record == null) {
@@ -697,10 +631,4 @@ public class OffenseRecordService {
         return value == null || value.trim().isEmpty();
     }
 
-    private String truncate(String value) {
-        if (value == null) {
-            return null;
-        }
-        return value.length() <= 500 ? value : value.substring(0, 500);
-    }
 }

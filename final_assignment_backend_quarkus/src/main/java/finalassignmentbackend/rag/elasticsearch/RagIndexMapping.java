@@ -22,6 +22,8 @@ public class RagIndexMapping {
         String analyzer = analyzer();
         JsonObjectBuilder fields = Json.createObjectBuilder();
         fields.add("chunk_id", keyword());
+        fields.add("processing_generation", Json.createObjectBuilder().add("type","long"));
+        fields.add("operation_hash", keyword());
         fields.add("document_id", keyword());
         fields.add("content", text(analyzer));
         fields.add("title", textWithKeyword(analyzer));

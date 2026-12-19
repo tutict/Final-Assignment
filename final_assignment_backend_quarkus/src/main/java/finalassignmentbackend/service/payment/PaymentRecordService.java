@@ -1,18 +1,12 @@
 package finalassignmentbackend.service.payment;
 
-import finalassignmentbackend.reliability.LedgerIdempotencyDecider;
 import finalassignmentbackend.reliability.PaymentOptimisticLockException;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
-import finalassignmentbackend.config.websocket.WsAction;
 import finalassignmentbackend.entity.FineRecord;
 import finalassignmentbackend.entity.PaymentRecord;
-import finalassignmentbackend.entity.SysRequestHistory;
 import finalassignmentbackend.mapper.FineRecordMapper;
 import finalassignmentbackend.mapper.PaymentRecordMapper;
-import finalassignmentbackend.mapper.SysRequestHistoryMapper;
-import io.quarkus.cache.CacheInvalidate;
-import io.quarkus.cache.CacheResult;
 import io.quarkus.runtime.annotations.RegisterForReflection;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
@@ -37,61 +31,8 @@ public class PaymentRecordService {
     @Inject
     FineRecordMapper fineRecordMapper;
 
-    @Inject
-    SysRequestHistoryMapper sysRequestHistoryMapper;
-
     @Transactional
-    @CacheInvalidate(cacheName = "paymentRecordCache")
-    @WsAction(service = "PaymentRecordService", action = "checkAndInsertIdempotency", roles = {"SUPER_ADMIN", "ADMIN", "FINANCE"})
-    public void checkAndInsertIdempotency(String idempotencyKey, PaymentRecord record, String action) {
-        Objects.requireNonNull(record, "Payment record must not be null");
-        if (isBlank(idempotencyKey)) {
-            throw new IllegalArgumentException("Idempotency-Key must not be blank");
-        }
-        SysRequestHistory history = sysRequestHistoryMapper.selectByIdempotencyKey(idempotencyKey);
-        if (history != null) {
-            resumeHistory(history, fingerprint(record));
-            return;
-        }
-        SysRequestHistory newHistory = buildHistory(idempotencyKey);
-        newHistory.setRequestParams(fingerprint(record));
-        newHistory.setBusinessType("PAYMENT_" + action);
-        sysRequestHistoryMapper.insert(newHistory);
-    }
 
-    private void resumeHistory(SysRequestHistory history, String fingerprint) {
-        java.time.LocalDateTime stamp = history.getUpdatedAt() != null ? history.getUpdatedAt() : history.getCreatedAt();
-        java.time.Duration age = stamp == null ? java.time.Duration.ZERO : java.time.Duration.between(stamp, java.time.LocalDateTime.now());
-        LedgerIdempotencyDecider.Outcome outcome = LedgerIdempotencyDecider.decide(
-                true, history.getBusinessStatus(), history.getRequestParams(), fingerprint, age);
-        switch (outcome) {
-            case REPLAY -> throw new finalassignmentbackend.reliability.IdempotencyReplayException();
-            case CONFLICT -> throw new finalassignmentbackend.reliability.IdempotencyConflictException();
-            case IN_PROGRESS -> throw new finalassignmentbackend.reliability.IdempotencyInProgressException();
-            case RETRY -> {
-                history.setBusinessStatus("PROCESSING");
-                history.setRequestParams(fingerprint);
-                history.setUpdatedAt(java.time.LocalDateTime.now());
-                sysRequestHistoryMapper.updateById(history);
-            }
-            default -> throw new IllegalStateException("Unexpected idempotency outcome");
-        }
-    }
-
-    private static String fingerprint(PaymentRecord record) {
-        String canonical = record.getFineId() + "|" + record.getPaymentAmount() + "|" + record.getPaymentMethod()
-                + "|" + record.getPayerName() + "|" + record.getPaymentStatus();
-        try {
-            java.security.MessageDigest digest = java.security.MessageDigest.getInstance("SHA-256");
-            byte[] hash = digest.digest(canonical.getBytes(java.nio.charset.StandardCharsets.UTF_8));
-            return "sha256:" + java.util.HexFormat.of().formatHex(hash);
-        } catch (java.security.NoSuchAlgorithmException ex) {
-            throw new IllegalStateException(ex);
-        }
-    }
-
-    @Transactional
-    @CacheInvalidate(cacheName = "paymentRecordCache")
     public PaymentRecord createPaymentRecord(PaymentRecord record) {
         validateRecord(record);
         paymentRecordMapper.insert(record);
@@ -99,7 +40,7 @@ public class PaymentRecordService {
     }
 
     @Transactional
-    @CacheInvalidate(cacheName = "paymentRecordCache")
+
     public PaymentRecord updatePaymentRecord(PaymentRecord record) {
         validateRecordId(record);
         updateOrConflict(record);
@@ -107,7 +48,7 @@ public class PaymentRecordService {
     }
 
     @Transactional
-    @CacheInvalidate(cacheName = "paymentRecordCache")
+
     public void deletePaymentRecord(Long paymentId) {
         validateRecordId(paymentId);
         int rows = paymentRecordMapper.deleteById(paymentId);
@@ -116,7 +57,6 @@ public class PaymentRecordService {
         }
     }
 
-    @CacheResult(cacheName = "paymentRecordCache")
     public PaymentRecord findById(Long paymentId) {
         validateRecordId(paymentId);
         return paymentRecordMapper.selectById(paymentId);
@@ -239,32 +179,34 @@ public class PaymentRecordService {
     }
 
     @Transactional
-    @CacheInvalidate(cacheName = "paymentRecordCache")
+
     public PaymentRecord updatePaymentStatus(Long paymentId, String status) {
         validateRecordId(paymentId);
         PaymentRecord record = paymentRecordMapper.selectById(paymentId);
         if (record == null) {
             throw new IllegalStateException("Payment record not found: " + paymentId);
         }
-        record.setPaymentStatus(status);
-        record.setUpdatedAt(LocalDateTime.now());
-        updateOrConflict(record);
-        return record;
+        return updatePaymentStatusFrom(record, status);
     }
 
+    @Transactional
+    public PaymentRecord updatePaymentStatusFrom(PaymentRecord original, String status) {
+        if (original == null || original.getVersion() == null) throw new IllegalArgumentException("Payment snapshot version is required");
+        if (paymentRecordMapper.updateStatusFrom(original, status) != 1) throw new PaymentOptimisticLockException("Payment changed after the workflow snapshot");
+        original.setPaymentStatus(status);
+        original.setVersion(original.getVersion() + 1);
+        original.setUpdatedAt(LocalDateTime.now());
+        return original;
+    }
 
     private void updateOrConflict(PaymentRecord record) {
         Integer expected = record.getVersion();
-        if (expected != null) {
-            record.setVersion(expected + 1);
+        if (expected == null) {
+            PaymentRecord original = paymentRecordMapper.selectById(record.getPaymentId());
+            if (original == null) throw new IllegalStateException("Payment record not found");
+            record.setVersion(original.getVersion());
         }
-        com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<PaymentRecord> wrapper =
-                new com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<>();
-        wrapper.eq("payment_id", record.getPaymentId());
-        if (expected != null) {
-            wrapper.eq("version", expected);
-        }
-        int rows = paymentRecordMapper.update(record, wrapper);
+        int rows = paymentRecordMapper.updateById(record);
         if (rows > 0) {
             return;
         }
@@ -272,46 +214,6 @@ public class PaymentRecordService {
             throw new IllegalStateException("Payment record not found: " + record.getPaymentId());
         }
         throw new PaymentOptimisticLockException("Payment record was updated concurrently; refresh and retry");
-    }
-
-    public boolean shouldSkipProcessing(String idempotencyKey) {
-        return false;
-    }
-
-    public void markHistorySuccess(String idempotencyKey, Long paymentId) {
-        SysRequestHistory history = sysRequestHistoryMapper.selectByIdempotencyKey(idempotencyKey);
-        if (history == null) {
-            log.log(Level.WARNING, "Cannot mark success for missing idempotency key {0}", idempotencyKey);
-            return;
-        }
-        history.setBusinessStatus("SUCCESS");
-        history.setBusinessId(paymentId);
-        if (history.getRequestParams() == null || !history.getRequestParams().startsWith("sha256:")) {
-            history.setRequestParams("DONE");
-        }
-        history.setUpdatedAt(LocalDateTime.now());
-        sysRequestHistoryMapper.updateById(history);
-    }
-
-    public void markHistoryFailure(String idempotencyKey, String reason) {
-        SysRequestHistory history = sysRequestHistoryMapper.selectByIdempotencyKey(idempotencyKey);
-        if (history == null) {
-            log.log(Level.WARNING, "Cannot mark failure for missing idempotency key {0}", idempotencyKey);
-            return;
-        }
-        history.setBusinessStatus("FAILED");
-        history.setRequestParams(truncate(reason));
-        history.setUpdatedAt(LocalDateTime.now());
-        sysRequestHistoryMapper.updateById(history);
-    }
-
-    private SysRequestHistory buildHistory(String key) {
-        SysRequestHistory history = new SysRequestHistory();
-        history.setIdempotencyKey(key);
-        history.setBusinessStatus("PROCESSING");
-        history.setCreatedAt(LocalDateTime.now());
-        history.setUpdatedAt(LocalDateTime.now());
-        return history;
     }
 
     private List<PaymentRecord> fetchFromDatabase(QueryWrapper<PaymentRecord> wrapper, int page, int size) {
@@ -376,10 +278,4 @@ public class PaymentRecordService {
         return value == null || value.trim().isEmpty();
     }
 
-    private String truncate(String value) {
-        if (value == null) {
-            return null;
-        }
-        return value.length() <= 500 ? value : value.substring(0, 500);
-    }
 }

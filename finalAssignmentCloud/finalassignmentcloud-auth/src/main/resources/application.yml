@@ -28,7 +28,7 @@ spring:
   datasource:
     url: ${AUTH_DB_URL:jdbc:mysql://localhost:3306/traffic_management?useSSL=false&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true}
     username: ${AUTH_DB_USERNAME:root}
-    password: ${AUTH_DB_PASSWORD:root}
+    password: ${AUTH_DB_PASSWORD:${DB_PASSWORD:${SPRING_DATASOURCE_PASSWORD:}}}
     driver-class-name: com.mysql.cj.jdbc.Driver
     hikari:
       connection-timeout: ${DB_CONNECTION_TIMEOUT_MS:250}

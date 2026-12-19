@@ -107,10 +107,7 @@ public class RagBackfillJob {
             if (RagEmbeddingStatus.CHUNK_EMBEDDED.equals(chunk.getStatus())) {
                 continue;
             }
-            store.resetChunk(chunk, provider.modelName());
-            if (store.resetTasks(chunk.getId(), provider.providerName(), provider.modelName()) == 0) {
-                store.createPendingTask(chunk.getId(), provider.providerName(), provider.modelName());
-            }
+            store.requeueChunk(chunk, provider.providerName(), provider.modelName());
         }
     }
 }

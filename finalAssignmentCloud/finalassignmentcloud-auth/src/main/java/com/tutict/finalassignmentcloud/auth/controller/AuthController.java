@@ -29,6 +29,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.security.core.Authentication;
+import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -129,8 +130,22 @@ public class AuthController {
             }
             try {
                 Map<String, Object> result = authWsService.login(loginRequest);
+                loginAttemptGuard.recordSuccess(decision);
                 LOG.log(Level.INFO, "Login succeeded for username: {0}", loginRequest.getUsername());
                 return ResponseEntity.ok(result);
+            } catch (IllegalArgumentException ex) {
+                LOG.log(Level.WARNING, "Login rejected for username: {0}, invalid request: {1}",
+                        new Object[]{loginRequest.getUsername(), ex.getMessage()});
+                return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+                        .body(Map.of("error", String.valueOf(ex.getMessage()), "errorCode", "BAD_REQUEST"));
+            } catch (com.tutict.finalassignmentcloud.exception.DependencyUnavailableException ex) {
+                LOG.log(Level.WARNING, "Login failed for username: {0}, dependency unavailable: {1}",
+                        new Object[]{loginRequest.getUsername(), ex.getMessage()});
+                return redisDown();
+            } catch (BadCredentialsException ex) {
+                loginAttemptGuard.recordFailure(decision);
+                return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+                        .body(Map.of("error", "Invalid username or password."));
             } catch (Exception ex) {
                 LOG.log(Level.SEVERE, "Login failed for username: {0}, error: {1}",
                         new Object[]{loginRequest.getUsername(), ex.getMessage()});
@@ -180,6 +195,10 @@ public class AuthController {
             @RequestBody
             @Parameter(description = "注册请求体，包含用户名、密码、角色以及幂等键", required = true)
             AuthWsService.RegisterRequest registerRequest) {
+        if (registerRequest == null) {
+            return CompletableFuture.completedFuture(ResponseEntity.status(HttpStatus.BAD_REQUEST)
+                    .body(Map.of("error", "Registration request is required", "errorCode", "BAD_REQUEST")));
+        }
         return CompletableFuture.supplyAsync(() -> {
                     try {
                         String status = authWsService.registerUser(registerRequest);
@@ -268,6 +287,16 @@ public class AuthController {
                     .body(com.tutict.finalassignmentcloud.dto.response.ApiResponse.error("UNAUTHORIZED", "Unauthorized"));
         }
         authWsService.logout(authentication.getName(), bearerToken);
+        try {
+            wsTicketService.revokeUserTickets(authentication.getName());
+        } catch (RuntimeException unavailable) {
+            metrics.dependencyTimeout();
+            LOG.log(Level.WARNING, "WebSocket ticket revocation failed after refresh token logout", unavailable);
+            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                    .header("Retry-After", "1")
+                    .body(com.tutict.finalassignmentcloud.dto.response.ApiResponse.error(
+                            "WS_TICKET_UNAVAILABLE", "WebSocket ticket revocation is unavailable"));
+        }
         return ResponseEntity.ok(com.tutict.finalassignmentcloud.dto.response.ApiResponse.ok(null));
     }
 

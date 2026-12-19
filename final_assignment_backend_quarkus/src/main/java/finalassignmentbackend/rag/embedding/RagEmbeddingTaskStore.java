@@ -45,9 +45,11 @@ public interface RagEmbeddingTaskStore {
     /** 全部分块（不区分状态）：索引被清空或换库后用它把向量重新灌回去。 */
     List<RagChunk> selectChunks(int limit);
 
-    int resetChunk(RagChunk chunk, String model);
+    String maxChunkId();
 
-    int resetTasks(String chunkId, String provider, String model);
+    List<RagChunk> selectChunksPage(String afterId, String throughId, int limit);
 
-    void createPendingTask(String chunkId, String provider, String model);
+    RagProcessingStore.QueueCounts requeueChunk(RagChunk chunk, String provider, String model);
+
+    boolean currentClaim(RagEmbeddingTask claim);
 }

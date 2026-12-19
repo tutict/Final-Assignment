@@ -1,13 +1,10 @@
 package finalassignmentbackend.service.system;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
-import finalassignmentbackend.config.websocket.WsAction;
 import finalassignmentbackend.entity.SysRequestHistory;
 import finalassignmentbackend.entity.SysUser;
 import finalassignmentbackend.mapper.SysRequestHistoryMapper;
 import finalassignmentbackend.mapper.SysUserMapper;
-import io.quarkus.cache.CacheInvalidate;
-import io.quarkus.cache.CacheResult;
 import io.quarkus.runtime.annotations.RegisterForReflection;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
@@ -17,7 +14,6 @@ import java.time.LocalDateTime;
 import java.time.format.DateTimeParseException;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
-import java.util.Objects;
 import java.util.Optional;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -34,6 +30,9 @@ public class SysRequestHistoryService {
     @Inject
     SysUserMapper sysUserMapper;
 
+    @Inject
+    finalassignmentbackend.reliability.LedgerFingerprint fingerprints;
+
     @Transactional
     public Long resolveUserId(String username) {
         if (isBlank(username)) {
@@ -46,40 +45,26 @@ public class SysRequestHistoryService {
     }
 
     @Transactional
-    @CacheInvalidate(cacheName = "sysRequestHistoryCache")
-    @WsAction(service = "SysRequestHistoryService", action = "checkAndInsertIdempotency", roles = {"SUPER_ADMIN", "ADMIN"})
-    public void checkAndInsertIdempotency(String idempotencyKey, SysRequestHistory historyPayload, String action) {
-        Objects.requireNonNull(historyPayload, "SysRequestHistory must not be null");
-        if (isBlank(idempotencyKey)) {
-            throw new IllegalArgumentException("Idempotency key must not be blank");
-        }
-        SysRequestHistory existing = sysRequestHistoryMapper.selectByIdempotencyKey(idempotencyKey);
-        if (existing != null) {
-            throw new RuntimeException("Duplicate sys request history request detected");
-        }
-        SysRequestHistory history = new SysRequestHistory();
-        history.setIdempotencyKey(idempotencyKey);
-        history.setBusinessStatus("PROCESSING");
-        history.setCreatedAt(LocalDateTime.now());
-        history.setUpdatedAt(LocalDateTime.now());
-        sysRequestHistoryMapper.insert(history);
-        history.setBusinessStatus("SUCCESS");
-        history.setBusinessId(historyPayload.getId());
-        history.setRequestParams("PENDING");
-        history.setUpdatedAt(LocalDateTime.now());
-        sysRequestHistoryMapper.updateById(history);
-    }
 
-    @Transactional
-    @CacheInvalidate(cacheName = "sysRequestHistoryCache")
-    public SysRequestHistory createSysRequestHistory(SysRequestHistory history) {
+    public SysRequestHistory createGeneral(SysRequestHistory history, String creator) {
         validateHistory(history);
+        if (isBlank(creator) || history.getUserId() == null) throw new IllegalArgumentException("Progress creator must be an existing account");
+        String fingerprint = fingerprints.of(new finalassignmentbackend.reliability.LedgerScope("GENERAL", "POST", "/api/progress/creator/" + creator), history);
+        SysRequestHistory existing = sysRequestHistoryMapper.selectForProgressClaim(history.getIdempotencyKey());
+        if (existing != null) {
+            if (existing.getDeletedAt() == null && "GENERAL".equals(existing.getRecordKind())
+                    && fingerprint.equals(existing.getQuarkusFingerprint()))
+                throw new finalassignmentbackend.reliability.IdempotencyReplayException();
+            throw new finalassignmentbackend.reliability.IdempotencyConflictException();
+        }
+        history.setRecordKind("GENERAL");
+        history.setQuarkusFingerprint(fingerprint);
         sysRequestHistoryMapper.insert(history);
         return history;
     }
 
     @Transactional
-    @CacheInvalidate(cacheName = "sysRequestHistoryCache")
+
     public SysRequestHistory updateSysRequestHistory(SysRequestHistory history) {
         if (history == null) {
             throw new IllegalArgumentException("SysRequestHistory must not be null");
@@ -89,6 +74,7 @@ public class SysRequestHistoryService {
         if (existing == null) {
             throw new IllegalStateException("SysRequestHistory not found for id=" + history.getId());
         }
+        if (!"GENERAL".equals(existing.getRecordKind())) throw new finalassignmentbackend.reliability.IdempotencyConflictException();
         // 幂等键与创建时间描述的是“创建”这一事实，更新改写它们会让原始创建请求的重放检测失效。
         history.setIdempotencyKey(existing.getIdempotencyKey());
         history.setCreatedAt(existing.getCreatedAt());
@@ -99,7 +85,14 @@ public class SysRequestHistoryService {
         if (isBlank(history.getBusinessStatus())) {
             history.setBusinessStatus(existing.getBusinessStatus());
         }
-        int rows = sysRequestHistoryMapper.updateById(history);
+        int rows = sysRequestHistoryMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<SysRequestHistory>()
+                .eq("id", history.getId()).eq("record_kind", "GENERAL")
+                .set(history.getRequestMethod() != null, "request_method", history.getRequestMethod())
+                .set(history.getRequestUrl() != null, "request_url", history.getRequestUrl())
+                .set(history.getRequestParams() != null, "request_params", history.getRequestParams())
+                .set(history.getBusinessId() != null, "business_id", history.getBusinessId())
+                .set("business_type", history.getBusinessType())
+                .set("business_status", history.getBusinessStatus()).set("updated_at", LocalDateTime.now()));
         if (rows == 0) {
             throw new IllegalStateException("SysRequestHistory not found for id=" + history.getId());
         }
@@ -119,16 +112,17 @@ public class SysRequestHistoryService {
     }
 
     @Transactional
-    @CacheInvalidate(cacheName = "sysRequestHistoryCache")
+
     public void deleteSysRequestHistory(Long id) {
         requirePositive(id);
-        int rows = sysRequestHistoryMapper.deleteById(id);
+        SysRequestHistory existing = sysRequestHistoryMapper.selectById(id);
+        if (existing != null && !"GENERAL".equals(existing.getRecordKind())) throw new finalassignmentbackend.reliability.IdempotencyConflictException();
+        int rows = sysRequestHistoryMapper.delete(new QueryWrapper<SysRequestHistory>().eq("id", id).eq("record_kind", "GENERAL"));
         if (rows == 0) {
             throw new IllegalStateException("SysRequestHistory not found for id=" + id);
         }
     }
 
-    @CacheResult(cacheName = "sysRequestHistoryCache")
     public SysRequestHistory findById(Long id) {
         requirePositive(id);
         return sysRequestHistoryMapper.selectById(id);
@@ -253,38 +247,6 @@ public class SysRequestHistoryService {
         return Optional.ofNullable(sysRequestHistoryMapper.selectByIdempotencyKey(key));
     }
 
-    public boolean shouldSkipProcessing(String idempotencyKey) {
-        SysRequestHistory history = sysRequestHistoryMapper.selectByIdempotencyKey(idempotencyKey);
-        return history != null
-                && "SUCCESS".equalsIgnoreCase(history.getBusinessStatus())
-                && "DONE".equalsIgnoreCase(history.getRequestParams());
-    }
-
-    public void markHistorySuccess(String idempotencyKey, Long historyId) {
-        SysRequestHistory history = sysRequestHistoryMapper.selectByIdempotencyKey(idempotencyKey);
-        if (history == null) {
-            log.log(Level.WARNING, "Cannot mark success for missing idempotency key {0}", idempotencyKey);
-            return;
-        }
-        history.setBusinessStatus("SUCCESS");
-        history.setBusinessId(historyId);
-        history.setRequestParams("DONE");
-        history.setUpdatedAt(LocalDateTime.now());
-        sysRequestHistoryMapper.updateById(history);
-    }
-
-    public void markHistoryFailure(String idempotencyKey, String reason) {
-        SysRequestHistory history = sysRequestHistoryMapper.selectByIdempotencyKey(idempotencyKey);
-        if (history == null) {
-            log.log(Level.WARNING, "Cannot mark failure for missing idempotency key {0}", idempotencyKey);
-            return;
-        }
-        history.setBusinessStatus("FAILED");
-        history.setRequestParams(truncate(reason));
-        history.setUpdatedAt(LocalDateTime.now());
-        sysRequestHistoryMapper.updateById(history);
-    }
-
     private void validateHistory(SysRequestHistory history) {
         if (history == null) {
             throw new IllegalArgumentException("SysRequestHistory must not be null");
@@ -295,6 +257,12 @@ public class SysRequestHistoryService {
         if (isBlank(history.getBusinessType())) {
             history.setBusinessType("GENERAL");
         }
+        if(history.getBusinessType().length()>50||history.getBusinessType().toUpperCase(java.util.Locale.ROOT).matches(".*_(CREATE|UPDATE|DELETE|STATUS|REGISTER)"))
+            throw new IllegalArgumentException("Operation businessType is not ordinary progress");
+        if (history.getIdempotencyKey().length() > 100) throw new IllegalArgumentException("Idempotency-Key exceeds 100 characters");
+        history.setId(null);
+        history.setCreatedAt(null);
+        history.setUpdatedAt(null);
         if (isBlank(history.getRequestMethod())) {
             history.setRequestMethod("POST");
         }
@@ -347,10 +315,4 @@ public class SysRequestHistoryService {
         return value == null || value.trim().isEmpty();
     }
 
-    private String truncate(String value) {
-        if (value == null) {
-            return null;
-        }
-        return value.length() <= 500 ? value : value.substring(0, 500);
-    }
 }

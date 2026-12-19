@@ -29,6 +29,8 @@ import java.util.logging.Logger;
 @Tag(name = "Login Audit", description = "Login audit log management")
 @RolesAllowed({"SUPER_ADMIN"})
 public class LoginLogController {
+    @Inject
+    finalassignmentbackend.reliability.LedgerHttp ledgerHttp;
 
     private static final Logger LOG = Logger.getLogger(LoginLogController.class.getName());
 
@@ -39,26 +41,18 @@ public class LoginLogController {
     @RunOnVirtualThread
     public Response create(AuditLoginLog request,
                            @HeaderParam("Idempotency-Key") String idempotencyKey) {
-        boolean useKey = hasKey(idempotencyKey);
-        try {
-            if (useKey) {
-                if (auditLoginLogService.shouldSkipProcessing(idempotencyKey)) {
-                    return Response.status(208).build();
-                }
-                auditLoginLogService.checkAndInsertIdempotency(idempotencyKey, request, "create");
+        return ledgerHttp.write(idempotencyKey, new finalassignmentbackend.reliability.LedgerScope("LoginLogController_CREATE", "POST", "LoginLogController.create"), request, () -> {
+            try {
+
+                AuditLoginLog saved = auditLoginLogService.createAuditLoginLog(request);
+
+                return Response.status(Response.Status.CREATED).entity(saved).build();
+            } catch (Exception ex) {
+
+                LOG.log(Level.SEVERE, "Create login log failed", ex);
+                return Response.status(resolveStatus(ex)).build();
             }
-            AuditLoginLog saved = auditLoginLogService.createAuditLoginLog(request);
-            if (useKey && saved.getLogId() != null) {
-                auditLoginLogService.markHistorySuccess(idempotencyKey, saved.getLogId());
-            }
-            return Response.status(Response.Status.CREATED).entity(saved).build();
-        } catch (Exception ex) {
-            if (useKey) {
-                auditLoginLogService.markHistoryFailure(idempotencyKey, ex.getMessage());
-            }
-            LOG.log(Level.SEVERE, "Create login log failed", ex);
-            return Response.status(resolveStatus(ex)).build();
-        }
+        });
     }
 
     @PUT
@@ -67,24 +61,19 @@ public class LoginLogController {
     public Response update(@PathParam("logId") Long logId,
                            AuditLoginLog request,
                            @HeaderParam("Idempotency-Key") String idempotencyKey) {
-        boolean useKey = hasKey(idempotencyKey);
-        try {
-            request.setLogId(logId);
-            if (useKey) {
-                auditLoginLogService.checkAndInsertIdempotency(idempotencyKey, request, "update");
+        return ledgerHttp.write(idempotencyKey, new finalassignmentbackend.reliability.LedgerScope("LoginLogController_UPDATE", "PUT", "LoginLogController.update" + "/" + logId), request, () -> {
+            try {
+                request.setLogId(logId);
+
+                AuditLoginLog updated = auditLoginLogService.updateAuditLoginLog(request);
+
+                return Response.ok(updated).build();
+            } catch (Exception ex) {
+
+                LOG.log(Level.SEVERE, "Update login log failed", ex);
+                return Response.status(resolveStatus(ex)).build();
             }
-            AuditLoginLog updated = auditLoginLogService.updateAuditLoginLog(request);
-            if (useKey && updated.getLogId() != null) {
-                auditLoginLogService.markHistorySuccess(idempotencyKey, updated.getLogId());
-            }
-            return Response.ok(updated).build();
-        } catch (Exception ex) {
-            if (useKey) {
-                auditLoginLogService.markHistoryFailure(idempotencyKey, ex.getMessage());
-            }
-            LOG.log(Level.SEVERE, "Update login log failed", ex);
-            return Response.status(resolveStatus(ex)).build();
-        }
+        });
     }
 
     @DELETE
@@ -259,8 +248,6 @@ public class LoginLogController {
     }
 
     private Response.Status resolveStatus(Exception ex) {
-        return (ex instanceof IllegalArgumentException || ex instanceof IllegalStateException)
-                ? Response.Status.BAD_REQUEST
-                : Response.Status.INTERNAL_SERVER_ERROR;
+        return finalassignmentbackend.reliability.WriteFailureStatus.of(ex);
     }
 }

@@ -50,7 +50,7 @@ class LoggedOutPaymentTest {
 
         RuntimeException redisDown = assertThrows(RuntimeException.class,
                 () -> auth.logout("ce", "Bearer old-token"));
-        assertTrue(redisDown instanceof NullPointerException);
+        assertTrue(redisDown instanceof finalassignmentbackend.service.auth.AuthFailure);
 
         Response denied = payment("Bearer old-token", blacklist);
         assertEquals(401, denied.getStatus());

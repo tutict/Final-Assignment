@@ -71,9 +71,6 @@ public class PaymentRecordController {
             }
             paymentRecordService.checkAndInsertIdempotency(idempotencyKey, request, "create");
             PaymentRecord saved = paymentRecordService.createPaymentRecord(request, idempotencyKey);
-            if (saved.getPaymentId() != null) {
-                paymentRecordService.markHistorySuccess(idempotencyKey, saved.getPaymentId());
-            }
             return ResponseEntity.status(HttpStatus.CREATED).body(saved);
         } catch (IdempotencyReplayException ex) {
             return ResponseEntity.status(HttpStatus.ALREADY_REPORTED).build();

@@ -470,13 +470,7 @@ public class PaymentRecordService {
             log.log(Level.WARNING, "Cannot mark failure for missing idempotency key {0}", idempotencyKey);
             return;
         }
-        if ("SUCCESS".equalsIgnoreCase(history.getBusinessStatus())) {
-            return;
-        }
-        history.setBusinessStatus("FAILED");
-        history.setRequestParams(truncate(reason));
-        history.setUpdatedAt(LocalDateTime.now());
-        sysRequestHistoryMapper.updateById(history);
+        sysRequestHistoryMapper.markFailedIfNotSuccess(history.getId(), truncate(reason), LocalDateTime.now());
     }
 
     private void syncToIndexAfterCommit(PaymentRecord paymentRecord) {
@@ -552,14 +546,27 @@ public class PaymentRecordService {
             }
             case IN_PROGRESS -> throw new IdempotencyInProgressException("Idempotency-Key is already in progress");
             case INSERT, RETRY -> {
+                LocalDateTime now = LocalDateTime.now();
+                int claimed = sysRequestHistoryMapper.claimProcessing(
+                        existing.getId(),
+                        businessType,
+                        requestMethod,
+                        requestUrl,
+                        fingerprint,
+                        businessId != null ? businessId : existing.getBusinessId(),
+                        now,
+                        existing.getBusinessStatus(),
+                        existing.getUpdatedAt());
+                if (claimed == 0) {
+                    throw new IdempotencyInProgressException("Idempotency-Key is already in progress");
+                }
                 existing.setRequestMethod(requestMethod);
                 existing.setRequestUrl(requestUrl);
                 existing.setRequestParams(fingerprint);
                 existing.setBusinessType(businessType);
                 existing.setBusinessId(businessId);
                 existing.setBusinessStatus("PROCESSING");
-                existing.setUpdatedAt(LocalDateTime.now());
-                sysRequestHistoryMapper.updateById(existing);
+                existing.setUpdatedAt(now);
                 yield existing;
             }
         };

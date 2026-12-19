@@ -31,6 +31,8 @@ import java.util.logging.Logger;
 @Tag(name = "Offense Management", description = "Offense Management Controller for managing offense records")
 @RolesAllowed({"SUPER_ADMIN", "ADMIN", "TRAFFIC_POLICE", "APPEAL_REVIEWER"})
 public class OffenseInformationController {
+    @Inject
+    finalassignmentbackend.reliability.LedgerHttp ledgerHttp;
 
     private static final Logger LOG = Logger.getLogger(OffenseInformationController.class.getName());
 
@@ -50,26 +52,18 @@ public class OffenseInformationController {
     @RunOnVirtualThread
     public Response create(OffenseRecord request,
                            @HeaderParam("Idempotency-Key") String idempotencyKey) {
-        boolean useKey = hasKey(idempotencyKey);
-        try {
-            if (useKey) {
-                if (offenseRecordService.shouldSkipProcessing(idempotencyKey)) {
-                    return Response.status(208).build();
-                }
-                offenseRecordService.checkAndInsertIdempotency(idempotencyKey, request, "create");
+        return ledgerHttp.write(idempotencyKey, new finalassignmentbackend.reliability.LedgerScope("OffenseInformationController_CREATE", "POST", "OffenseInformationController.create"), request, () -> {
+            try {
+
+                OffenseRecord saved = offenseRecordService.createOffenseRecord(request);
+
+                return Response.status(Response.Status.CREATED).entity(saved).build();
+            } catch (Exception ex) {
+
+                LOG.log(Level.SEVERE, "Create offense failed", ex);
+                return Response.status(resolveStatus(ex)).build();
             }
-            OffenseRecord saved = offenseRecordService.createOffenseRecord(request);
-            if (useKey && saved.getOffenseId() != null) {
-                offenseRecordService.markHistorySuccess(idempotencyKey, saved.getOffenseId());
-            }
-            return Response.status(Response.Status.CREATED).entity(saved).build();
-        } catch (Exception ex) {
-            if (useKey) {
-                offenseRecordService.markHistoryFailure(idempotencyKey, ex.getMessage());
-            }
-            LOG.log(Level.SEVERE, "Create offense failed", ex);
-            return Response.status(resolveStatus(ex)).build();
-        }
+        });
     }
 
     @PUT
@@ -78,24 +72,22 @@ public class OffenseInformationController {
     public Response update(@PathParam("offenseId") Long offenseId,
                            OffenseRecord request,
                            @HeaderParam("Idempotency-Key") String idempotencyKey) {
-        boolean useKey = hasKey(idempotencyKey);
-        try {
-            request.setOffenseId(offenseId);
-            if (useKey) {
-                offenseRecordService.checkAndInsertIdempotency(idempotencyKey, request, "update");
+        return ledgerHttp.write(idempotencyKey, new finalassignmentbackend.reliability.LedgerScope("OffenseInformationController_UPDATE", "PUT", "OffenseInformationController.update" + "/" + offenseId), request, () -> {
+            try {
+                request.setOffenseId(offenseId);
+
+                OffenseRecord updated = offenseRecordService.updateOffenseRecord(request);
+                if (idempotencyKey != null && !idempotencyKey.isBlank()) {
+                    offenseRecordService.publishUpdateKafkaAfterCommit(idempotencyKey, updated);
+                }
+
+                return Response.ok(updated).build();
+            } catch (Exception ex) {
+
+                LOG.log(Level.SEVERE, "Update offense failed", ex);
+                return Response.status(resolveStatus(ex)).build();
             }
-            OffenseRecord updated = offenseRecordService.updateOffenseRecord(request);
-            if (useKey && updated.getOffenseId() != null) {
-                offenseRecordService.markHistorySuccess(idempotencyKey, updated.getOffenseId());
-            }
-            return Response.ok(updated).build();
-        } catch (Exception ex) {
-            if (useKey) {
-                offenseRecordService.markHistoryFailure(idempotencyKey, ex.getMessage());
-            }
-            LOG.log(Level.SEVERE, "Update offense failed", ex);
-            return Response.status(resolveStatus(ex)).build();
-        }
+        });
     }
 
     @DELETE
@@ -357,8 +349,6 @@ public class OffenseInformationController {
     }
 
     private Response.Status resolveStatus(Exception ex) {
-        return (ex instanceof IllegalArgumentException || ex instanceof IllegalStateException)
-                ? Response.Status.BAD_REQUEST
-                : Response.Status.INTERNAL_SERVER_ERROR;
+        return finalassignmentbackend.reliability.WriteFailureStatus.of(ex);
     }
 }

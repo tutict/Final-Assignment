@@ -73,7 +73,6 @@ public class NetWorkHandler extends AbstractVerticle {
     private WebClient webClient;
     private WebClient streamingWebClient;
 
-
     @Override
     public void start() {
         WebClientOptions clientOptions = new WebClientOptions()
@@ -124,18 +123,11 @@ public class NetWorkHandler extends AbstractVerticle {
         router.post("/api/ws-ticket").handler(ctx -> {
             HttpServerRequest request = ctx.request();
             String token = extractBearerToken(request);
-            if (token == null || tokenBlacklistService.isBlacklisted(token) || !tokenProvider.validateToken(token)) {
-                endMutiny(ctx.response().setStatusCode(401).setStatusMessage("Unauthorized"), null);
-                return;
-            }
-            WsTicketService.Ticket ticket = wsTicketService.issue(
-                    tokenProvider.getUsernameFromToken(token),
-                    tokenProvider.extractRoles(token)
-            );
-            writeJson(ctx.response(), Map.of(
-                    "ticket", ticket.value(),
-                    "expiresAt", ticket.expiresAt().toString()
-            ));
+            vertx.executeBlocking(() -> authenticatedToken(token), false).subscribe().with(principal -> {
+                if (principal == null) { endMutiny(ctx.response().setStatusCode(401), null); return; }
+                WsTicketService.Ticket ticket = wsTicketService.issue(principal.username(), principal.roles());
+                writeJson(ctx.response(), Map.of("ticket", ticket.value(), "expiresAt", ticket.expiresAt().toString()));
+            }, error -> endMutiny(ctx.response().setStatusCode(503), null));
         });
 
         router.route("/api/*").handler(ctx -> forwardHttpRequest(ctx.request()));
@@ -148,23 +140,18 @@ public class NetWorkHandler extends AbstractVerticle {
 
         router.route("/eventbus/*").handler(ctx -> {
             HttpServerRequest request = ctx.request();
-            HandshakePrincipal principal = authenticateWebSocketHandshake(request);
-            if (principal == null) {
-                log.log(Level.WARNING, "Rejected unauthenticated WebSocket handshake, path={0}", request.path());
-                endMutiny(ctx.response().setStatusCode(401).setStatusMessage("Unauthorized"), null);
-                return;
-            }
-
-            request.toWebSocket().subscribe().with(ws -> {
-                if (ws.path().contains("/eventbus")) {
-                    handleWebSocketConnection(ws, principal.username(), principal.roles());
-                } else {
-                    ws.close((short) 1003, "Unsupported path").subscribe().asCompletionStage();
-                }
-            }, failure -> {
-                log.log(Level.SEVERE, "WebSocket upgrade failed: {0}", failure.getMessage());
-                endMutiny(ctx.response().setStatusCode(400).setStatusMessage("WebSocket upgrade failed"), null);
-            });
+            request.pause();
+            String token = extractBearerToken(request);
+            String ticket = request.params().get("ws_ticket");
+            vertx.executeBlocking(() -> authenticateWebSocketHandshake(token, ticket), false).subscribe().with(principal -> {
+                if (principal == null) { request.resume(); endMutiny(ctx.response().setStatusCode(401), null); return; }
+                request.toWebSocket().subscribe().with(ws -> {
+                    request.resume(); handleWebSocketConnection(ws, principal.username(), principal.roles());
+                }, failure -> {
+                    log.log(Level.SEVERE, "WebSocket upgrade failed", failure);
+                    request.resume(); endMutiny(ctx.response().setStatusCode(400), null);
+                });
+            }, failure -> {request.resume(); endMutiny(ctx.response().setStatusCode(503), null);});
         });
 
         router.routeWithRegex("^/(?!api(/|$)|eventbus(/|$)).*")
@@ -182,18 +169,25 @@ public class NetWorkHandler extends AbstractVerticle {
                 .subscribe().asCompletionStage();
     }
 
-    private HandshakePrincipal authenticateWebSocketHandshake(HttpServerRequest request) {
-        String token = extractBearerToken(request);
-        if (token != null && !tokenBlacklistService.isBlacklisted(token) && tokenProvider.validateToken(token)) {
-            return new HandshakePrincipal(tokenProvider.getUsernameFromToken(token), tokenProvider.extractRoles(token));
-        }
-
-        WsTicketService.Ticket ticket = wsTicketService.consume(request.params().get("ws_ticket"));
+    private HandshakePrincipal authenticateWebSocketHandshake(String token, String ticketValue) {
+        if (token != null) return authenticatedToken(token);
+        if (!tokenBlacklistService.redisReachable()) throw new finalassignmentbackend.service.auth.AuthFailure(new IllegalStateException("Token blacklist unavailable"));
+        WsTicketService.Ticket ticket = wsTicketService.consume(ticketValue);
         if (ticket != null) {
             return new HandshakePrincipal(ticket.username(), ticket.roles());
         }
 
         return null;
+    }
+
+    private HandshakePrincipal authenticatedToken(String token) {
+        if (token == null || !tokenProvider.validateToken(token)) return null;
+        var verdict = tokenBlacklistService.inspect(token);
+        if (verdict == finalassignmentbackend.reliability.BlacklistAccessPolicy.Verdict.UNAVAILABLE) {
+            throw new finalassignmentbackend.service.auth.AuthFailure(new IllegalStateException("Token blacklist unavailable"));
+        }
+        return verdict == finalassignmentbackend.reliability.BlacklistAccessPolicy.Verdict.REVOKED ? null
+                : new HandshakePrincipal(tokenProvider.getUsernameFromToken(token), tokenProvider.extractRoles(token));
     }
 
     private String extractBearerToken(HttpServerRequest request) {
@@ -206,7 +200,23 @@ public class NetWorkHandler extends AbstractVerticle {
 
     private void handleWebSocketConnection(ServerWebSocket ws, String username, List<String> roles) {
         registerWebSocket(username, ws);
+        java.util.concurrent.atomic.AtomicInteger inFlight = new java.util.concurrent.atomic.AtomicInteger();
         ws.textMessageHandler(message -> {
+            if (inFlight.incrementAndGet() > 32) {
+                inFlight.decrementAndGet(); writeWsError(ws, null, "Too many in-flight actions"); return;
+            }
+            vertx.executeBlocking(() -> { dispatchWebSocketMessage(ws, message, username, roles); return 0; }, false)
+                    .subscribe().with(ignored -> inFlight.decrementAndGet(), error -> {
+                        inFlight.decrementAndGet(); log.log(Level.SEVERE, "WS action failed", error); writeWsError(ws, null, "Internal server error");
+                    });
+        });
+        ws.closeHandler(() -> {
+            unregisterWebSocket(username, ws);
+            log.log(Level.INFO, "WebSocket connection closed, path={0}", ws.path());
+        });
+    }
+
+    private void dispatchWebSocketMessage(ServerWebSocket ws, String message, String username, List<String> roles) {
             String requestId = null;
             try {
                 JsonNode root = objectMapper.readTree(message);
@@ -256,14 +266,17 @@ public class NetWorkHandler extends AbstractVerticle {
                 }
             } catch (Exception e) {
                 log.log(Level.SEVERE, "WebSocket JSON parsing or reflection error", e);
-                writeWsError(ws, requestId, "Invalid JSON or reflect error");
+                Throwable cause = e instanceof java.lang.reflect.InvocationTargetException ? e.getCause() : e;
+                if (cause instanceof finalassignmentbackend.service.auth.LoginRateLimitedException limit) {
+                    Map<String,Object> payload = wsPayload(requestId);
+                    payload.put("error", "Login rate limited"); payload.put("errorCode", "LOGIN_RATE_LIMITED");
+                    payload.put("retryAfterSeconds", limit.retryAfterSeconds()); writeWsResponse(ws, payload);
+                } else if (cause instanceof finalassignmentbackend.service.auth.AuthFailure) {
+                    writeWsError(ws, requestId, "Authentication service unavailable");
+                } else {
+                    writeWsError(ws, requestId, "Invalid JSON or reflect error");
+                }
             }
-        });
-
-        ws.closeHandler(() -> {
-            unregisterWebSocket(username, ws);
-            log.log(Level.INFO, "WebSocket connection closed, path={0}", ws.path());
-        });
     }
 
     private boolean isActionAllowed(WsActionRegistry.HandlerMethod handler, List<String> roles) {
@@ -383,7 +396,6 @@ public class NetWorkHandler extends AbstractVerticle {
         }
     }
 
-
     private static void endMutiny(io.vertx.mutiny.core.http.HttpServerResponse response, String body) {
         var uni = body == null ? response.end() : response.end(body);
         uni.subscribe().with(ignored -> { }, failure -> { });
@@ -407,8 +419,8 @@ public class NetWorkHandler extends AbstractVerticle {
                 || name.equalsIgnoreCase("Transfer-Encoding")
                 || name.equalsIgnoreCase("Upgrade")
                 || name.equalsIgnoreCase("Content-Length")
-                || name.equalsIgnoreCase("X-Forwarded-By")
-                || name.equalsIgnoreCase("X-Forwarded-For")
+                || name.equalsIgnoreCase("Forwarded")
+                || name.regionMatches(true, 0, "X-Forwarded-", 0, 12)
                 || name.equalsIgnoreCase("X-Real-IP");
     }
 
@@ -431,6 +443,7 @@ public class NetWorkHandler extends AbstractVerticle {
             }
         });
         headers.add("X-Forwarded-By", "NetWorkHandler");
+        headers.set("X-Forwarded-Proto", request.scheme());
         if (request.remoteAddress() != null) {
             headers.add("X-Forwarded-For", request.remoteAddress().host());
         }

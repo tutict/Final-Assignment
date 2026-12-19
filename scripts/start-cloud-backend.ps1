@@ -98,7 +98,7 @@ Set-EnvDefault "INTERNAL_SERVICE_TOKEN" "dev-internal-service-token-32bytes-ok" 
 Set-EnvDefault "SPRING_PROFILES_ACTIVE" $Profile | Out-Null
 Set-EnvDefault "SPRING_DATASOURCE_URL" "jdbc:mysql://localhost:3306/traffic?useSSL=false&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true" | Out-Null
 Set-EnvDefault "SPRING_DATASOURCE_USERNAME" "root" | Out-Null
-Set-EnvDefault "SPRING_DATASOURCE_PASSWORD" "root" | Out-Null
+& (Join-Path $PSScriptRoot 'use-local-mysql.ps1') -RequireCredential
 Set-EnvDefault "SPRING_DATASOURCE_DRIVER_CLASS_NAME" "com.mysql.cj.jdbc.Driver" | Out-Null
 Set-EnvDefault "AUTH_DB_URL" $env:SPRING_DATASOURCE_URL | Out-Null
 Set-EnvDefault "AUTH_DB_USERNAME" $env:SPRING_DATASOURCE_USERNAME | Out-Null

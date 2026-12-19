@@ -11,9 +11,13 @@ import java.util.Objects;
  *
  * 票据本身只是一个随机串，身份保存在 Redis 中，因此网关无需与认证服务共享密钥。
  */
-public record WsTicketPayload(String username, List<String> roles) {
+public record WsTicketPayload(String username, List<String> roles, String generation) {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
+
+    public WsTicketPayload(String username, List<String> roles) {
+        this(username, roles, null);
+    }
 
     public WsTicketPayload {
         roles = roles == null ? List.of() : roles.stream().filter(Objects::nonNull).toList();

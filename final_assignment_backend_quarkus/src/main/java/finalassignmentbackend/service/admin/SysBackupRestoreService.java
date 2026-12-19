@@ -1,13 +1,8 @@
 package finalassignmentbackend.service.admin;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
-import finalassignmentbackend.config.websocket.WsAction;
 import finalassignmentbackend.entity.SysBackupRestore;
-import finalassignmentbackend.entity.SysRequestHistory;
 import finalassignmentbackend.mapper.SysBackupRestoreMapper;
-import finalassignmentbackend.mapper.SysRequestHistoryMapper;
-import io.quarkus.cache.CacheInvalidate;
-import io.quarkus.cache.CacheResult;
 import io.quarkus.runtime.annotations.RegisterForReflection;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
@@ -16,7 +11,6 @@ import jakarta.transaction.Transactional;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeParseException;
 import java.util.List;
-import java.util.Objects;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -29,32 +23,8 @@ public class SysBackupRestoreService {
     @Inject
     SysBackupRestoreMapper sysBackupRestoreMapper;
 
-    @Inject
-    SysRequestHistoryMapper sysRequestHistoryMapper;
-
     @Transactional
-    @CacheInvalidate(cacheName = "sysBackupRestoreCache")
-    @WsAction(service = "SysBackupRestoreService", action = "checkAndInsertIdempotency", roles = {"SUPER_ADMIN", "ADMIN"})
-    public void checkAndInsertIdempotency(String idempotencyKey, SysBackupRestore record, String action) {
-        Objects.requireNonNull(record, "SysBackupRestore must not be null");
-        if (isBlank(idempotencyKey)) {
-            throw new IllegalArgumentException("Idempotency key must not be blank");
-        }
-        SysRequestHistory history = sysRequestHistoryMapper.selectByIdempotencyKey(idempotencyKey);
-        if (history != null) {
-            throw new RuntimeException("Duplicate backup request detected");
-        }
-        SysRequestHistory newHistory = buildHistory(idempotencyKey);
-        sysRequestHistoryMapper.insert(newHistory);
-        newHistory.setBusinessStatus("SUCCESS");
-        newHistory.setBusinessId(record.getBackupId());
-        newHistory.setRequestParams("PENDING");
-        newHistory.setUpdatedAt(LocalDateTime.now());
-        sysRequestHistoryMapper.updateById(newHistory);
-    }
 
-    @Transactional
-    @CacheInvalidate(cacheName = "sysBackupRestoreCache")
     public SysBackupRestore createSysBackupRestore(SysBackupRestore record) {
         validateRecord(record);
         sysBackupRestoreMapper.insert(record);
@@ -62,7 +32,7 @@ public class SysBackupRestoreService {
     }
 
     @Transactional
-    @CacheInvalidate(cacheName = "sysBackupRestoreCache")
+
     public SysBackupRestore updateSysBackupRestore(SysBackupRestore record) {
         validateRecordId(record);
         int rows = sysBackupRestoreMapper.updateById(record);
@@ -73,7 +43,7 @@ public class SysBackupRestoreService {
     }
 
     @Transactional
-    @CacheInvalidate(cacheName = "sysBackupRestoreCache")
+
     public void deleteSysBackupRestore(Long backupId) {
         validateRecordId(backupId);
         int rows = sysBackupRestoreMapper.deleteById(backupId);
@@ -82,7 +52,6 @@ public class SysBackupRestoreService {
         }
     }
 
-    @CacheResult(cacheName = "sysBackupRestoreCache")
     public SysBackupRestore findById(Long backupId) {
         validateRecordId(backupId);
         return sysBackupRestoreMapper.selectById(backupId);
@@ -166,47 +135,6 @@ public class SysBackupRestoreService {
         return fetchFromDatabase(wrapper, page, size);
     }
 
-    public boolean shouldSkipProcessing(String idempotencyKey) {
-        SysRequestHistory history = sysRequestHistoryMapper.selectByIdempotencyKey(idempotencyKey);
-        return history != null
-                && "SUCCESS".equalsIgnoreCase(history.getBusinessStatus())
-                && "DONE".equalsIgnoreCase(history.getRequestParams());
-    }
-
-    public void markHistorySuccess(String idempotencyKey, Long backupId) {
-        SysRequestHistory history = sysRequestHistoryMapper.selectByIdempotencyKey(idempotencyKey);
-        if (history == null) {
-            log.log(Level.WARNING, "Cannot mark success for missing idempotency key {0}", idempotencyKey);
-            return;
-        }
-        history.setBusinessStatus("SUCCESS");
-        history.setBusinessId(backupId);
-        history.setRequestParams("DONE");
-        history.setUpdatedAt(LocalDateTime.now());
-        sysRequestHistoryMapper.updateById(history);
-    }
-
-    public void markHistoryFailure(String idempotencyKey, String reason) {
-        SysRequestHistory history = sysRequestHistoryMapper.selectByIdempotencyKey(idempotencyKey);
-        if (history == null) {
-            log.log(Level.WARNING, "Cannot mark failure for missing idempotency key {0}", idempotencyKey);
-            return;
-        }
-        history.setBusinessStatus("FAILED");
-        history.setRequestParams(truncate(reason));
-        history.setUpdatedAt(LocalDateTime.now());
-        sysRequestHistoryMapper.updateById(history);
-    }
-
-    private SysRequestHistory buildHistory(String key) {
-        SysRequestHistory history = new SysRequestHistory();
-        history.setIdempotencyKey(key);
-        history.setBusinessStatus("PROCESSING");
-        history.setCreatedAt(LocalDateTime.now());
-        history.setUpdatedAt(LocalDateTime.now());
-        return history;
-    }
-
     private List<SysBackupRestore> fetchFromDatabase(QueryWrapper<SysBackupRestore> wrapper, int page, int size) {
         Page<SysBackupRestore> mpPage = new Page<>(Math.max(page, 1), Math.max(size, 1));
         sysBackupRestoreMapper.selectPage(mpPage, wrapper);
@@ -255,10 +183,4 @@ public class SysBackupRestoreService {
         return value == null || value.trim().isEmpty();
     }
 
-    private String truncate(String value) {
-        if (value == null) {
-            return null;
-        }
-        return value.length() <= 500 ? value : value.substring(0, 500);
-    }
 }

@@ -79,6 +79,11 @@ public class StateMachineService {
         return canTransition(currentState, event, APPEAL_TRANSITIONS);
     }
 
+    public boolean canTransitionAppealTo(AppealProcessState current, AppealProcessState next) {
+        if (current == null || next == null) return false;
+        return current == next || APPEAL_TRANSITIONS.get(current).containsValue(next);
+    }
+
     private static <S, E> boolean canTransition(S currentState, E event, Map<S, Map<E, S>> transitions) {
         if (currentState == null || event == null) {
             return false;

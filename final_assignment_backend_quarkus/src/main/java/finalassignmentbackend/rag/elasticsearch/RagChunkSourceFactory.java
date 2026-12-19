@@ -37,6 +37,8 @@ public class RagChunkSourceFactory {
         JsonObject metadata = metadata(document.getMetadataJson());
         JsonObjectBuilder source = Json.createObjectBuilder();
         add(source, "chunk_id", chunk.getId());
+        if(chunk.getProcessingGeneration()==null||chunk.getProcessingGeneration()<=0)throw new IllegalArgumentException("Chunk processing generation is missing");
+        source.add("processing_generation",chunk.getProcessingGeneration());
         add(source, "document_id", document.getId());
         add(source, "content", chunk.getContent());
         add(source, "title", document.getTitle());

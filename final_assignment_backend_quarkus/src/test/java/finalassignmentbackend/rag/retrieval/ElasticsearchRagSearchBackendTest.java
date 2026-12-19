@@ -6,7 +6,6 @@ import finalassignmentbackend.rag.elasticsearch.ElasticsearchException;
 import finalassignmentbackend.rag.elasticsearch.RagIndexManager;
 import jakarta.json.Json;
 import jakarta.json.JsonObject;
-import jakarta.json.JsonValue;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -94,13 +93,11 @@ class ElasticsearchRagSearchBackendTest {
     }
 
     @Test
-    void missingAliasFallsBackToThePhysicalIndex() {
+    void missingAliasPropagatesWithoutSearchingAStalePhysicalIndex() {
         client.failOnAlias = true;
 
-        List<RagSearchHit> hits = backend.bm25Search("罚款", RagAccessContext.of("driver-1", Set.of("USER")), 5);
-
-        assertTrue(hits.isEmpty());
-        assertEquals(List.of("/rag_chunk_quarkus_current/_search", "/rag_chunk_quarkus_v1/_search"), client.paths);
+        assertThrows(ElasticsearchException.class,()->backend.bm25Search("罚款", RagAccessContext.of("driver-1", Set.of("USER")), 5));
+        assertEquals(List.of("/rag_chunk_quarkus_current/_search"), client.paths);
     }
 
     @Test

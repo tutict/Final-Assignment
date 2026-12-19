@@ -1,59 +1,24 @@
 package finalassignmentbackend.service.admin;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
-import finalassignmentbackend.config.websocket.WsAction;
-import finalassignmentbackend.entity.SysRequestHistory;
 import finalassignmentbackend.entity.SysRolePermission;
-import finalassignmentbackend.mapper.SysRequestHistoryMapper;
 import finalassignmentbackend.mapper.SysRolePermissionMapper;
-import io.quarkus.cache.CacheInvalidate;
-import io.quarkus.cache.CacheResult;
 import io.quarkus.runtime.annotations.RegisterForReflection;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import jakarta.transaction.Transactional;
 
-import java.time.LocalDateTime;
 import java.util.List;
-import java.util.Objects;
-import java.util.logging.Level;
-import java.util.logging.Logger;
 
 @ApplicationScoped
 @RegisterForReflection
 public class SysRolePermissionService {
 
-    private static final Logger log = Logger.getLogger(SysRolePermissionService.class.getName());
-
     @Inject
     SysRolePermissionMapper sysRolePermissionMapper;
 
-    @Inject
-    SysRequestHistoryMapper sysRequestHistoryMapper;
-
     @Transactional
-    @CacheInvalidate(cacheName = "sysRolePermissionCache")
-    @WsAction(service = "SysRolePermissionService", action = "checkAndInsertIdempotency", roles = {"SUPER_ADMIN", "ADMIN"})
-    public void checkAndInsertIdempotency(String idempotencyKey, SysRolePermission relation, String action) {
-        Objects.requireNonNull(relation, "SysRolePermission relation must not be null");
-        if (isBlank(idempotencyKey)) {
-            throw new IllegalArgumentException("Idempotency key must not be blank");
-        }
-        SysRequestHistory history = sysRequestHistoryMapper.selectByIdempotencyKey(idempotencyKey);
-        if (history != null) {
-            throw new RuntimeException("Duplicate role-permission request detected");
-        }
-        SysRequestHistory newHistory = buildHistory(idempotencyKey);
-        sysRequestHistoryMapper.insert(newHistory);
-        newHistory.setBusinessStatus("SUCCESS");
-        newHistory.setBusinessId(relation.getId());
-        newHistory.setRequestParams("PENDING");
-        newHistory.setUpdatedAt(LocalDateTime.now());
-        sysRequestHistoryMapper.updateById(newHistory);
-    }
 
-    @Transactional
-    @CacheInvalidate(cacheName = "sysRolePermissionCache")
     public SysRolePermission createRelation(SysRolePermission relation) {
         validateRelation(relation);
         sysRolePermissionMapper.insert(relation);
@@ -61,7 +26,7 @@ public class SysRolePermissionService {
     }
 
     @Transactional
-    @CacheInvalidate(cacheName = "sysRolePermissionCache")
+
     public SysRolePermission updateRelation(SysRolePermission relation) {
         validateRelationId(relation);
         int rows = sysRolePermissionMapper.updateById(relation);
@@ -72,7 +37,7 @@ public class SysRolePermissionService {
     }
 
     @Transactional
-    @CacheInvalidate(cacheName = "sysRolePermissionCache")
+
     public void deleteRelation(Long relationId) {
         validateRelationId(relationId);
         int rows = sysRolePermissionMapper.deleteById(relationId);
@@ -81,7 +46,6 @@ public class SysRolePermissionService {
         }
     }
 
-    @CacheResult(cacheName = "sysRolePermissionCache")
     public SysRolePermission findById(Long relationId) {
         validateRelationId(relationId);
         return sysRolePermissionMapper.selectById(relationId);
@@ -124,47 +88,6 @@ public class SysRolePermissionService {
         return fetchFromDatabase(wrapper, page, size);
     }
 
-    public boolean shouldSkipProcessing(String idempotencyKey) {
-        SysRequestHistory history = sysRequestHistoryMapper.selectByIdempotencyKey(idempotencyKey);
-        return history != null
-                && "SUCCESS".equalsIgnoreCase(history.getBusinessStatus())
-                && "DONE".equalsIgnoreCase(history.getRequestParams());
-    }
-
-    public void markHistorySuccess(String idempotencyKey, Long relationId) {
-        SysRequestHistory history = sysRequestHistoryMapper.selectByIdempotencyKey(idempotencyKey);
-        if (history == null) {
-            log.log(Level.WARNING, "Cannot mark success for missing idempotency key {0}", idempotencyKey);
-            return;
-        }
-        history.setBusinessStatus("SUCCESS");
-        history.setBusinessId(relationId);
-        history.setRequestParams("DONE");
-        history.setUpdatedAt(LocalDateTime.now());
-        sysRequestHistoryMapper.updateById(history);
-    }
-
-    public void markHistoryFailure(String idempotencyKey, String reason) {
-        SysRequestHistory history = sysRequestHistoryMapper.selectByIdempotencyKey(idempotencyKey);
-        if (history == null) {
-            log.log(Level.WARNING, "Cannot mark failure for missing idempotency key {0}", idempotencyKey);
-            return;
-        }
-        history.setBusinessStatus("FAILED");
-        history.setRequestParams(truncate(reason));
-        history.setUpdatedAt(LocalDateTime.now());
-        sysRequestHistoryMapper.updateById(history);
-    }
-
-    private SysRequestHistory buildHistory(String key) {
-        SysRequestHistory history = new SysRequestHistory();
-        history.setIdempotencyKey(key);
-        history.setBusinessStatus("PROCESSING");
-        history.setCreatedAt(LocalDateTime.now());
-        history.setUpdatedAt(LocalDateTime.now());
-        return history;
-    }
-
     private List<SysRolePermission> fetchFromDatabase(QueryWrapper<SysRolePermission> wrapper, int page, int size) {
         Page<SysRolePermission> mpPage = new Page<>(Math.max(page, 1), Math.max(size, 1));
         sysRolePermissionMapper.selectPage(mpPage, wrapper);
@@ -204,10 +127,4 @@ public class SysRolePermissionService {
         return value == null || value.trim().isEmpty();
     }
 
-    private String truncate(String value) {
-        if (value == null) {
-            return null;
-        }
-        return value.length() <= 500 ? value : value.substring(0, 500);
-    }
 }

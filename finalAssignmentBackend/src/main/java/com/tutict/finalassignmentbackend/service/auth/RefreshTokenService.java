@@ -60,7 +60,7 @@ public class RefreshTokenService {
         return raw;
     }
 
-    @Transactional(readOnly = true)
+    @Transactional
     public Long validateRefreshToken(String raw) {
         RefreshToken token = requireActiveToken(raw);
         return token.getUserId();
@@ -160,8 +160,17 @@ public class RefreshTokenService {
             }
             if (pqcTokenCrypto.constantTimeEquals(raw, decrypted)) {
                 // Backfill the digest for future O(1) lookups
-                candidate.setLookupDigest(computeDigest(raw));
-                refreshTokenMapper.updateById(candidate);
+                String digest = computeDigest(raw);
+                UpdateWrapper<RefreshToken> backfill = new UpdateWrapper<>();
+                backfill.eq("id", candidate.getId())
+                        .eq("revoked", false)
+                        .gt("expires_at", LocalDateTime.now())
+                        .isNull("lookup_digest")
+                        .set("lookup_digest", digest);
+                if (refreshTokenMapper.update(null, backfill) != 1) {
+                    throw new BadCredentialsException("Refresh token changed during validation");
+                }
+                candidate.setLookupDigest(digest);
                 return candidate;
             }
         }

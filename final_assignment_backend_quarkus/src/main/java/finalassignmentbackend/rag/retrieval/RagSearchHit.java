@@ -20,11 +20,18 @@ public record RagSearchHit(
         double bm25Score,
         double vectorScore,
         double finalScore,
-        RagAclPolicy.DocumentAcl acl
+        RagAclPolicy.DocumentAcl acl,
+        long processingGeneration
 ) {
+
+    public RagSearchHit(String chunkId,String documentId,String content,String title,String sourceType,String sourceTable,
+                        String sourceId,String sourceField,String route,double bm25Score,double vectorScore,double finalScore,
+                        RagAclPolicy.DocumentAcl acl) {
+        this(chunkId,documentId,content,title,sourceType,sourceTable,sourceId,sourceField,route,bm25Score,vectorScore,finalScore,acl,0);
+    }
 
     public RagSearchHit withScores(double bm25, double vector, double finalScore) {
         return new RagSearchHit(chunkId, documentId, content, title, sourceType, sourceTable, sourceId,
-                sourceField, route, bm25, vector, finalScore, acl);
+                sourceField, route, bm25, vector, finalScore, acl, processingGeneration);
     }
 }

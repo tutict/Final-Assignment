@@ -31,6 +31,8 @@ import java.util.logging.Logger;
 @Tag(name = "Fine Management", description = "Fine record management")
 @RolesAllowed({"SUPER_ADMIN", "ADMIN", "TRAFFIC_POLICE", "FINANCE"})
 public class FineInformationController {
+    @Inject
+    finalassignmentbackend.reliability.LedgerHttp ledgerHttp;
 
     private static final Logger LOG = Logger.getLogger(FineInformationController.class.getName());
 
@@ -47,32 +49,24 @@ public class FineInformationController {
     @RunOnVirtualThread
     public Response create(FineRecord request,
                            @HeaderParam("Idempotency-Key") String idempotencyKey) {
-        boolean useKey = hasKey(idempotencyKey);
-        try {
-            if (useKey) {
-                if (fineRecordService.shouldSkipProcessing(idempotencyKey)) {
-                    return Response.status(208).build();
-                }
-                fineRecordService.checkAndInsertIdempotency(idempotencyKey, request, "create");
+        return ledgerHttp.write(idempotencyKey, new finalassignmentbackend.reliability.LedgerScope("FineInformationController_CREATE", "POST", "FineInformationController.create"), request, () -> {
+            try {
+
+                FineRecord saved = fineRecordService.createFineRecord(request);
+
+                return Response.status(Response.Status.CREATED).entity(saved).build();
+            } catch (finalassignmentbackend.reliability.IdempotencyReplayException ex) {
+                return Response.status(208).build();
+            } catch (finalassignmentbackend.reliability.IdempotencyConflictException ex) {
+                return Response.status(409).build();
+            } catch (finalassignmentbackend.reliability.IdempotencyInProgressException ex) {
+                return Response.status(409).build();
+            } catch (Exception ex) {
+
+                LOG.log(Level.SEVERE, "Create fine failed", ex);
+                return Response.status(resolveStatus(ex)).build();
             }
-            FineRecord saved = fineRecordService.createFineRecord(request);
-            if (useKey && saved.getFineId() != null) {
-                fineRecordService.markHistorySuccess(idempotencyKey, saved.getFineId());
-            }
-            return Response.status(Response.Status.CREATED).entity(saved).build();
-        } catch (finalassignmentbackend.reliability.IdempotencyReplayException ex) {
-            return Response.status(208).build();
-        } catch (finalassignmentbackend.reliability.IdempotencyConflictException ex) {
-            return Response.status(409).build();
-        } catch (finalassignmentbackend.reliability.IdempotencyInProgressException ex) {
-            return Response.status(409).build();
-        } catch (Exception ex) {
-            if (useKey) {
-                fineRecordService.markHistoryFailure(idempotencyKey, ex.getMessage());
-            }
-            LOG.log(Level.SEVERE, "Create fine failed", ex);
-            return Response.status(resolveStatus(ex)).build();
-        }
+        });
     }
 
     @PUT
@@ -81,30 +75,25 @@ public class FineInformationController {
     public Response update(@PathParam("fineId") Long fineId,
                            FineRecord request,
                            @HeaderParam("Idempotency-Key") String idempotencyKey) {
-        boolean useKey = hasKey(idempotencyKey);
-        try {
-            request.setFineId(fineId);
-            if (useKey) {
-                fineRecordService.checkAndInsertIdempotency(idempotencyKey, request, "update");
+        return ledgerHttp.write(idempotencyKey, new finalassignmentbackend.reliability.LedgerScope("FineInformationController_UPDATE", "PUT", "FineInformationController.update" + "/" + fineId), request, () -> {
+            try {
+                request.setFineId(fineId);
+
+                FineRecord updated = fineRecordService.updateFineRecord(request);
+
+                return Response.ok(updated).build();
+            } catch (finalassignmentbackend.reliability.IdempotencyReplayException ex) {
+                return Response.status(208).build();
+            } catch (finalassignmentbackend.reliability.IdempotencyConflictException ex) {
+                return Response.status(409).build();
+            } catch (finalassignmentbackend.reliability.IdempotencyInProgressException ex) {
+                return Response.status(409).build();
+            } catch (Exception ex) {
+
+                LOG.log(Level.SEVERE, "Update fine failed", ex);
+                return Response.status(resolveStatus(ex)).build();
             }
-            FineRecord updated = fineRecordService.updateFineRecord(request);
-            if (useKey && updated.getFineId() != null) {
-                fineRecordService.markHistorySuccess(idempotencyKey, updated.getFineId());
-            }
-            return Response.ok(updated).build();
-        } catch (finalassignmentbackend.reliability.IdempotencyReplayException ex) {
-            return Response.status(208).build();
-        } catch (finalassignmentbackend.reliability.IdempotencyConflictException ex) {
-            return Response.status(409).build();
-        } catch (finalassignmentbackend.reliability.IdempotencyInProgressException ex) {
-            return Response.status(409).build();
-        } catch (Exception ex) {
-            if (useKey) {
-                fineRecordService.markHistoryFailure(idempotencyKey, ex.getMessage());
-            }
-            LOG.log(Level.SEVERE, "Update fine failed", ex);
-            return Response.status(resolveStatus(ex)).build();
-        }
+        });
     }
 
     @DELETE
@@ -293,7 +282,6 @@ public class FineInformationController {
         }
     }
 
-
     @GET
     @Path("/payee/{payee}")
     @RunOnVirtualThread
@@ -326,14 +314,11 @@ public class FineInformationController {
         return Response.ok(fineRecordService.searchByTimeRange(startTime, endTime, limit)).build();
     }
 
-
     private boolean hasKey(String value) {
         return value != null && !value.isBlank();
     }
 
     private Response.Status resolveStatus(Exception ex) {
-        return (ex instanceof IllegalArgumentException || ex instanceof IllegalStateException)
-                ? Response.Status.BAD_REQUEST
-                : Response.Status.INTERNAL_SERVER_ERROR;
+        return finalassignmentbackend.reliability.WriteFailureStatus.of(ex);
     }
 }

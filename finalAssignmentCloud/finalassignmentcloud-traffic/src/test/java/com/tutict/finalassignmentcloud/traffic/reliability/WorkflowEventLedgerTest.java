@@ -1,7 +1,6 @@
 package com.tutict.finalassignmentcloud.traffic.reliability;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -41,12 +40,14 @@ class WorkflowEventLedgerTest {
         String first = store.rows.get("appeal-1").getRequestParams();
         ledger.markFailed("appeal-1", "workflow transition rejected");
         assertEquals("FAILED", store.rows.get("appeal-1").getBusinessStatus());
-        assertEquals("workflow transition rejected", store.rows.get("appeal-1").getRequestParams());
+        assertEquals(first, store.rows.get("appeal-1").getRequestParams(), "failure must preserve request identity");
 
-        ledger.reserve("appeal-1", "APPEAL_STATUS", "/api/workflow/appeals/8/events/APPROVE", 8, "APPROVE");
+        assertThrows(IdempotencyConflictException.class, () ->
+                ledger.reserve("appeal-1", "APPEAL_STATUS", "/api/workflow/appeals/8/events/APPROVE", 8, "APPROVE"));
+        ledger.reserve("appeal-1", "APPEAL_STATUS", "/api/workflow/appeals/8/events/START", 8, "START");
         assertEquals("PROCESSING", store.rows.get("appeal-1").getBusinessStatus());
         assertTrue(store.rows.get("appeal-1").getRequestParams().startsWith("sha256:"));
-        assertNotEquals(first, store.rows.get("appeal-1").getRequestParams());
+        assertEquals(first, store.rows.get("appeal-1").getRequestParams());
     }
 
     @Test
@@ -68,6 +69,9 @@ class WorkflowEventLedgerTest {
             public void insert(SysRequestHistory row) {
                 saved = new SysRequestHistory();
                 saved.setIdempotencyKey(row.getIdempotencyKey());
+                saved.setBusinessType(row.getBusinessType());
+                saved.setRequestUrl(row.getRequestUrl());
+                saved.setBusinessId(row.getBusinessId());
                 saved.setRequestParams(row.getRequestParams());
                 saved.setBusinessStatus("SUCCESS");
                 saved.setUpdatedAt(LocalDateTime.now());
@@ -81,6 +85,55 @@ class WorkflowEventLedgerTest {
         };
         assertThrows(IdempotencyReplayException.class,
                 () -> new WorkflowEventLedger(race).reserve("race", "PAYMENT_STATUS", "/api/workflow/payments/1/events/PAY", 1, "PAY"));
+    }
+
+    @Test
+    void sameKeyCannotReplayAcrossBusinessTypesWithSameIdAndEvent() {
+        MemoryStore store = new MemoryStore();
+        WorkflowEventLedger ledger = new WorkflowEventLedger(store);
+        ledger.reserve("cross-domain", "OFFENSE_STATUS", "/api/workflow/offenses/4/events/START", 4, "START");
+        ledger.markSuccess("cross-domain", 4);
+        assertThrows(IdempotencyConflictException.class, () -> ledger.reserve(
+                "cross-domain", "APPEAL_STATUS", "/api/workflow/appeals/4/events/START", 4, "START"));
+    }
+
+    @Test
+    void staleProcessingCannotBeTakenOverWithDifferentPayload() {
+        MemoryStore store = new MemoryStore();
+        WorkflowEventLedger ledger = new WorkflowEventLedger(store);
+        ledger.reserve("stale", "PAYMENT_STATUS", "/api/workflow/payments/4/events/PAY", 4, "PAY");
+        store.rows.get("stale").setUpdatedAt(LocalDateTime.now().minusMinutes(3));
+        assertThrows(IdempotencyConflictException.class, () -> ledger.reserve(
+                "stale", "PAYMENT_STATUS", "/api/workflow/payments/4/events/CANCEL", 4, "CANCEL"));
+    }
+
+    @Test
+    void appealRejectionReasonBelongsToRequestIdentity() {
+        WorkflowEventLedger ledger = new WorkflowEventLedger(new MemoryStore());
+        var machine = org.mockito.Mockito.mock(com.tutict.finalassignmentcloud.traffic.service.statemachine.StateMachineService.class);
+        var appeals = org.mockito.Mockito.mock(com.tutict.finalassignmentcloud.traffic.service.AppealRecordService.class);
+        var record = new com.tutict.finalassignmentcloud.entity.AppealRecord();
+        record.setProcessStatus("Under_Review");
+        org.mockito.Mockito.when(appeals.getAppealById(4L)).thenReturn(record);
+        org.mockito.Mockito.when(machine.processAppealState(org.mockito.ArgumentMatchers.anyLong(),
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
+                .thenReturn(com.tutict.finalassignmentcloud.traffic.config.statemachine.states.AppealProcessState.REJECTED);
+        org.mockito.Mockito.when(appeals.updateProcessStatus(org.mockito.ArgumentMatchers.anyLong(),
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any())).thenReturn(record);
+        var controller = new com.tutict.finalassignmentcloud.traffic.controller.WorkflowController(machine,
+                null, null, appeals, ledger,
+                org.mockito.Mockito.mock(com.tutict.finalassignmentcloud.traffic.reliability.TrafficReliabilityMetrics.class));
+        var payload = new com.tutict.finalassignmentcloud.traffic.dto.WorkflowAppealEventRequest();
+        payload.setReason("  insufficient evidence  ");
+        var event = com.tutict.finalassignmentcloud.traffic.config.statemachine.events.AppealProcessEvent.REJECT;
+        assertEquals(org.springframework.http.HttpStatus.OK,
+                controller.triggerAppealEvent(4L, event, "reason-key", payload).getStatusCode());
+        payload.setReason("insufficient evidence");
+        assertEquals(org.springframework.http.HttpStatus.ALREADY_REPORTED,
+                controller.triggerAppealEvent(4L, event, "reason-key", payload).getStatusCode());
+        payload.setReason("outside deadline");
+        assertEquals(org.springframework.http.HttpStatus.CONFLICT,
+                controller.triggerAppealEvent(4L, event, "reason-key", payload).getStatusCode());
     }
 
 

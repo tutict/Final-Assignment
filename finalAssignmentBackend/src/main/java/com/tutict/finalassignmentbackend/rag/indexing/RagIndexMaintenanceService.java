@@ -154,7 +154,6 @@ public class RagIndexMaintenanceService {
                 .set("provider", provider())
                 .set("model", model())
                 .set("status", STATUS_PENDING)
-                .set("attempt_count", 0)
                 .set("next_retry_at", null)
                 .set("last_error", null)
                 .set("updated_at", now));

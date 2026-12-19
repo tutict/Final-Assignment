@@ -35,12 +35,13 @@ spring:
     gateway:
       discovery:
         locator:
-          enabled: true
+          # 关闭按 serviceId 自动生成 /{serviceId}/** 路由，只暴露下方显式 /api/** 路由
+          enabled: false
       server:
         webflux:
           discovery:
             locator:
-              enabled: true
+              enabled: false
           default-filters:
             # 内部服务令牌仅由服务间调用注入，网关必须剥离客户端携带的同名请求头，
             # 否则外部请求可借该请求头冒用内部服务身份。

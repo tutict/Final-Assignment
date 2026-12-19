@@ -60,13 +60,6 @@ public class AuthController {
     @PermitAll
     @RunOnVirtualThread
     public Response login(LoginRequest loginRequest) {
-        if (!tokenBlacklistService.redisReachable()) {
-            if (metrics != null) {
-                metrics.dependencyTimeout();
-            }
-            return Response.status(Response.Status.SERVICE_UNAVAILABLE).header("Retry-After", "1")
-                    .entity(Map.of("errorCode", "DEPENDENCY_TIMEOUT")).build();
-        }
         if (loginRequest == null || loginRequest.getUsername() == null || loginRequest.getPassword() == null) {
             return Response.status(Response.Status.BAD_REQUEST)
                     .entity(Map.of("error", "Username and password are required"))
@@ -75,7 +68,7 @@ public class AuthController {
         String remoteIp = httpServerRequest == null || httpServerRequest.remoteAddress() == null
                 ? "unknown"
                 : httpServerRequest.remoteAddress().host();
-        long retryAfter = loginAttemptLimiter.reserve(loginRequest.getUsername(), remoteIp);
+        long retryAfter = loginAttemptLimiter.reserveIp(remoteIp);
         if (retryAfter > 0) {
             return Response.status(429)
                     .header("Retry-After", Long.toString(retryAfter))
@@ -83,13 +76,11 @@ public class AuthController {
                     .build();
         }
         try {
-            Map<String, Object> result = authWsService.login(loginRequest);
+            Map<String, Object> result = authWsService.login(loginRequest, remoteIp);
             return Response.ok(result).build();
         } catch (Exception e) {
             LOG.log(Level.WARNING, "Login failed: {0}", e.getMessage());
-            return Response.status(Response.Status.UNAUTHORIZED)
-                    .entity(Map.of("error", e.getMessage()))
-                    .build();
+            return failureResponse(e);
         }
     }
 
@@ -97,20 +88,24 @@ public class AuthController {
     @Path("/register")
     @PermitAll
     @RunOnVirtualThread
-    @Transactional
+    @Transactional(Transactional.TxType.NOT_SUPPORTED)
     public Response registerUser(RegisterRequest registerRequest) {
         try {
             String res = authWsService.registerUser(registerRequest);
             return Response.status(Response.Status.CREATED)
                     .entity(Map.of("status", res))
                     .build();
+        } catch (finalassignmentbackend.reliability.IdempotencyReplayException e) {
+            return Response.status(208).build();
+        } catch (finalassignmentbackend.reliability.LedgerDependencyException e) {
+            return Response.status(503).build();
         } catch (IllegalArgumentException e) {
             return Response.status(Response.Status.BAD_REQUEST)
                     .entity(Map.of("error", e.getMessage()))
                     .build();
         } catch (Exception e) {
             LOG.log(Level.WARNING, "Register failed: {0}", e.getMessage());
-            return Response.status(Response.Status.CONFLICT)
+            return Response.status(finalassignmentbackend.reliability.WriteFailureStatus.of(e))
                     .entity(Map.of("error", e.getMessage()))
                     .build();
         }
@@ -137,21 +132,12 @@ public class AuthController {
     @PermitAll
     @RunOnVirtualThread
     public Response refresh(RefreshRequest request) {
-        if (!tokenBlacklistService.redisReachable()) {
-            if (metrics != null) {
-                metrics.dependencyTimeout();
-            }
-            return Response.status(Response.Status.SERVICE_UNAVAILABLE).header("Retry-After", "1")
-                    .entity(Map.of("errorCode", "DEPENDENCY_TIMEOUT")).build();
-        }
         try {
             TokenResponse token = authWsService.refresh(request);
             return Response.ok(token).build();
         } catch (Exception e) {
             LOG.log(Level.WARNING, "Refresh failed: {0}", e.getMessage());
-            return Response.status(Response.Status.UNAUTHORIZED)
-                    .entity(Map.of("error", e.getMessage()))
-                    .build();
+            return failureResponse(e);
         }
     }
 
@@ -169,9 +155,7 @@ public class AuthController {
             return Response.ok(Map.of("status", "LOGGED_OUT")).build();
         } catch (Exception e) {
             LOG.log(Level.WARNING, "Logout failed: {0}", e.getMessage());
-            return Response.status(Response.Status.UNAUTHORIZED)
-                    .entity(Map.of("error", e.getMessage()))
-                    .build();
+            return failureResponse(e);
         }
     }
 
@@ -192,5 +176,20 @@ public class AuthController {
                     .entity(Map.of("error", e.getMessage()))
                     .build();
         }
+    }
+
+    private Response failureResponse(Exception failure) {
+        if (failure instanceof IllegalArgumentException) {
+            return Response.status(Response.Status.BAD_REQUEST).entity(Map.of("error", failure.getMessage())).build();
+        }
+        if (failure instanceof finalassignmentbackend.service.auth.LoginRateLimitedException limit) {
+            return Response.status(429).header("Retry-After", Long.toString(limit.retryAfterSeconds()))
+                    .entity(Map.of("success", false, "errorCode", "LOGIN_RATE_LIMITED", "retryAfterSeconds", limit.retryAfterSeconds())).build();
+        }
+        if (failure instanceof io.quarkus.security.AuthenticationFailedException) {
+            return Response.status(401).entity(Map.of("error", "Invalid credentials or inactive account")).build();
+        }
+        return Response.status(503).header("Retry-After", "1")
+                .entity(Map.of("errorCode", "AUTH_DEPENDENCY_UNAVAILABLE", "error", "Authentication service unavailable")).build();
     }
 }

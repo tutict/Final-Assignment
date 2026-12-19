@@ -164,7 +164,7 @@ if ([string]::IsNullOrWhiteSpace($env:SPRING_DATASOURCE_USERNAME) -and -not [str
 if ([string]::IsNullOrWhiteSpace($env:SPRING_DATASOURCE_PASSWORD) -and -not [string]::IsNullOrWhiteSpace($env:DB_PASSWORD)) { $env:SPRING_DATASOURCE_PASSWORD = $env:DB_PASSWORD }
 Set-DefaultEnv "SPRING_DATASOURCE_URL" "jdbc:mysql://localhost:3306/traffic" | Out-Null
 Set-DefaultEnv "SPRING_DATASOURCE_USERNAME" "root" | Out-Null
-Set-DefaultEnv "SPRING_DATASOURCE_PASSWORD" "root" | Out-Null
+& (Join-Path $ScriptDir 'use-local-mysql.ps1')
 Set-DefaultEnv "SPRING_DATASOURCE_DRIVER_CLASS_NAME" "com.mysql.cj.jdbc.Driver" | Out-Null
 Set-DefaultEnv "SPRING_DATA_REDIS_HOST" "localhost" | Out-Null
 Set-DefaultEnv "SPRING_DATA_REDIS_PORT" "6379" | Out-Null
@@ -1320,7 +1320,9 @@ function New-QuarkusRunner {
         [Environment]::SetEnvironmentVariable("JWT_SECRET_KEY", $JwtSecret, "Process")
     }
     $DbUser = Get-EnvValue "SPRING_DATASOURCE_USERNAME" "root"
-    $DbPassword = Get-EnvValue "SPRING_DATASOURCE_PASSWORD" "root"
+    $DbPassword = Get-EnvValue "SPRING_DATASOURCE_PASSWORD"
+    if ([string]::IsNullOrWhiteSpace($DbPassword)) { Fail 'MySQL password is required; set DB_PASSWORD or load scripts/use-local-mysql.ps1.' }
+    Set-DefaultEnv "QUARKUS_DATASOURCE_PASSWORD" $DbPassword | Out-Null
     # ML-DSA / ML-KEM PQC 密钥本地开发可留空：应用在空值时生成临时密钥。
     # 在 runner .bat 里用单个空格占位（非空、但 isBlank 为真），让 Quarkus 配置
     # 校验视为"存在"，而应用的 isPresent() 返回 false 从而回退到临时密钥，
@@ -1352,7 +1354,7 @@ function New-QuarkusRunner {
         "rem JWT_SECRET_KEY is inherited from the parent process",
         "set `"QUARKUS_DATASOURCE_JDBC_URL=jdbc:mysql://localhost:3306/traffic?useSSL=false&serverTimezone=UTC&allowPublicKeyRetrieval=true`"",
         "set `"QUARKUS_DATASOURCE_USERNAME=$DbUser`"",
-        "set `"QUARKUS_DATASOURCE_PASSWORD=$DbPassword`"",
+        "rem QUARKUS_DATASOURCE_PASSWORD is inherited from the parent process",
         "set QUARKUS_REDIS_HOSTS=redis://localhost:6379",
         "set KAFKA_BOOTSTRAP_SERVERS=$env:KAFKA_BOOTSTRAP_SERVERS",
         "set QUARKUS_KAFKA_BOOTSTRAP_SERVERS=$env:QUARKUS_KAFKA_BOOTSTRAP_SERVERS",

@@ -44,14 +44,17 @@ public class MySqlRagCandidateStore {
     ) {
     }
 
+    @jakarta.transaction.Transactional
     public List<Candidate> resolve(List<RagSearchHit> hits, RagAccessContext context) {
         if (hits == null || hits.isEmpty()) {
             return List.of();
         }
         Map<String, Double> scores = new LinkedHashMap<>();
+        Map<String, RagSearchHit> identities = new LinkedHashMap<>();
         for (RagSearchHit hit : hits) {
             if (hit.chunkId() != null && !hit.chunkId().isBlank()) {
                 scores.putIfAbsent(hit.chunkId(), hit.finalScore());
+                identities.putIfAbsent(hit.chunkId(), hit);
             }
         }
         if (scores.isEmpty()) {
@@ -74,7 +77,7 @@ public class MySqlRagCandidateStore {
         Map<String, RagDocument> documents = new LinkedHashMap<>();
         if (!documentIds.isEmpty()) {
             List<RagDocument> loaded = documentMapper.selectList(
-                    new QueryWrapper<RagDocument>().in("id", documentIds)
+                    new QueryWrapper<RagDocument>().in("id", documentIds).orderByAsc("id").last("FOR SHARE")
             );
             if (loaded != null) {
                 for (RagDocument document : loaded) {
@@ -82,12 +85,19 @@ public class MySqlRagCandidateStore {
                 }
             }
         }
+        chunkById.clear();
+        for(RagChunk current:chunkMapper.selectList(new QueryWrapper<RagChunk>().in("id",scores.keySet()).orderByAsc("id").last("FOR SHARE")))
+            chunkById.put(current.getId(),current);
         List<Candidate> candidates = new ArrayList<>();
         for (Map.Entry<String, Double> entry : scores.entrySet()) {
             RagChunk chunk = chunkById.get(entry.getKey());
             if (chunk == null || !RagEmbeddingStatus.CHUNK_EMBEDDED.equals(chunk.getStatus())) {
                 continue;
             }
+            RagSearchHit hit=identities.get(entry.getKey());
+            if(hit.processingGeneration()<=0||chunk.getProcessingGeneration()==null
+                    ||chunk.getProcessingGeneration()!=hit.processingGeneration()
+                    ||!java.util.Objects.equals(chunk.getDocumentId(),hit.documentId()))continue;
             RagDocument document = documents.get(chunk.getDocumentId());
             if (document == null || !"READY".equals(document.getStatus())) {
                 continue;

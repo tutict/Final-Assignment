@@ -25,6 +25,8 @@ import jakarta.annotation.security.RolesAllowed;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -49,17 +51,20 @@ public class WorkflowController {
     private final PaymentRecordService paymentRecordService;
     private final AppealRecordService appealRecordService;
     private final LedgerHistoryReserve ledgerHistoryReserve;
+    private final TransactionTemplate transaction;
 
     public WorkflowController(StateMachineService stateMachineService,
                               OffenseRecordService offenseRecordService,
                               PaymentRecordService paymentRecordService,
                               AppealRecordService appealRecordService,
-                              LedgerHistoryReserve ledgerHistoryReserve) {
+                              LedgerHistoryReserve ledgerHistoryReserve,
+                              PlatformTransactionManager transactionManager) {
         this.stateMachineService = stateMachineService;
         this.offenseRecordService = offenseRecordService;
         this.paymentRecordService = paymentRecordService;
         this.appealRecordService = appealRecordService;
         this.ledgerHistoryReserve = ledgerHistoryReserve;
+        this.transaction = new TransactionTemplate(transactionManager);
     }
 
     @PostMapping("/offenses/{offenseId}/events/{event}")
@@ -86,6 +91,14 @@ public class WorkflowController {
                                                  @PathVariable PaymentEvent event,
                                                  @RequestHeader(value = "Idempotency-Key", required = true)
                                                  String idempotencyKey) {
+        try {
+            return transaction.execute(status -> paymentEventInTransaction(paymentId, event, idempotencyKey));
+        } catch (PaymentOptimisticLockException ex) {
+            return workflowConflict();
+        }
+    }
+
+    private ResponseEntity<?> paymentEventInTransaction(Long paymentId, PaymentEvent event, String idempotencyKey) {
         PaymentRecord record = paymentRecordService.findById(paymentId);
         if (record == null) {
             return ResponseEntity.notFound().build();
@@ -100,17 +113,9 @@ public class WorkflowController {
             ledgerHistoryReserve.markFailed(idempotencyKey, "workflow transition rejected");
             return workflowConflict();
         }
-        try {
-            PaymentRecord updated = paymentRecordService.updatePaymentStatus(paymentId, newState);
-            ledgerHistoryReserve.markSuccess(idempotencyKey, paymentId);
-            return ResponseEntity.ok(updated);
-        } catch (PaymentOptimisticLockException ex) {
-            ledgerHistoryReserve.markFailed(idempotencyKey, ex.getMessage());
-            return workflowConflict();
-        } catch (RuntimeException ex) {
-            ledgerHistoryReserve.markFailed(idempotencyKey, ex.getMessage());
-            throw ex;
-        }
+        PaymentRecord updated = paymentRecordService.updatePaymentStatus(paymentId, newState);
+        ledgerHistoryReserve.markSuccess(idempotencyKey, paymentId);
+        return ResponseEntity.ok(updated);
     }
 
     @PostMapping("/appeals/{appealId}/events/{event}")
@@ -121,13 +126,22 @@ public class WorkflowController {
                                                 String idempotencyKey,
                                                 @Valid @RequestBody(required = false)
                                                 WorkflowAppealEventRequest payload) {
+        return transaction.execute(status -> appealEventInTransaction(appealId, event, idempotencyKey, payload));
+    }
+
+    private ResponseEntity<?> appealEventInTransaction(Long appealId, AppealProcessEvent event,
+                                                       String idempotencyKey, WorkflowAppealEventRequest payload) {
         AppealRecord record = appealRecordService.getAppealById(appealId);
         if (record == null) {
             return ResponseEntity.notFound().build();
         }
         String eventName = event.name();
+        String reason = payload == null ? null : payload.getReason();
+        String eventFingerprint = reason == null ? eventName
+                : eventName + "|reason:" + LedgerBodyFingerprint.sha256(reason);
         reserveWorkflow(idempotencyKey, "APPEAL_STATUS",
-                "/api/workflow/appeals/" + appealId + "/events/" + eventName, appealId, eventName);
+                "/api/workflow/appeals/" + appealId + "/events/" + eventName, appealId,
+                eventFingerprint);
         AppealProcessState currentState = resolveAppealState(record.getProcessStatus());
         AppealProcessState newState = stateMachineService.processAppealState(appealId, currentState, event);
         if (newState == currentState) {
@@ -135,17 +149,10 @@ public class WorkflowController {
             ledgerHistoryReserve.markFailed(idempotencyKey, "workflow transition rejected");
             return workflowConflict();
         }
-        try {
-            AppealRecord updated = appealRecordService.updateProcessStatus(
-                    appealId,
-                    newState,
-                    payload == null ? null : payload.getReason());
-            ledgerHistoryReserve.markSuccess(idempotencyKey, appealId);
-            return ResponseEntity.ok(updated);
-        } catch (RuntimeException ex) {
-            ledgerHistoryReserve.markFailed(idempotencyKey, ex.getMessage());
-            throw ex;
-        }
+        AppealRecord updated = appealRecordService.updateProcessStatus(
+                appealId, newState, reason);
+        ledgerHistoryReserve.markSuccess(idempotencyKey, appealId);
+        return ResponseEntity.ok(updated);
     }
 
     private void reserveWorkflow(String idempotencyKey, String businessType, String url, Long businessId, String eventName) {

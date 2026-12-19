@@ -1,14 +1,8 @@
 package finalassignmentbackend.service.offense;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
-import finalassignmentbackend.config.websocket.WsAction;
 import finalassignmentbackend.entity.DeductionRecord;
-import finalassignmentbackend.entity.SysRequestHistory;
 import finalassignmentbackend.mapper.DeductionRecordMapper;
-import finalassignmentbackend.mapper.SysRequestHistoryMapper;
-import finalassignmentbackend.reliability.HistoryReserve;
-import io.quarkus.cache.CacheInvalidate;
-import io.quarkus.cache.CacheResult;
 import io.quarkus.runtime.annotations.RegisterForReflection;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
@@ -17,7 +11,6 @@ import jakarta.transaction.Transactional;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeParseException;
 import java.util.List;
-import java.util.Objects;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -30,24 +23,8 @@ public class DeductionRecordService {
     @Inject
     DeductionRecordMapper deductionRecordMapper;
 
-    @Inject
-    SysRequestHistoryMapper sysRequestHistoryMapper;
-
     @Transactional
-    @CacheInvalidate(cacheName = "deductionRecordCache")
-    @WsAction(service = "DeductionRecordService", action = "checkAndInsertIdempotency", roles = {"SUPER_ADMIN", "ADMIN", "TRAFFIC_POLICE"})
-    public void checkAndInsertIdempotency(String idempotencyKey, DeductionRecord record, String action) {
-        Objects.requireNonNull(record, "Deduction record must not be null");
-        if (isBlank(idempotencyKey)) {
-            throw new IllegalArgumentException("Idempotency key must not be blank");
-        }
-        HistoryReserve.reserve(sysRequestHistoryMapper, idempotencyKey, "DEDUCTION_" + action.toUpperCase(),
-                HistoryReserve.sha256(record.getOffenseId() + "|" + record.getDriverId() + "|"
-                        + record.getDeductedPoints() + "|" + record.getStatus()));
-    }
 
-    @Transactional
-    @CacheInvalidate(cacheName = "deductionRecordCache")
     public DeductionRecord createDeductionRecord(DeductionRecord record) {
         validateRecord(record);
         deductionRecordMapper.insert(record);
@@ -55,7 +32,7 @@ public class DeductionRecordService {
     }
 
     @Transactional
-    @CacheInvalidate(cacheName = "deductionRecordCache")
+
     public DeductionRecord updateDeductionRecord(DeductionRecord record) {
         validateRecordId(record);
         int rows = deductionRecordMapper.updateById(record);
@@ -66,7 +43,7 @@ public class DeductionRecordService {
     }
 
     @Transactional
-    @CacheInvalidate(cacheName = "deductionRecordCache")
+
     public void deleteDeductionRecord(Long deductionId) {
         validateRecordId(deductionId);
         int rows = deductionRecordMapper.deleteById(deductionId);
@@ -75,7 +52,6 @@ public class DeductionRecordService {
         }
     }
 
-    @CacheResult(cacheName = "deductionRecordCache")
     public DeductionRecord findById(Long deductionId) {
         validateRecordId(deductionId);
         return deductionRecordMapper.selectById(deductionId);
@@ -153,46 +129,6 @@ public class DeductionRecordService {
         return fetchFromDatabase(wrapper, page, size);
     }
 
-    public boolean shouldSkipProcessing(String idempotencyKey) {
-        SysRequestHistory history = sysRequestHistoryMapper.selectByIdempotencyKey(idempotencyKey);
-        return history != null
-                && "SUCCESS".equalsIgnoreCase(history.getBusinessStatus())
-                && "DONE".equalsIgnoreCase(history.getRequestParams());
-    }
-
-    public void markHistorySuccess(String idempotencyKey, Long deductionId) {
-        SysRequestHistory history = sysRequestHistoryMapper.selectByIdempotencyKey(idempotencyKey);
-        if (history == null) {
-            log.log(Level.WARNING, "Cannot mark success for missing idempotency key {0}", idempotencyKey);
-            return;
-        }
-        history.setBusinessStatus("SUCCESS");
-        history.setBusinessId(deductionId);
-        history.setUpdatedAt(LocalDateTime.now());
-        sysRequestHistoryMapper.updateById(history);
-    }
-
-    public void markHistoryFailure(String idempotencyKey, String reason) {
-        SysRequestHistory history = sysRequestHistoryMapper.selectByIdempotencyKey(idempotencyKey);
-        if (history == null) {
-            log.log(Level.WARNING, "Cannot mark failure for missing idempotency key {0}", idempotencyKey);
-            return;
-        }
-        history.setBusinessStatus("FAILED");
-        history.setRequestParams(truncate(reason));
-        history.setUpdatedAt(LocalDateTime.now());
-        sysRequestHistoryMapper.updateById(history);
-    }
-
-    private SysRequestHistory buildHistory(String key) {
-        SysRequestHistory history = new SysRequestHistory();
-        history.setIdempotencyKey(key);
-        history.setBusinessStatus("PROCESSING");
-        history.setCreatedAt(LocalDateTime.now());
-        history.setUpdatedAt(LocalDateTime.now());
-        return history;
-    }
-
     private List<DeductionRecord> fetchFromDatabase(QueryWrapper<DeductionRecord> wrapper, int page, int size) {
         Page<DeductionRecord> mpPage = new Page<>(Math.max(page, 1), Math.max(size, 1));
         deductionRecordMapper.selectPage(mpPage, wrapper);
@@ -251,10 +187,4 @@ public class DeductionRecordService {
         return value == null || value.trim().isEmpty();
     }
 
-    private String truncate(String value) {
-        if (value == null) {
-            return null;
-        }
-        return value.length() <= 500 ? value : value.substring(0, 500);
-    }
 }
