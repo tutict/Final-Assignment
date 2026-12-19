@@ -22,16 +22,22 @@ jobs:
   spring-backend:
     name: Spring Boot (backend)
     runs-on: ubuntu-latest
+    env:
+      TEST_DB_URL: jdbc:mysql://127.0.0.1:3306/traffic_test?createDatabaseIfNotExist=true&useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&useSSL=false
+      TEST_DB_USERNAME: root
+      TEST_DB_PASSWORD: ${{ secrets.CI_MYSQL_TEST_PASSWORD }}
+      DB_PASSWORD: ${{ secrets.CI_MYSQL_TEST_PASSWORD }}
+      SPRING_DATASOURCE_PASSWORD: ${{ secrets.CI_MYSQL_TEST_PASSWORD }}
     services:
       mysql:
         image: mysql:8.0
         env:
-          MYSQL_ROOT_PASSWORD: root
+          MYSQL_ROOT_PASSWORD: ${{ secrets.CI_MYSQL_TEST_PASSWORD }}
           MYSQL_DATABASE: traffic_test
         ports:
           - 3306:3306
         options: >-
-          --health-cmd="mysqladmin ping -h localhost -uroot -proot"
+          --health-cmd="mysqladmin ping -h localhost --silent"
           --health-interval=10s
           --health-timeout=5s
           --health-retries=10
