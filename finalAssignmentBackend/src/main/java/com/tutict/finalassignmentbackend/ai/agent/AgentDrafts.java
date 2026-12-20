@@ -44,7 +44,8 @@ public final class AgentDrafts {
         Map<String, Object> properties = new LinkedHashMap<>();
         properties.put("query", Map.of("type", "string", "description", "可选过滤关键字"));
         properties.put("id", Map.of("type", "integer", "description", "可选业务 ID"));
-        properties.put("page", Map.of("type", "integer"));
+        properties.put("page", Map.of("type", "integer", "minimum", 1, "default", 1,
+                "description", "页码从 1 开始"));
         properties.put("size", Map.of("type", "integer"));
         Map<String, Object> schema = new LinkedHashMap<>();
         schema.put("type", "object");

@@ -1,15 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../auth/AuthContext';
-import { ROLES } from '../../constants/roles';
 import { homePathForRole } from '../../config/navigation';
 import LocalCaptcha from '../../components/LocalCaptcha';
 import Modal from '../../components/Modal';
-import { updateCurrentPassword } from '../../api/profile';
-import { getAccessToken } from '../../auth/tokens';
-import { getErrorMessage } from '../../utils/errorMessages';
 
-type LoginMode = 'login' | 'register' | 'recover';
+type LoginMode = 'login' | 'register';
 
 interface LoginForm {
   username: string;
@@ -28,23 +24,13 @@ export default function LoginPage() {
     confirmPassword: '',
   });
   const [error, setError] = useState('');
-  const [success, setSuccess] = useState('');
-  // 本地验证码弹窗（对齐 Flutter LocalCaptchaMain，仅注册/重置时弹出）
+  // 注册前的本地验证码弹窗。
   const [captchaOpen, setCaptchaOpen] = useState(false);
   const [captchaVerified, setCaptchaVerified] = useState(false);
   const location = useLocation();
   const navigate = useNavigate();
 
-  // 重置密码流程（对齐 Flutter _recoverPassword）：验证码通过后弹出新密码对话框
-  const [resetOpen, setResetOpen] = useState(false);
-  const [resetNewPassword, setResetNewPassword] = useState('');
-  const [resetSaving, setResetSaving] = useState(false);
-
-  useEffect(() => {
-    if (!success) return;
-    const timer = window.setTimeout(() => setSuccess(''), 3000);
-    return () => window.clearTimeout(timer);
-  }, [success]);
+  const [recoveryHelpOpen, setRecoveryHelpOpen] = useState(false);
 
   if (isAuthenticated) {
     return <Navigate to={homePathForRole(userRole)} replace />;
@@ -102,22 +88,6 @@ export default function LoginPage() {
       setCaptchaVerified(false);
     }
 
-    if (mode === 'recover') {
-      // 重置密码是已鉴权流程（复用当前会话 JWT）。对齐 Flutter：未登录直接提示。
-      if (!getAccessToken()) {
-        setError('重置密码需要先登录。如忘记密码，请联系管理员重置。');
-        return;
-      }
-      if (!captchaVerified) {
-        setCaptchaOpen(true);
-        return;
-      }
-      // 验证码通过后弹出设置新密码对话框
-      setResetNewPassword('');
-      setResetOpen(true);
-      return;
-    }
-
     if (!form.password) {
       setError('请输入密码');
       return;
@@ -143,38 +113,7 @@ export default function LoginPage() {
     }
   };
 
-  const handleResetPassword = async () => {
-    if (!resetNewPassword) {
-      setError('请输入新密码');
-      return;
-    }
-    if (resetNewPassword.length < MIN_PASSWORD_LENGTH) {
-      setError('密码长度至少 5 位');
-      return;
-    }
-    setResetSaving(true);
-    try {
-      await updateCurrentPassword(resetNewPassword);
-      setResetOpen(false);
-      setCaptchaVerified(false);
-      setResetNewPassword('');
-      setError('');
-      setMode('login');
-      setForm((prev) => ({ ...prev, password: '', confirmPassword: '' }));
-      setSuccess('密码已重置，请使用新密码登录');
-    } catch (e) {
-      setError(getErrorMessage(e));
-    } finally {
-      setResetSaving(false);
-    }
-  };
-
-  const isRecover = mode === 'recover';
-  const submitLabel = isRecover
-    ? '重置密码'
-    : mode === 'login'
-      ? '登录'
-      : '注册并登录';
+  const submitLabel = mode === 'login' ? '登录' : '注册并登录';
 
   return (
     <div className="login-page">
@@ -213,18 +152,16 @@ export default function LoginPage() {
               autoComplete="username"
             />
           </label>
-          {isRecover ? null : (
-            <label>
-              密码
-              <input
-                type="password"
-                value={form.password}
-                onChange={(event) => handleChange('password', event.target.value)}
-                placeholder="请输入密码"
-                autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
-              />
-            </label>
-          )}
+          <label>
+            密码
+            <input
+              type="password"
+              value={form.password}
+              onChange={(event) => handleChange('password', event.target.value)}
+              placeholder="请输入密码"
+              autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
+            />
+          </label>
           {mode === 'register' ? (
             <label>
               确认密码
@@ -238,61 +175,35 @@ export default function LoginPage() {
             </label>
           ) : null}
           {error ? <div className="form-error" role="alert">{error}</div> : null}
-          {success ? <div className="form-success" role="status">{success}</div> : null}
-          <button type="submit" className="primary" disabled={loading || resetSaving}>
-            {loading || resetSaving ? '处理中...' : submitLabel}
+          <button type="submit" className="primary" disabled={loading}>
+            {loading ? '处理中...' : submitLabel}
           </button>
         </form>
         <div className="login-links">
-          {isRecover ? (
-            <button type="button" className="link-button" onClick={() => switchMode('login')}>
-              返回登录
-            </button>
-          ) : (
-            <button type="button" className="link-button" onClick={() => switchMode('recover')}>
-              忘记密码
-            </button>
-          )}
+          <button type="button" className="link-button" onClick={() => setRecoveryHelpOpen(true)}>
+            忘记密码
+          </button>
         </div>
       </div>
       <LocalCaptcha isOpen={captchaOpen} onClose={handleCaptchaClose} />
       <Modal
-        isOpen={resetOpen}
-        title="重置密码"
-        onClose={() => setResetOpen(false)}
+        isOpen={recoveryHelpOpen}
+        title="忘记密码"
+        onClose={() => setRecoveryHelpOpen(false)}
         footerActions={
           <div className="modal-actions">
             <button
               type="button"
-              className="ghost"
-              onClick={() => setResetOpen(false)}
-              disabled={resetSaving}
-            >
-              取消
-            </button>
-            <button
-              type="button"
               className="primary"
-              onClick={handleResetPassword}
-              disabled={resetSaving}
+              onClick={() => setRecoveryHelpOpen(false)}
             >
-              {resetSaving ? '保存中...' : '确定'}
+              返回登录
             </button>
           </div>
         }
       >
-        <div className="form-grid">
-          <label className="form-field full">
-            <span>新密码</span>
-            <input
-              type="password"
-              value={resetNewPassword}
-              autoFocus
-              onChange={(event) => setResetNewPassword(event.target.value)}
-              placeholder="至少 5 位"
-            />
-          </label>
-        </div>
+        <p>请联系系统管理员申请重置密码，并提供你的用户名，由管理员核实身份后处理。</p>
+        <p>重置完成后返回此页面，使用管理员提供的新密码登录。已能登录的用户可在个人资料中修改密码。</p>
       </Modal>
     </div>
   );

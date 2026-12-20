@@ -18,7 +18,7 @@ import {
   FiSearch,
   FiBookOpen,
 } from 'react-icons/fi';
-import { ROLES, type RoleCode } from '../constants/roles';
+import { ROLES, primaryRoleForRoles, type RoleCode } from '../constants/roles';
 
 export interface NavItem {
   label: string;
@@ -124,37 +124,43 @@ export const shellNav: NavGroup[] = [
 ];
 
 export function normalizeRole(role: string | null | undefined): string {
-  return (role || ROLES.USER).replace(/^ROLE_/, '');
+  return (role || ROLES.USER).trim().toUpperCase().replace(/^ROLE_/, '');
 }
 
-export function navForRole(role: string | null | undefined): NavGroup[] {
-  const current = normalizeRole(role);
+type RoleInput = string | readonly string[] | null | undefined;
+
+function rolesForNavigation(role: RoleInput): string[] {
+  return typeof role === 'string' || role == null ? [normalizeRole(role)] : role.map(normalizeRole);
+}
+
+export function navForRole(role: RoleInput): NavGroup[] {
+  const current = rolesForNavigation(role);
   return shellNav
     .map((group) => ({
       ...group,
-      items: group.items.filter((item) => item.roles.includes(current as RoleCode)),
+      items: group.items.filter((item) => item.roles.some((allowed) => current.includes(allowed))),
     }))
     .filter((group) => group.items.length > 0);
 }
 
-export function flatNavForRole(role: string | null | undefined): NavItem[] {
+export function flatNavForRole(role: RoleInput): NavItem[] {
   return navForRole(role).flatMap((group) => group.items);
 }
 
-export function homePathForRole(role: string | null | undefined): string {
-  const current = normalizeRole(role);
+export function homePathForRole(role: RoleInput): string {
+  const current = primaryRoleForRoles(rolesForNavigation(role));
   if (current === ROLES.ADMIN || current === ROLES.SUPER_ADMIN || current === ROLES.APPEAL_REVIEWER) {
     return '/dashboard';
   }
   return '/userDashboard';
 }
 
-export function workspacePathForRole(role: string | null | undefined, saved: string | null | undefined): string {
+export function workspacePathForRole(role: RoleInput, saved: string | null | undefined): string {
   const home = homePathForRole(role);
   if (!saved) return home;
   const path = saved.split('?')[0];
   if (!path || path === '/' || path === '/login' || path === '/admin/aiChat') return home;
-  const current = normalizeRole(role);
+  const current = primaryRoleForRoles(rolesForNavigation(role));
   const allowed = flatNavForRole(role).some((item) => path === item.path || path.startsWith(`${item.path}/`));
   const progressDetail = path.startsWith('/progressDetailPage');
   const scan = path.startsWith('/mainScan') && (current === ROLES.USER || current === ROLES.ADMIN || current === ROLES.SUPER_ADMIN);
@@ -173,7 +179,7 @@ export function profilePathForRole(role: string | null | undefined): string {
   return normalizeRole(role) === ROLES.USER ? '/personalMain' : '/admin/managerPersonalPage';
 }
 
-export function titleForPath(pathname: string, role: string | null | undefined): string {
+export function titleForPath(pathname: string, role: RoleInput): string {
   const match = flatNavForRole(role).find((item) => pathname === item.path || pathname.startsWith(`${item.path}/`));
   if (match) return match.label;
   if (pathname.startsWith('/progressDetailPage')) return '进度详情';

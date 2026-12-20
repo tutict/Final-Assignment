@@ -44,7 +44,7 @@ class AgentQueryIsolationTest {
 
         assertThat(result.ok()).isTrue();
         assertThat(result.items()).extracting(item -> item.get("id")).containsExactly(11L);
-        verify(service).findByDriverId(100L, 0, 10);
+        verify(service).findByDriverId(100L, 1, 10);
     }
 
     @Test

@@ -95,8 +95,9 @@ public class DriverInformationService {
         log.log(Level.INFO, "Creating driver: {0}", driverInformation);
         sensitiveDataPersistenceService.prepare(driverInformation);
         driverInformationMapper.insert(driverInformation);
-        syncToIndexAfterCommit(driverInformation);
-        return driverInformation;
+        DriverInformation created = driverInformationMapper.selectById(driverInformation.getDriverId());
+        syncToIndexAfterCommit(created);
+        return created;
     }
 
     @Transactional
@@ -413,6 +414,14 @@ public class DriverInformationService {
     private void validateDriver(DriverInformation driverInformation) {
         if (driverInformation == null) {
             throw new IllegalArgumentException("Driver information cannot be null");
+        }
+        String gender = driverInformation.getGender();
+        if (gender != null && !Set.of("Male", "Female", "Other").contains(gender)) {
+            throw new IllegalArgumentException("性别取值无效，请选择男、女或其他（Male/Female/Other）");
+        }
+        String status = driverInformation.getStatus();
+        if (status != null && !Set.of("Active", "Suspended", "Revoked", "Expired").contains(status)) {
+            throw new IllegalArgumentException("驾驶证状态取值无效，请选择正常、暂扣、吊销或过期（Active/Suspended/Revoked/Expired）");
         }
     }
 

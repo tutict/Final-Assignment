@@ -93,12 +93,12 @@ function WorkspaceMemory() {
 function OpenAiOnMount() {
   const { openAgent } = useAgentWindow();
   const navigate = useNavigate();
-  const { userRole } = useAuth();
+  const { roles } = useAuth();
   useEffect(() => {
     openAgent();
     const saved = sessionStorage.getItem(WORKSPACE_KEY);
-    navigate(workspacePathForRole(userRole, saved), { replace: true });
-  }, [navigate, openAgent, userRole]);
+    navigate(workspacePathForRole(roles, saved), { replace: true });
+  }, [navigate, openAgent, roles]);
   return <div className="placeholder">正在打开 AI 助手，并留在当前工作台。</div>;
 }
 

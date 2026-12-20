@@ -25,6 +25,18 @@ function renderLogin() {
 }
 
 describe('LoginPage', () => {
+  it('provides administrator recovery instructions without a password-reset form', async () => {
+    mockUseAuth.mockReturnValue({ login: vi.fn(), register: vi.fn(), logout: vi.fn(), isAuthenticated: false, loading: false, roles: [], userRole: 'USER' } as unknown as ReturnType<typeof useAuth>);
+    const user = userEvent.setup();
+    renderLogin();
+    await user.click(screen.getByRole('button', { name: '忘记密码' }));
+    expect(screen.getByRole('dialog')).toHaveTextContent('请联系系统管理员申请重置密码');
+    expect(screen.queryByLabelText('新密码')).not.toBeInTheDocument();
+    expect(mockUseAuth().login).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: '返回登录' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.getByLabelText(/^密码/)).toBeInTheDocument();
+  });
   it('rejects an empty form with the username prompt', async () => {
     mockUseAuth.mockReturnValue({
       login: vi.fn(),

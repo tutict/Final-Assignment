@@ -39,7 +39,7 @@ export const entityConfigs: EntityConfigs = {
       // 后端字段：name | 来源：DriverInformation.name
       { name: 'idCardNumber', type: 'String' },
       // 后端字段：idCardNumber | 来源：DriverInformation.idCardNumber
-      { name: 'gender', type: 'String' },
+      { name: 'gender', type: 'select', label: '性别', options: ['Male', 'Female', 'Other'], validation: { enum: ['Male', 'Female', 'Other'] } },
       // 后端字段：gender | 来源：DriverInformation.gender
       { name: 'birthdate', type: 'DateTime', label: '出生日期', validation: { required: true, message: '请填写出生日期' } },
       // 后端字段：birthdate | 来源：DriverInformation.birthdate
@@ -68,7 +68,7 @@ export const entityConfigs: EntityConfigs = {
       // 后端字段：currentPoints | 来源：DriverInformation.currentPoints
       { name: 'totalDeductedPoints', type: 'int' },
       // 后端字段：totalDeductedPoints | 来源：DriverInformation.totalDeductedPoints
-      { name: 'status', type: 'String' },
+      { name: 'status', type: 'select', label: '驾驶证状态', options: ['Active', 'Suspended', 'Revoked', 'Expired'], validation: { enum: ['Active', 'Suspended', 'Revoked', 'Expired'] } },
       // 后端字段：status | 枚举：Active / Suspended / Revoked / Expired
       // 驾驶证状态，区别于用户账号状态或车辆状态
       { name: 'createdAt', type: 'DateTime', readOnly: true },

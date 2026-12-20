@@ -17,13 +17,13 @@ interface HeaderProps {
 }
 
 export default function Header({ onOpenNav, showMenu, navExpanded = false }: HeaderProps) {
-  const { auth, logout, userRole } = useAuth();
+  const { auth, logout, userRole, roles } = useAuth();
   const { open, openAgent, close } = useAgentWindow();
   const { theme, toggleTheme } = useTheme();
   const location = useLocation();
   const userName = auth?.driverName || auth?.userName || '访客';
   const role = auth?.userRole || userRole || ROLES.USER;
-  const title = titleForPath(location.pathname, role);
+  const title = titleForPath(location.pathname, roles);
   const unread = useQuery({
     queryKey: ['progress', 'unread-count'],
     queryFn: listProgress,

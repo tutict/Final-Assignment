@@ -18,7 +18,8 @@ import {
   setAuthToken,
   setRefreshHook,
 } from '../api/client';
-import { ROLES, type RoleValue } from '../constants/roles';
+import { ROLES, primaryRoleForRoles } from '../constants/roles';
+import { getLoginErrorMessage } from '../utils/loginErrors';
 import {
   clearTokens,
   getRefreshToken,
@@ -57,10 +58,10 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 function parseRoles(raw: unknown): string[] {
   if (!raw) return [];
   if (Array.isArray(raw)) {
-    return raw.map((role) => String(role).toUpperCase());
+    return raw.map((role) => String(role).trim().toUpperCase()).filter(Boolean);
   }
   if (typeof raw === 'string') {
-    return raw.split(',').map((role) => role.trim().toUpperCase());
+    return raw.split(',').map((role) => role.trim().toUpperCase()).filter(Boolean);
   }
   return [];
 }
@@ -83,11 +84,11 @@ function readableName(value: unknown): string {
 function loadStoredAuth(): AuthState | null {
   const token = localStorage.getItem('authToken');
   if (!token) return null;
-  const roles = extractRoles(token).map((role) => role.replace('ROLE_', ''));
+  const roles = extractRoles(token).map((role) => role.replace(/^ROLE_/, ''));
   return {
     token,
     roles,
-    userRole: localStorage.getItem('userRole') || roles[0] || ROLES.USER,
+    userRole: primaryRoleForRoles(roles),
     userName: localStorage.getItem('userName') || '',
     userEmail: localStorage.getItem('userEmail') || '',
     driverName: localStorage.getItem('driverName') || '',
@@ -140,14 +141,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(
     () =>
       onAccessTokenRefreshed((nextToken) => {
-        const nextRoles = extractRoles(nextToken).map((role) => role.replace('ROLE_', ''));
+        const nextRoles = extractRoles(nextToken).map((role) => role.replace(/^ROLE_/, ''));
         setAuth((current) => {
           if (!current) return current;
           return {
             ...current,
             token: nextToken,
-            roles: nextRoles.length > 0 ? nextRoles : current.roles,
-            userRole: nextRoles[0] || current.userRole,
+            roles: nextRoles,
+            userRole: primaryRoleForRoles(nextRoles),
           };
         });
       }),
@@ -206,8 +207,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         throw new Error(result?.message || result?.error || '登录失败');
       }
       const roles = extractRoles(token);
-      const normalizedRoles = roles.map((role) => role.replace('ROLE_', ''));
-      const userRole = (normalizedRoles[0] as RoleValue) || ROLES.USER;
+      const normalizedRoles = roles.map((role) => role.replace(/^ROLE_/, ''));
+      const userRole = primaryRoleForRoles(normalizedRoles);
       const user = result?.user;
       const refreshToken = result?.refreshToken;
       setTokens(token, typeof refreshToken === 'string' ? refreshToken : null);
@@ -255,12 +256,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       });
       return { ok: true };
     } catch (error) {
-      const message =
-        (error as { response?: { data?: { error?: string } }; message?: string })?.response?.data
-          ?.error ||
-        (error as { message?: string })?.message ||
-        '登录失败';
-      return { ok: false, message };
+      return { ok: false, message: getLoginErrorMessage(error) };
     } finally {
       setLoading(false);
     }

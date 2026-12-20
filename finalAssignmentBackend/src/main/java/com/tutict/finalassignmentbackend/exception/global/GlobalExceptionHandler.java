@@ -21,6 +21,7 @@ import java.sql.SQLTransientConnectionException;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.CannotGetJdbcConnectionException;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
@@ -99,6 +100,14 @@ public class GlobalExceptionHandler {
     public ResponseEntity<ApiResponse<Void>> handleDataIntegrityViolationException(DataIntegrityViolationException ex) {
         logger.log(Level.WARNING, "Data integrity violation: {0}", ex.getMessage());
         String detail = ex.getMostSpecificCause() == null ? "" : String.valueOf(ex.getMostSpecificCause().getMessage());
+        String columnDetail = detail.startsWith("Data truncation: ")
+                ? detail.substring("Data truncation: ".length()) : detail;
+        if (!(ex instanceof DuplicateKeyException)
+                && (columnDetail.startsWith("Data truncated for column")
+                || columnDetail.startsWith("Data too long for column"))) {
+            return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+                    .body(ApiResponse.error("INVALID_ARGUMENT", "字段取值或长度无效，请检查输入"));
+        }
         if (detail.contains("fk_offense_type")) {
             return ResponseEntity.status(HttpStatus.BAD_REQUEST)
                     .body(ApiResponse.error("INVALID_ARGUMENT", "违法代码不存在，请先在违法类型字典中登记"));

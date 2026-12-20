@@ -215,12 +215,12 @@ interface SseBuffer {
 
 /** 从流式文本增量中切分 SSE 帧（支持跨 chunk 的帧拆分）。 */
 function appendSseChunk(
-  buffer: { leftover: string },
+  buffer: { leftover: string; frame: SseBuffer },
   chunk: string,
   onEvent: (rawData: string, eventName: string | undefined) => void
 ): void {
   buffer.leftover += chunk;
-  let frame: SseBuffer = { dataLines: [], eventName: undefined };
+  let frame = buffer.frame;
   let idx = buffer.leftover.indexOf("\n");
   while (idx !== -1) {
     const line = buffer.leftover.slice(0, idx).replace(/\r$/, "");
@@ -241,6 +241,7 @@ function appendSseChunk(
     }
     idx = buffer.leftover.indexOf("\n");
   }
+  buffer.frame = frame;
 }
 
 export function streamChat(
@@ -249,30 +250,27 @@ export function streamChat(
 ): ChatStreamSession {
   const cancelToken = createCancelToken();
   const apiBase = options.apiBase ?? DEFAULT_API_BASE;
-  let aborted = false;
+  let finished = false;
   let firstTokenReceived = false;
   const controller = new AbortController();
-  cancelToken.onCancel(() => {
-    if (aborted) return;
-    aborted = true;
-    try {
-      controller.abort();
-    } catch {
-      /* ignore */
-    }
-  });
+  const finish = (outcome: 'done' | 'error' | 'canceled', message?: string) => {
+    if (finished) return;
+    finished = true;
+    window.clearTimeout(overallTimer);
+    window.clearTimeout(firstTokenTimer);
+    controller.abort();
+    if (outcome === 'error') handlers.onError?.(message || 'AI 流式请求失败');
+    if (outcome === 'done') handlers.onDone?.();
+  };
+  cancelToken.onCancel(() => finish('canceled'));
 
   const overallTimer = window.setTimeout(() => {
-    if (!firstTokenReceived && !cancelToken.canceled) {
-      cancelToken.cancel();
-      handlers.onError?.("AI 服务响应超时，请稍后重试");
-    }
+    finish('error', 'AI 服务响应超时，请稍后重试');
   }, SSE_OVERALL_TIMEOUT_MS);
 
   const firstTokenTimer = window.setTimeout(() => {
-    if (!firstTokenReceived && !cancelToken.canceled) {
-      cancelToken.cancel();
-      handlers.onError?.("AI 服务返回了无效的流格式");
+    if (!firstTokenReceived) {
+      finish('error', 'AI 服务响应超时，请稍后重试');
     }
   }, FIRST_TOKEN_TIMEOUT_MS);
 
@@ -301,17 +299,12 @@ export function streamChat(
         signal: controller.signal,
       });
     } catch (error) {
-      window.clearTimeout(overallTimer);
-      window.clearTimeout(firstTokenTimer);
-      if (cancelToken.canceled) return;
-      handlers.onError?.((error as Error)?.message || "AI 流式请求失败");
+      finish('error', (error as Error)?.message || 'AI 流式请求失败');
       return;
     }
 
     if (!response.ok || !response.body) {
-      window.clearTimeout(overallTimer);
-      window.clearTimeout(firstTokenTimer);
-      if (cancelToken.canceled) return;
+      if (finished) return;
       let message = `AI 流式请求失败：${response.status}`;
       try {
         const text = await response.text();
@@ -321,20 +314,21 @@ export function streamChat(
       } catch {
         /* ignore */
       }
-      handlers.onError?.(message);
+      finish('error', message);
       return;
     }
 
     const reader = response.body.getReader();
     const decoder = new TextDecoder("utf-8");
-    const buffer = { leftover: "" };
+    const buffer = { leftover: "", frame: { dataLines: [], eventName: undefined } as SseBuffer };
     try {
       while (true) {
-        if (cancelToken.canceled) break;
+        if (finished) break;
         const { done, value } = await reader.read();
         if (done) break;
         const text = decoder.decode(value, { stream: true });
         appendSseChunk(buffer, text, (rawData, eventName) => {
+          if (finished) return;
           const event = parseEvent(rawData, eventName);
           if (!event) return;
           switch (event.type) {
@@ -363,27 +357,11 @@ export function streamChat(
               break;
             }
             case "done": {
-              window.clearTimeout(overallTimer);
-              window.clearTimeout(firstTokenTimer);
-              handlers.onDone?.();
-              aborted = true;
-              try {
-                controller.abort();
-              } catch {
-                /* ignore */
-              }
+              finish('done');
               break;
             }
             case "error": {
-              window.clearTimeout(overallTimer);
-              window.clearTimeout(firstTokenTimer);
-              handlers.onError?.(eventMessage(event));
-              aborted = true;
-              try {
-                controller.abort();
-              } catch {
-                /* ignore */
-              }
+              finish('error', eventMessage(event));
               break;
             }
             case "session":
@@ -396,13 +374,10 @@ export function streamChat(
         });
       }
     } catch (error) {
-      if (!cancelToken.canceled) {
-        handlers.onError?.((error as Error)?.message || "AI 流式读取失败");
-      }
+      finish('error', (error as Error)?.message || 'AI 流式读取失败');
     } finally {
-      window.clearTimeout(overallTimer);
-      window.clearTimeout(firstTokenTimer);
-      if (!aborted) handlers.onDone?.();
+      reader.releaseLock();
+      finish('done');
     }
   })();
 

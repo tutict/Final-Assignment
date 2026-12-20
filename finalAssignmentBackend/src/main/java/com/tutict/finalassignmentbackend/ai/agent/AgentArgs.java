@@ -34,7 +34,7 @@ public final class AgentArgs {
 
     public static int page(Map<String, Object> args) {
         Integer value = integer(args, "page");
-        return value == null || value < 0 ? 0 : value;
+        return value == null || value < 1 ? 1 : value;
     }
 
     public static int size(Map<String, Object> args, int fallback) {

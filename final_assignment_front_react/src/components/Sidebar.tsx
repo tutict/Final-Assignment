@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { NavLink } from 'react-router-dom';
 import clsx from 'clsx';
 import { useAuth } from '../auth/AuthContext';
@@ -12,8 +12,8 @@ interface SidebarProps {
 }
 
 export default function Sidebar({ collapsed, mobile, onNavigate }: SidebarProps) {
-  const { userRole } = useAuth();
-  const groups = navForRole(userRole);
+  const { userRole, roles } = useAuth();
+  const groups = useMemo(() => navForRole(roles), [roles]);
   const staff = [ROLES.ADMIN, ROLES.SUPER_ADMIN, ROLES.APPEAL_REVIEWER].includes(
     normalizeRole(userRole) as typeof ROLES.ADMIN
   );
@@ -29,7 +29,7 @@ export default function Sidebar({ collapsed, mobile, onNavigate }: SidebarProps)
       });
       return next;
     });
-  }, [userRole]);
+  }, [groups]);
 
   return (
     <aside className="sidebar" aria-label="主导航" id="primary-navigation">

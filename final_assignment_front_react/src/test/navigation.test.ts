@@ -1,7 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { homePathForRole, normalizeRole, titleForPath, workspacePathForRole } from '../config/navigation';
+import { homePathForRole, normalizeRole, navForRole, titleForPath, workspacePathForRole } from '../config/navigation';
 
 describe('role-based navigation', () => {
+  it.each([['ADMIN', 'SUPER_ADMIN'], ['SUPER_ADMIN', 'ADMIN']])('includes all granted menus independent of role order: %j', (...roles) => {
+    const nav = navForRole(roles).flatMap((group) => group.items);
+    expect(nav.map((item) => item.path)).toContain('/admin/userManagementPage');
+    expect(nav.map((item) => item.path)).toContain('/driverList');
+    expect(new Set(nav.map((item) => item.path)).size).toBe(nav.length);
+    expect(workspacePathForRole(roles, '/admin/userManagementPage')).toBe('/admin/userManagementPage');
+    expect(titleForPath('/admin/userManagementPage', roles)).toBe('账号');
+    expect(navForRole(['ADMIN']).some((group) => group.id === 'system')).toBe(false);
+    expect(navForRole(['USER']).some((group) => group.items.some((item) => item.path === '/admin/userManagementPage'))).toBe(false);
+  });
   it('normalizes Spring Security role prefixes', () => {
     expect(normalizeRole('ROLE_ADMIN')).toBe('ADMIN');
     expect(normalizeRole('USER')).toBe('USER');

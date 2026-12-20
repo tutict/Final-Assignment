@@ -9,6 +9,12 @@ export const ROLES = {
 
 export type RoleValue = (typeof ROLES)[keyof typeof ROLES];
 
+export function primaryRoleForRoles(roles: readonly string[]): RoleValue {
+  const normalized = roles.map((role) => role.trim().toUpperCase().replace(/^ROLE_/, ''));
+  return [ROLES.SUPER_ADMIN, ROLES.ADMIN, ROLES.APPEAL_REVIEWER, ROLES.USER]
+    .find((role) => normalized.includes(role)) || ROLES.USER;
+}
+
 export const ROLE_LABELS: Record<string, string> = {
   USER: '普通用户',
   ADMIN: '管理员',

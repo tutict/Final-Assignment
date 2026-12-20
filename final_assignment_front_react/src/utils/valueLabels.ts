@@ -1,4 +1,9 @@
 const FIELD_VALUE_LABELS: Record<string, Record<string, string>> = {
+  gender: {
+    Male: '男',
+    Female: '女',
+    Other: '其他',
+  },
   vehicleType: {
     SmallCar: "小型汽车",
     LargeCar: "大型汽车",
