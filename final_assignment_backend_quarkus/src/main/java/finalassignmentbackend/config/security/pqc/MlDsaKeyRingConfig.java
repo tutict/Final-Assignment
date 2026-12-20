@@ -25,6 +25,9 @@ public class MlDsaKeyRingConfig {
     @Inject
     Config config;
 
+    @ConfigProperty(name = "jwt.pqc.require-persistent-keys", defaultValue = "false")
+    boolean requirePersistentKeys;
+
     @ConfigProperty(name = "jwt.ml-dsa.private-key", defaultValue = "")
     String legacyPrivateKeyPem;
 
@@ -35,7 +38,9 @@ public class MlDsaKeyRingConfig {
     @ApplicationScoped
     MlDsaKeyRing mlDsaKeyRing() {
         MlDsaKeyRingProperties props = loadProperties();
-        return MlDsaKeyRing.from(props, legacyPrivateKeyPem, legacyPublicKeyPem);
+        String algorithm = config.getOptionalValue("jwt.algorithm", String.class).orElse("HS256");
+        return MlDsaKeyRing.from(props, legacyPrivateKeyPem, legacyPublicKeyPem,
+                requirePersistentKeys && "ML-DSA-65".equalsIgnoreCase(algorithm));
     }
 
     private MlDsaKeyRingProperties loadProperties() {

@@ -250,7 +250,7 @@ SENSITIVE_DATA_ENCRYPTION_KEY=<base64-32-byte-key-or-strong-secret>
 SENSITIVE_DATA_BLIND_INDEX_KEY=<separate-base64-32-byte-key-or-strong-secret>
 ```
 
-后量子认证（可选，默认 HS256，不影响既有行为）：
+后量子认证（开发默认 HS256；严格密钥策略、混合后量子 TLS 与部署说明见 [加固说明](docs/security/post-quantum-hardening.md)）：
 
 ```properties
 # 切 ML-DSA-65 启用后量子 JWT 签名；留空则仍为 HS256
@@ -261,9 +261,11 @@ JWT_ML_DSA_PUBLIC_KEY=
 # 仅单体后端：refresh token 静态加密用的 ML-KEM-768 密钥（PEM）。留空则启动生成临时密钥
 JWT_ML_KEM_PRIVATE_KEY=
 JWT_ML_KEM_PUBLIC_KEY=
+# 加固环境要求稳定配置密钥；缺失/不配对的密钥会使启动失败
+JWT_PQC_REQUIRE_PERSISTENT_KEYS=true
 ```
 
-> 说明：JDK 25 自带 `SunEC` 不提供 ML-KEM/ML-DSA，已引入 Bouncy Castle。ML-DSA 签 JWT 因 jjwt 暂不支持，走自建 signing input + BC `Signature`；refresh token 由 ML-KEM 信封 + AES-256-GCM 静态加密存储。切换算法后既有 refresh token 失效，用户需重新登录；`refresh_tokens.token` 列已扩为 `TEXT`（见 `finalAssignmentBackend/src/main/resources/db/refresh_tokens_alter_token_text.sql`）。
+> 项目采用 Bouncy Castle 的 ML-DSA-65 / ML-KEM-768；JWT 使用标准 signing input + BC `Signature`，refresh token 使用 ML-KEM 信封 + AES-256-GCM 静态加密。配置缺失时仅开发默认允许临时密钥；启用严格策略后必须供应持久公私钥。刷新令牌能否恢复取决于 ML-KEM 私钥保留情况；`refresh_tokens.token` 列使用 `TEXT`。可选 `compose.pqc.yml` 提供 TLS 1.3 / X25519MLKEM768 入口。
 
 CDC 到 Elasticsearch：
 

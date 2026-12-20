@@ -14,7 +14,7 @@ import (
 type Algorithm string
 
 const (
-	AlgorithmHS256    Algorithm = "HS256"
+	AlgorithmHS256   Algorithm = "HS256"
 	AlgorithmMLDSA65 Algorithm = "ML-DSA-65"
 )
 
@@ -22,18 +22,20 @@ const (
 // 支持 HS256（默认，HMAC）与 ML-DSA-65（FIPS 204，后量子签名）两种算法，
 // 对齐 Spring/Quarkus config/login/jwt/TokenProvider 的算法切换语义。
 type TokenProvider struct {
-	secretKey                 []byte
-	algorithm                 Algorithm
-	accessTokenExpiration      time.Duration
-	mlDsaKeyRing              *MlDsaKeyRing
-	mlDsaRotationEnabled      bool
-	mlDsaRetention            time.Duration
-	mlDsaRotationStopCh       chan struct{}
-	mlDsaRotationInterval     time.Duration
+	secretKey             []byte
+	algorithm             Algorithm
+	accessTokenExpiration time.Duration
+	mlDsaKeyRing          *MlDsaKeyRing
+	mlDsaRotationEnabled  bool
+	mlDsaRetention        time.Duration
+	mlDsaRotationStopCh   chan struct{}
+	mlDsaRotationInterval time.Duration
 }
 
 // TokenProviderConfig 构造 TokenProvider 所需的全部参数。
 type TokenProviderConfig struct {
+	// RequirePersistentKeys forbids ephemeral and process-local rotated signing keys.
+	RequirePersistentKeys bool
 	// Base64Secret HS256 模式下的 base64 编码 HMAC 密钥
 	Base64Secret string
 	// Algorithm 签名算法，HS256 或 ML-DSA-65
@@ -86,6 +88,9 @@ func NewTokenProvider(cfg TokenProviderConfig) (*TokenProvider, error) {
 		p.secretKey = keyBytes
 		log.Printf("[INFO] TokenProvider initialized with HS256, access token ttl=%s", p.accessTokenExpiration)
 	case AlgorithmMLDSA65:
+		if cfg.RequirePersistentKeys && (p.mlDsaRotationEnabled || p.mlDsaKeyRing != nil && p.mlDsaKeyRing.ActiveKid() == EphemeralKid) {
+			return nil, errors.New("persistent ML-DSA keys require configured keys and external rotation")
+		}
 		if p.mlDsaKeyRing == nil || p.mlDsaKeyRing.ActivePrivateKey() == nil {
 			return nil, errors.New("ML-DSA key ring has no active signing key; configure ml-dsa keys")
 		}

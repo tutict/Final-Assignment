@@ -1,0 +1,12 @@
+FROM golang:1.25 AS build
+WORKDIR /src
+COPY final_assignment_backend_go/go.mod final_assignment_backend_go/go.sum ./
+COPY final_assignment_backend_go/project/cmd/pqc-edge ./project/cmd/pqc-edge
+RUN CGO_ENABLED=0 go build -trimpath -o /out/pqc-edge ./project/cmd/pqc-edge
+
+FROM alpine:3.20
+RUN apk add --no-cache ca-certificates && adduser -D -u 10001 edge
+COPY --from=build /out/pqc-edge /usr/local/bin/pqc-edge
+USER edge
+EXPOSE 8443
+ENTRYPOINT ["/usr/local/bin/pqc-edge"]

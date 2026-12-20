@@ -14,11 +14,17 @@ import org.springframework.context.annotation.Configuration;
 @Configuration
 @EnableConfigurationProperties(MlDsaKeyRingProperties.class)
 public class MlDsaKeyRingConfig {
+    @Value("${jwt.pqc.require-persistent-keys:false}")
+    private boolean requirePersistentKeys;
+
+    @Value("${jwt.algorithm:HS256}")
+    private String algorithm;
 
     @Bean
     public MlDsaKeyRing mlDsaKeyRing(MlDsaKeyRingProperties properties,
                                      @Value("${jwt.ml-dsa.private-key:}") String privateKeyPem,
                                      @Value("${jwt.ml-dsa.public-key:}") String publicKeyPem) {
-        return MlDsaKeyRing.from(properties, privateKeyPem, publicKeyPem);
+        return MlDsaKeyRing.from(properties, privateKeyPem, publicKeyPem,
+                requirePersistentKeys && "ML-DSA-65".equalsIgnoreCase(algorithm));
     }
 }

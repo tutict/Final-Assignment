@@ -100,6 +100,11 @@ rag:
     rerank-lexical-weight: ${RAG_RERANK_LEXICAL_WEIGHT:0.15}
 
 jwt:
+  pqc:
+    require-persistent-keys: ${JWT_PQC_REQUIRE_PERSISTENT_KEYS:false}
+  ml-kem:
+    private-key: ${JWT_ML_KEM_PRIVATE_KEY:}
+    public-key: ${JWT_ML_KEM_PUBLIC_KEY:}
   # Production must inject this through JWT_SECRET. TokenProvider refuses CHANGE_ME_IN_PRODUCTION.
   secret: ${JWT_SECRET:CHANGE_ME_IN_PRODUCTION}
   # HS256 is the local fallback. Use RS256 in production with JWT_PRIVATE_KEY and JWT_PUBLIC_KEY.
@@ -110,6 +115,8 @@ jwt:
   refresh-token-expiration: ${JWT_REFRESH_EXPIRATION:604800}
   # ML-DSA 密钥轮换配置（可选）。keys 为版本化密钥环，见 MlDsaKeyRingProperties。
   ml-dsa:
+    private-key: ${JWT_ML_DSA_PRIVATE_KEY:}
+    public-key: ${JWT_ML_DSA_PUBLIC_KEY:}
     rotation:
       enabled: ${ML_DSA_ROTATION_ENABLED:false}
       interval-minutes: ${ML_DSA_ROTATION_INTERVAL_MINUTES:10080}

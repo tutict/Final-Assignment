@@ -13,6 +13,7 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
+	"crypto/subtle"
 	"encoding/base64"
 	"encoding/binary"
 	"errors"
@@ -23,18 +24,34 @@ import (
 	"github.com/cloudflare/circl/kem/mlkem/mlkem768"
 )
 
+const (
+	maxRefreshTokenBytes = 16 * 1024
+	minEnvelopeBytes     = 4 + mlkem768.CiphertextSize + 12 + 16
+	maxEnvelopeBytes     = minEnvelopeBytes + maxRefreshTokenBytes
+	maxEnvelopeBase64    = ((maxEnvelopeBytes + 2) / 3) * 4
+)
+
 // PqcTokenCrypto 用 ML-KEM-768 信封对 refresh token 做静态加密。
 type PqcTokenCrypto struct {
-	scheme       kem.Scheme
-	publicKey    kem.PublicKey
-	privateKey   kem.PrivateKey
+	scheme     kem.Scheme
+	publicKey  kem.PublicKey
+	privateKey kem.PrivateKey
 }
 
 // NewPqcTokenCrypto 构造 PqcTokenCrypto。publicKeyB64/privateKeyB64 为 base64 编码的打包字节；
 // 两者为空时生成临时密钥对（重启后历史 refresh token 失效）。
 func NewPqcTokenCrypto(publicKeyB64, privateKeyB64 string) (*PqcTokenCrypto, error) {
+	return NewPqcTokenCryptoWithPolicy(publicKeyB64, privateKeyB64, false)
+}
+
+// NewPqcTokenCryptoWithPolicy rejects ephemeral keys when persistent keys are required.
+func NewPqcTokenCryptoWithPolicy(publicKeyB64, privateKeyB64 string, requirePersistentKeys bool) (*PqcTokenCrypto, error) {
 	scheme := mlkem768.Scheme()
 	c := &PqcTokenCrypto{scheme: scheme}
+
+	if (publicKeyB64 == "") != (privateKeyB64 == "") {
+		return nil, errors.New("both ML-KEM public and private keys must be configured")
+	}
 
 	if publicKeyB64 != "" && privateKeyB64 != "" {
 		pkBytes, err := base64.StdEncoding.DecodeString(publicKeyB64)
@@ -56,6 +73,9 @@ func NewPqcTokenCrypto(publicKeyB64, privateKeyB64 string) (*PqcTokenCrypto, err
 		c.publicKey = pk
 		c.privateKey = sk
 	} else {
+		if requirePersistentKeys {
+			return nil, errors.New("persistent ML-KEM keys are required")
+		}
 		pk, sk, err := scheme.GenerateKeyPair()
 		if err != nil {
 			return nil, fmt.Errorf("generate ephemeral ml-kem keypair: %w", err)
@@ -64,15 +84,32 @@ func NewPqcTokenCrypto(publicKeyB64, privateKeyB64 string) (*PqcTokenCrypto, err
 		c.privateKey = sk
 		log.Println("[WARN] No ML-KEM keys configured; generated ephemeral keypair. Refresh tokens will NOT survive a restart.")
 	}
+	probe, expected, err := scheme.Encapsulate(c.publicKey)
+	if err != nil {
+		return nil, fmt.Errorf("validate ML-KEM public key: %w", err)
+	}
+	defer clear(expected)
+	recovered, err := scheme.Decapsulate(c.privateKey, probe)
+	if err != nil {
+		return nil, fmt.Errorf("validate ML-KEM private key: %w", err)
+	}
+	defer clear(recovered)
+	if subtle.ConstantTimeCompare(expected, recovered) != 1 {
+		return nil, errors.New("ML-KEM public and private keys do not match")
+	}
 	return c, nil
 }
 
 // Encrypt 用 ML-KEM-768 信封加密明文，返回 base64 编码的 blob。
 func (c *PqcTokenCrypto) Encrypt(plaintext string) (string, error) {
+	if len(plaintext) > maxRefreshTokenBytes {
+		return "", errors.New("refresh token exceeds the supported size")
+	}
 	ct, sharedKey, err := c.scheme.Encapsulate(c.publicKey)
 	if err != nil {
 		return "", fmt.Errorf("ml-kem encapsulate: %w", err)
 	}
+	defer clear(sharedKey)
 	if len(sharedKey) != mlkem768.SharedKeySize {
 		return "", fmt.Errorf("unexpected ml-kem shared key length: %d", len(sharedKey))
 	}
@@ -102,16 +139,19 @@ func (c *PqcTokenCrypto) Encrypt(plaintext string) (string, error) {
 
 // Decrypt 解密 base64 编码的 blob，返回明文。
 func (c *PqcTokenCrypto) Decrypt(blob string) (string, error) {
+	if len(blob) > maxEnvelopeBase64 {
+		return "", errors.New("invalid ML-KEM envelope size")
+	}
 	data, err := base64.StdEncoding.DecodeString(blob)
 	if err != nil {
 		return "", fmt.Errorf("ml-kem base64 decode: %w", err)
 	}
-	if len(data) < 4 {
-		return "", errors.New("ml-kem blob too short")
+	if len(data) < minEnvelopeBytes || len(data) > maxEnvelopeBytes {
+		return "", errors.New("invalid ML-KEM envelope size")
 	}
 	ctLen := binary.BigEndian.Uint32(data[:4])
-	if int(ctLen) > len(data)-4-12 {
-		return "", errors.New("ml-kem blob truncated")
+	if ctLen != mlkem768.CiphertextSize {
+		return "", errors.New("invalid ML-KEM-768 encapsulation length")
 	}
 	ct := data[4 : 4+ctLen]
 	nonce := data[4+ctLen : 4+ctLen+12]
@@ -121,6 +161,7 @@ func (c *PqcTokenCrypto) Decrypt(blob string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("ml-kem decapsulate: %w", err)
 	}
+	defer clear(sharedKey)
 	block, err := aes.NewCipher(sharedKey)
 	if err != nil {
 		return "", fmt.Errorf("aes new cipher: %w", err)

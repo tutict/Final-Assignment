@@ -1,0 +1,44 @@
+# Opt-in overlay: docker compose -f compose.app.yml -f compose.pqc.yml up -d --build
+# Certificates and persistent application keys must be provisioned first.
+services:
+  spring-backend:
+    ports: !reset []
+    environment:
+      JWT_ALGORITHM: ML-DSA-65
+      JWT_PQC_REQUIRE_PERSISTENT_KEYS: "true"
+      ML_DSA_ROTATION_ENABLED: "false"
+      JWT_ML_DSA_PRIVATE_KEY: ${JWT_ML_DSA_PRIVATE_KEY:?set persistent Spring ML-DSA-65 private PEM}
+      JWT_ML_DSA_PUBLIC_KEY: ${JWT_ML_DSA_PUBLIC_KEY:?set persistent Spring ML-DSA-65 public PEM}
+      JWT_ML_KEM_PRIVATE_KEY: ${JWT_ML_KEM_PRIVATE_KEY:?set persistent Spring ML-KEM-768 private PEM}
+      JWT_ML_KEM_PUBLIC_KEY: ${JWT_ML_KEM_PUBLIC_KEY:?set persistent Spring ML-KEM-768 public PEM}
+
+  go-backend:
+    ports: !reset []
+    environment:
+      JWT_ALGORITHM: ML-DSA-65
+      PQC_REQUIRE_PERSISTENT_KEYS: "true"
+      ML_DSA_ROTATION_ENABLED: "false"
+      ML_DSA_PRIVATE_KEY: ${GO_ML_DSA_PRIVATE_KEY:?set persistent Go ML-DSA-65 packed private key base64}
+      ML_DSA_PUBLIC_KEY: ${GO_ML_DSA_PUBLIC_KEY:?set persistent Go ML-DSA-65 packed public key base64}
+      ML_KEM_PRIVATE_KEY: ${GO_ML_KEM_PRIVATE_KEY:?set persistent Go ML-KEM-768 packed private key base64}
+      ML_KEM_PUBLIC_KEY: ${GO_ML_KEM_PUBLIC_KEY:?set persistent Go ML-KEM-768 packed public key base64}
+
+  pqc-edge:
+    build:
+      context: .
+      dockerfile: final_assignment_backend_go/Dockerfile.pqc-edge
+    command:
+      - -listen=:8443
+      - -upstream=${PQC_UPSTREAM:-http://spring-backend:8080}
+      - -tls-cert=/run/tls/cert.pem
+      - -tls-key=/run/tls/key.pem
+    volumes:
+      - ${PQC_TLS_CERT_FILE:?set readable PEM certificate chain path}:/run/tls/cert.pem:ro
+      - ${PQC_TLS_KEY_FILE:?set readable PEM certificate private key path}:/run/tls/key.pem:ro
+    ports:
+      - "8443:8443"
+    depends_on:
+      spring-backend:
+        condition: service_healthy
+      go-backend:
+        condition: service_healthy

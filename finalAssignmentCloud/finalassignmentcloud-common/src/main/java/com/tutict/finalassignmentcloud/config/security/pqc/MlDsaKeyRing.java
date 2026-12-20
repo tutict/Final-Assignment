@@ -19,7 +19,6 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
-import java.util.logging.Level;
 import java.util.logging.Logger;
 
 /**
@@ -42,35 +41,52 @@ public final class MlDsaKeyRing {
 
     private final ConcurrentMap<String, MlDsaKeyEntry> entries = new ConcurrentHashMap<>();
     private volatile String activeKid;
+    private boolean persistentKeysRequired;
 
     private MlDsaKeyRing() {
     }
 
     /** 从配置 + 遗留单钥回退构建密钥环。配置 keys 非空时优先；否则尝试单钥；再否则生成临时密钥。 */
     public static MlDsaKeyRing from(MlDsaKeyRingProperties props, String legacyPrivateKeyPem, String legacyPublicKeyPem) {
+        return from(props, legacyPrivateKeyPem, legacyPublicKeyPem, false);
+    }
+
+    public static MlDsaKeyRing from(MlDsaKeyRingProperties props, String legacyPrivateKeyPem,
+                                    String legacyPublicKeyPem, boolean requirePersistentKeys) {
         PqcProviderInitializer.ensureBouncyCastle();
+        if (requirePersistentKeys && props != null && props.isRotationEnabled()) {
+            throw new IllegalArgumentException("In-memory ML-DSA rotation cannot provide persistent keys");
+        }
         MlDsaKeyRing ring = new MlDsaKeyRing();
+        ring.persistentKeysRequired = requirePersistentKeys;
         List<MlDsaKeyProperties> keys = props != null ? props.getKeys() : List.of();
         if (keys != null && !keys.isEmpty()) {
             for (MlDsaKeyProperties key : keys) {
                 if (key == null || !isPresent(key.getKid()) || !isPresent(key.getPublicKey())) {
-                    continue;
+                    throw new IllegalArgumentException("Every ML-DSA key needs a kid and public key");
                 }
                 try {
                     PrivateKey privateKey = isPresent(key.getPrivateKey()) ? loadPrivateKey(key.getPrivateKey()) : null;
                     PublicKey publicKey = loadPublicKey(key.getPublicKey());
                     ring.add(key.getKid(), privateKey, publicKey);
+                    if (privateKey != null || ring.activeKid == null) {
+                        ring.activeKid = key.getKid();
+                    }
                 } catch (Exception ex) {
-                    LOG.log(Level.WARNING, "Failed to load configured ML-DSA key kid=" + key.getKid(), ex);
+                    throw new IllegalArgumentException("Invalid configured ML-DSA key", ex);
                 }
             }
             String preferred = props != null ? props.getActiveKid() : null;
-            if (isPresent(preferred) && ring.entries.containsKey(preferred)) {
+            if (isPresent(preferred)) {
+                if (!ring.entries.containsKey(preferred)) {
+                    throw new IllegalArgumentException("Configured ML-DSA active kid is unknown");
+                }
                 ring.activeKid = preferred;
-            } else {
-                ring.activeKid = ring.pickActiveKid();
             }
             return ring;
+        }
+        if (isPresent(legacyPrivateKeyPem) != isPresent(legacyPublicKeyPem)) {
+            throw new IllegalArgumentException("Both legacy ML-DSA keys must be configured");
         }
         if (isPresent(legacyPrivateKeyPem) && isPresent(legacyPublicKeyPem)) {
             try {
@@ -78,10 +94,13 @@ public final class MlDsaKeyRing {
                 ring.activeKid = "current";
                 return ring;
             } catch (Exception ex) {
-                LOG.log(Level.WARNING, "Failed to load legacy ML-DSA keys, generating ephemeral pair", ex);
+                throw new IllegalArgumentException("Invalid legacy ML-DSA keys", ex);
             }
         }
         // Ephemeral: tokens will NOT survive a restart.
+        if (requirePersistentKeys) {
+            throw new IllegalArgumentException("Persistent ML-DSA keys are required");
+        }
         try {
             KeyPairGenerator kpg = KeyPairGenerator.getInstance(ML_DSA_ALGORITHM, BC);
             KeyPair kp = kpg.generateKeyPair();
@@ -104,15 +123,17 @@ public final class MlDsaKeyRing {
         }
         for (MlDsaKeyProperties key : keys) {
             if (key == null || !isPresent(key.getKid()) || !isPresent(key.getPublicKey())) {
-                continue;
+                throw new IllegalArgumentException("Every ML-DSA verification key needs a kid and public key");
             }
             try {
                 ring.add(key.getKid(), null, loadPublicKey(key.getPublicKey()));
+                if (ring.activeKid == null) {
+                    ring.activeKid = key.getKid();
+                }
             } catch (Exception ex) {
-                LOG.log(Level.WARNING, "Failed to load verification public key kid=" + key.getKid(), ex);
+                throw new IllegalArgumentException("Invalid configured ML-DSA verification key", ex);
             }
         }
-        ring.activeKid = ring.pickActiveKid();
         return ring;
     }
 
@@ -143,6 +164,11 @@ public final class MlDsaKeyRing {
         return activeKid;
     }
 
+    /** Capture the signing key and kid together while activation is locked. */
+    public synchronized MlDsaKeyEntry activeEntry() {
+        return entries.get(activeKid);
+    }
+
     public Set<String> kidSet() {
         return entries.keySet();
     }
@@ -155,6 +181,9 @@ public final class MlDsaKeyRing {
      * 轮换：生成/注入新密钥并切换为活跃签名密钥。旧密钥保留在环中继续供校验。
      */
     public synchronized void activate(String kid, PrivateKey privateKey, PublicKey publicKey) {
+        if (persistentKeysRequired) {
+            throw new IllegalStateException("Persistent ML-DSA keys must be rotated through configuration");
+        }
         add(kid, privateKey, publicKey);
         this.activeKid = kid;
         LOG.info(() -> "ML-DSA active signing key switched to kid=" + kid
@@ -182,21 +211,35 @@ public final class MlDsaKeyRing {
     }
 
     private void add(String kid, PrivateKey privateKey, PublicKey publicKey) {
-        entries.put(kid, new MlDsaKeyEntry(kid, privateKey, publicKey, Instant.now()));
-    }
-
-    private String pickActiveKid() {
-        String withPrivate = null;
-        String first = null;
-        for (MlDsaKeyEntry entry : entries.values()) {
-            if (first == null) {
-                first = entry.kid();
+        if (!isPresent(kid)
+                || !(publicKey instanceof org.bouncycastle.jcajce.interfaces.MLDSAKey publicDsaKey)
+                || !ML_DSA_ALGORITHM.equalsIgnoreCase(publicDsaKey.getParameterSpec().getName())) {
+            throw new IllegalArgumentException("A kid and ML-DSA-65 public key are required");
+        }
+        if (privateKey != null) {
+            if (!(privateKey instanceof org.bouncycastle.jcajce.interfaces.MLDSAKey privateDsaKey)
+                    || !ML_DSA_ALGORITHM.equalsIgnoreCase(privateDsaKey.getParameterSpec().getName())) {
+                throw new IllegalArgumentException("The private key must use ML-DSA-65");
             }
-            if (entry.privateKey() != null) {
-                withPrivate = entry.kid();
+            try {
+                byte[] challenge = "Final-Assignment ML-DSA key self-test"
+                        .getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+                java.security.Signature signature = java.security.Signature.getInstance(ML_DSA_ALGORITHM, BC);
+                signature.initSign(privateKey);
+                signature.update(challenge);
+                byte[] signed = signature.sign();
+                signature.initVerify(publicKey);
+                signature.update(challenge);
+                if (!signature.verify(signed)) {
+                    throw new IllegalArgumentException("ML-DSA public and private keys do not match");
+                }
+            } catch (java.security.GeneralSecurityException ex) {
+                throw new IllegalArgumentException("Invalid ML-DSA key pair", ex);
             }
         }
-        return withPrivate != null ? withPrivate : first;
+        if (entries.putIfAbsent(kid, new MlDsaKeyEntry(kid, privateKey, publicKey, Instant.now())) != null) {
+            throw new IllegalArgumentException("ML-DSA kid must be unique");
+        }
     }
 
     private static PrivateKey loadPrivateKey(String pem) throws Exception {

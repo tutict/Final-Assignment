@@ -159,7 +159,7 @@ func main() {
 	wsTicketService := auth.NewWsTicketService(30 * time.Second)
 
 	// 初始化 PQC 组件：ML-KEM 信封加密（refresh token 静态加密）+ access token 黑名单
-	pqcCrypto, err := auth.NewPqcTokenCrypto(envOrDefault("ML_KEM_PUBLIC_KEY", ""), envOrDefault("ML_KEM_PRIVATE_KEY", ""))
+	pqcCrypto, err := auth.NewPqcTokenCryptoWithPolicy(envOrDefault("ML_KEM_PUBLIC_KEY", ""), envOrDefault("ML_KEM_PRIVATE_KEY", ""), requirePersistentPQC())
 	if err != nil {
 		log.Fatalf("Failed to initialize ML-KEM crypto: %v", err)
 	}
@@ -394,11 +394,12 @@ func initTokenProvider() *authcfg.TokenProvider {
 
 	var mlDsaRing *authcfg.MlDsaKeyRing
 	if algorithm == authcfg.AlgorithmMLDSA65 {
-		ring, err := authcfg.NewMlDsaKeyRing(
+		ring, err := authcfg.NewMlDsaKeyRingWithPolicy(
 			envOrDefault("ML_DSA_ACTIVE_KID", ""),
 			loadMlDsaKeysFromEnv(),
 			envOrDefault("ML_DSA_PUBLIC_KEY", ""),
 			envOrDefault("ML_DSA_PRIVATE_KEY", ""),
+			requirePersistentPQC(),
 		)
 		if err != nil {
 			log.Fatalf("failed to initialize ML-DSA key ring: %v", err)
@@ -407,6 +408,7 @@ func initTokenProvider() *authcfg.TokenProvider {
 	}
 
 	provider, err := authcfg.NewTokenProvider(authcfg.TokenProviderConfig{
+		RequirePersistentKeys: requirePersistentPQC(),
 		Base64Secret:          base64JwtSecret(),
 		Algorithm:             algorithm,
 		AccessTokenExpiration: time.Duration(expirationSeconds) * time.Second,
@@ -433,23 +435,19 @@ func base64JwtSecret() string {
 // loadMlDsaKeysFromEnv 从 ML_DSA_KEYS 环境变量解析版本化密钥环。
 // 格式：kid1:pubB64:privB64,kid2:pubB64:privB64,...（privB64 可空）。
 func loadMlDsaKeysFromEnv() []authcfg.KeyConfig {
-	raw := envOrDefault("ML_DSA_KEYS", "")
-	if raw == "" {
-		return nil
-	}
-	var keys []authcfg.KeyConfig
-	for _, item := range splitComma(raw) {
-		parts := splitColon(item)
-		if len(parts) < 2 {
-			continue
-		}
-		kc := authcfg.KeyConfig{Kid: parts[0], PublicKey: parts[1]}
-		if len(parts) >= 3 {
-			kc.PrivateKey = parts[2]
-		}
-		keys = append(keys, kc)
+	keys, err := authcfg.ParseMlDsaKeys(envOrDefault("ML_DSA_KEYS", ""))
+	if err != nil {
+		log.Fatalf("invalid ML-DSA key configuration: %v", err)
 	}
 	return keys
+}
+
+func requirePersistentPQC() bool {
+	required, err := strconv.ParseBool(envOrDefault("PQC_REQUIRE_PERSISTENT_KEYS", "false"))
+	if err != nil {
+		log.Fatal("PQC_REQUIRE_PERSISTENT_KEYS must be a boolean")
+	}
+	return required
 }
 
 func splitComma(s string) []string {

@@ -46,6 +46,11 @@ management:
         include: health,prometheus
 
 jwt:
+  pqc:
+    require-persistent-keys: ${JWT_PQC_REQUIRE_PERSISTENT_KEYS:false}
+  ml-kem:
+    private-key: ${JWT_ML_KEM_PRIVATE_KEY:}
+    public-key: ${JWT_ML_KEM_PUBLIC_KEY:}
   access-token-expiration: ${JWT_ACCESS_TOKEN_EXPIRATION:3600}
   refresh-token-expiration: ${JWT_REFRESH_TOKEN_EXPIRATION:604800}
   # 时间校验默认不允许偏差。ML-DSA: now < exp + skew 且 nbf <= now + skew。
@@ -53,6 +58,8 @@ jwt:
   clock-skew-seconds: ${JWT_CLOCK_SKEW_SECONDS:0}
   # ML-DSA 密钥轮换配置（可选）。keys 为版本化密钥环，见 MlDsaKeyRingProperties。
   ml-dsa:
+    private-key: ${JWT_ML_DSA_PRIVATE_KEY:}
+    public-key: ${JWT_ML_DSA_PUBLIC_KEY:}
     rotation:
       enabled: ${ML_DSA_ROTATION_ENABLED:false}
       interval-minutes: ${ML_DSA_ROTATION_INTERVAL_MINUTES:10080}

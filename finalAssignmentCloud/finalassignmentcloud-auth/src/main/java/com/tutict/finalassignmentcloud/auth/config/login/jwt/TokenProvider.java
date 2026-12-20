@@ -313,7 +313,11 @@ public class TokenProvider {
         Map<String, Object> header = new LinkedHashMap<>();
         header.put("alg", ML_DSA_JWT_ALG);
         header.put("typ", "JWT");
-        header.put("kid", mlDsaKeyRing.activeKid());
+        MlDsaKeyRing.MlDsaKeyEntry signingKey = mlDsaKeyRing.activeEntry();
+        if (signingKey == null) {
+            throw new IllegalStateException("No active ML-DSA signing key available");
+        }
+        header.put("kid", signingKey.kid());
 
         long iat = nowMs / 1000L;
         Map<String, Object> payload = new LinkedHashMap<>();
@@ -333,16 +337,16 @@ public class TokenProvider {
             String headerB64 = base64UrlEncode(objectMapper.writeValueAsBytes(header));
             String payloadB64 = base64UrlEncode(objectMapper.writeValueAsBytes(payload));
             String signingInput = headerB64 + "." + payloadB64;
-            byte[] signature = mlDsaSign(signingInput.getBytes(StandardCharsets.US_ASCII));
+            byte[] signature = mlDsaSign(signingInput.getBytes(StandardCharsets.US_ASCII), signingKey.privateKey());
             return signingInput + "." + base64UrlEncode(signature);
         } catch (Exception ex) {
             throw new IllegalStateException("Failed to build ML-DSA token", ex);
         }
     }
 
-    private byte[] mlDsaSign(byte[] signingInput) throws Exception {
+    private byte[] mlDsaSign(byte[] signingInput, java.security.PrivateKey key) throws Exception {
         Signature signer = Signature.getInstance(ML_DSA_ALGORITHM, BC);
-        signer.initSign(mlDsaKeyRing.activePrivateKey());
+        signer.initSign(key);
         signer.update(signingInput);
         return signer.sign();
     }

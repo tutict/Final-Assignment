@@ -67,11 +67,17 @@ func ParseMLDSAToken(tokenString string, ring *MlDsaKeyRing) (jwt.MapClaims, err
 		return nil, errors.New("ML-DSA token exp claim is not a number")
 	}
 	now := nowUnix()
-	if float64(now) > expF {
+	if float64(now) >= expF {
 		return nil, errors.New("ML-DSA token has expired")
 	}
 
 	// 校验 sub
+	if nbf, present := claims["nbf"]; present {
+		nbfValue, valid := toFloat64(nbf)
+		if !valid || float64(now) < nbfValue {
+			return nil, errors.New("ML-DSA token is not yet valid")
+		}
+	}
 	sub, _ := claims["sub"].(string)
 	if strings.TrimSpace(sub) == "" {
 		return nil, errors.New("ML-DSA token missing or empty sub claim")
@@ -79,7 +85,8 @@ func ParseMLDSAToken(tokenString string, ring *MlDsaKeyRing) (jwt.MapClaims, err
 
 	// 校验 iat（不能显著在未来）
 	if iat, ok := claims["iat"]; ok {
-		if iatF, ok := toFloat64(iat); ok && iatF > float64(now)+300 {
+		iatF, valid := toFloat64(iat)
+		if !valid || iatF > float64(now)+300 {
 			return nil, errors.New("ML-DSA token has iat in the future")
 		}
 	}
@@ -89,14 +96,14 @@ func ParseMLDSAToken(tokenString string, ring *MlDsaKeyRing) (jwt.MapClaims, err
 
 // BuildMLDSAToken 用活跃私钥手写签发一个 ML-DSA-65 JWT。
 func BuildMLDSAToken(claims jwt.MapClaims, ring *MlDsaKeyRing) (string, error) {
-	sk := ring.ActivePrivateKey()
-	if sk == nil {
-		return "", errors.New("ML-DSA build: no active private key available")
+	entry, err := ring.ActiveEntry()
+	if err != nil {
+		return "", err
 	}
 	header := map[string]any{
 		"alg": MlDsaJwtAlg,
 		"typ": "JWT",
-		"kid": ring.ActiveKid(),
+		"kid": entry.Kid,
 	}
 	headerJSON, err := json.Marshal(header)
 	if err != nil {
@@ -109,7 +116,7 @@ func BuildMLDSAToken(claims jwt.MapClaims, ring *MlDsaKeyRing) (string, error) {
 
 	signingInput := base64URLEncode(headerJSON) + "." + base64URLEncode(payloadJSON)
 	var sig [mldsa65.SignatureSize]byte
-	if err := mldsa65.SignTo(sk, []byte(signingInput), nil, false, sig[:]); err != nil {
+	if err := mldsa65.SignTo(entry.PrivateKey, []byte(signingInput), nil, false, sig[:]); err != nil {
 		return "", fmt.Errorf("ML-DSA sign: %w", err)
 	}
 	return signingInput + "." + base64URLEncode(sig[:]), nil

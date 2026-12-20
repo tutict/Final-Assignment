@@ -5,6 +5,7 @@ import jakarta.annotation.PostConstruct;
 import java.io.StringReader;
 import java.nio.ByteBuffer;
 import java.security.PrivateKey;
+import java.security.MessageDigest;
 import java.security.PublicKey;
 import java.security.SecureRandom;
 import java.util.Base64;
@@ -31,6 +32,15 @@ import org.springframework.stereotype.Component;
  */
 @Component
 public class PqcTokenCrypto {
+    // Refresh tokens are small. Bound decoding before allocating attacker-controlled data.
+    private static final int KEM_CIPHERTEXT_BYTES = 1088;
+    private static final int MAX_PLAINTEXT_BYTES = 16 * 1024;
+    private static final int MIN_BLOB_BYTES = 4 + KEM_CIPHERTEXT_BYTES + 12 + 16;
+    private static final int MAX_BLOB_BYTES = MIN_BLOB_BYTES + MAX_PLAINTEXT_BYTES;
+    private static final int MAX_BASE64_CHARS = ((MAX_BLOB_BYTES + 2) / 3) * 4;
+
+    @Value("${jwt.pqc.require-persistent-keys:false}")
+    private boolean requirePersistentKeys;
 
     private static final String BC = BouncyCastleProvider.PROVIDER_NAME;
     private static final String ML_KEM_KPG_ALGORITHM = "ML-KEM-768"; // KeyPairGenerator 用带变体的名
@@ -56,10 +66,16 @@ public class PqcTokenCrypto {
     public void init() {
         PqcProviderInitializer.ensureBouncyCastle();
         try {
+            if (isPresent(privateKeyPem) != isPresent(publicKeyPem)) {
+                throw new IllegalArgumentException("Both ML-KEM public and private keys must be configured");
+            }
             if (isPresent(privateKeyPem) && isPresent(publicKeyPem)) {
                 this.kemPrivateKey = loadPrivateKey(privateKeyPem);
                 this.kemPublicKey = loadPublicKey(publicKeyPem);
             } else {
+                if (requirePersistentKeys) {
+                    throw new IllegalArgumentException("Persistent ML-KEM keys are required");
+                }
                 java.security.KeyPairGenerator kpg =
                         java.security.KeyPairGenerator.getInstance(ML_KEM_KPG_ALGORITHM, BC);
                 java.security.KeyPair kp = kpg.generateKeyPair();
@@ -70,6 +86,7 @@ public class PqcTokenCrypto {
                                 + "generated ephemeral keypair. Refresh tokens will NOT survive a restart.");
             }
             this.kem = KEM.getInstance(ML_KEM_ALGORITHM, BC);
+            validateKeyPair();
         } catch (Exception ex) {
             throw new IllegalStateException("Failed to initialize ML-KEM crypto", ex);
         }
@@ -77,6 +94,10 @@ public class PqcTokenCrypto {
 
     public String encrypt(String plaintext) {
         try {
+            byte[] plaintextBytes = plaintext.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            if (plaintextBytes.length > MAX_PLAINTEXT_BYTES) {
+                throw new IllegalArgumentException("Refresh token exceeds the supported size");
+            }
             KEM.Encapsulator encapsulator = kem.newEncapsulator(kemPublicKey);
             KEM.Encapsulated enc = encapsulator.encapsulate();
             byte[] kemCt = enc.encapsulation();
@@ -92,7 +113,7 @@ public class PqcTokenCrypto {
             random.nextBytes(nonce);
             Cipher cipher = Cipher.getInstance(AES_GCM);
             cipher.init(Cipher.ENCRYPT_MODE, aesKey, new GCMParameterSpec(GCM_TAG_BITS, nonce));
-            byte[] gcmCt = cipher.doFinal(plaintext.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            byte[] gcmCt = cipher.doFinal(plaintextBytes);
 
             byte[] blob = ByteBuffer.allocate(4 + kemCt.length + NONCE_BYTES + gcmCt.length)
                     .putInt(kemCt.length)
@@ -108,9 +129,18 @@ public class PqcTokenCrypto {
 
     public String decrypt(String blob) {
         try {
+            if (blob == null || blob.length() > MAX_BASE64_CHARS) {
+                throw new IllegalArgumentException("Invalid ML-KEM envelope size");
+            }
             byte[] data = Base64.getDecoder().decode(blob);
+            if (data.length < MIN_BLOB_BYTES || data.length > MAX_BLOB_BYTES) {
+                throw new IllegalArgumentException("Invalid ML-KEM envelope size");
+            }
             ByteBuffer buf = ByteBuffer.wrap(data);
             int kemCtLen = buf.getInt();
+            if (kemCtLen != KEM_CIPHERTEXT_BYTES) {
+                throw new IllegalArgumentException("Invalid ML-KEM-768 encapsulation length");
+            }
             byte[] kemCt = new byte[kemCtLen];
             buf.get(kemCt);
             byte[] nonce = new byte[NONCE_BYTES];
@@ -145,6 +175,20 @@ public class PqcTokenCrypto {
             diff |= ba[i] ^ bb[i];
         }
         return diff == 0;
+    }
+
+    private void validateKeyPair() throws Exception {
+        if (!(kemPublicKey instanceof org.bouncycastle.jcajce.interfaces.MLKEMKey publicKey)
+                || !ML_KEM_KPG_ALGORITHM.equalsIgnoreCase(publicKey.getParameterSpec().getName())
+                || !(kemPrivateKey instanceof org.bouncycastle.jcajce.interfaces.MLKEMKey privateKey)
+                || !ML_KEM_KPG_ALGORITHM.equalsIgnoreCase(privateKey.getParameterSpec().getName())) {
+            throw new IllegalArgumentException("Keys must use ML-KEM-768");
+        }
+        KEM.Encapsulated probe = kem.newEncapsulator(kemPublicKey).encapsulate();
+        byte[] recovered = kem.newDecapsulator(kemPrivateKey).decapsulate(probe.encapsulation()).getEncoded();
+        if (!MessageDigest.isEqual(probe.key().getEncoded(), recovered)) {
+            throw new IllegalArgumentException("ML-KEM public and private keys do not match");
+        }
     }
 
     private PrivateKey loadPrivateKey(String pem) throws Exception {
