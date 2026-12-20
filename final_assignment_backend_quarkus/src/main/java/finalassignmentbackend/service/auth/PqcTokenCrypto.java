@@ -1,5 +1,6 @@
 package finalassignmentbackend.service.auth;
 import finalassignmentbackend.config.security.pqc.PqcProviderInitializer;
+import finalassignmentbackend.config.security.pqc.PqcKeyParameters;
 import jakarta.annotation.PostConstruct;
 import jakarta.enterprise.context.ApplicationScoped;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
@@ -17,6 +18,7 @@ import javax.crypto.SecretKey;
 import javax.crypto.spec.GCMParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
 import org.bouncycastle.asn1.pkcs.PrivateKeyInfo;
+import org.bouncycastle.asn1.nist.NISTObjectIdentifiers;
 import org.bouncycastle.asn1.x509.SubjectPublicKeyInfo;
 import org.bouncycastle.cert.X509CertificateHolder;
 import org.bouncycastle.openssl.PEMParser;
@@ -178,10 +180,8 @@ public class PqcTokenCrypto {
     }
 
     private void validateKeyPair() throws Exception {
-        if (!(kemPublicKey instanceof org.bouncycastle.jcajce.interfaces.MLKEMKey publicKey)
-                || !ML_KEM_KPG_ALGORITHM.equalsIgnoreCase(publicKey.getParameterSpec().getName())
-                || !(kemPrivateKey instanceof org.bouncycastle.jcajce.interfaces.MLKEMKey privateKey)
-                || !ML_KEM_KPG_ALGORITHM.equalsIgnoreCase(privateKey.getParameterSpec().getName())) {
+        if (!PqcKeyParameters.publicKeyUses(kemPublicKey, NISTObjectIdentifiers.id_alg_ml_kem_768)
+                || !PqcKeyParameters.privateKeyUses(kemPrivateKey, NISTObjectIdentifiers.id_alg_ml_kem_768)) {
             throw new IllegalArgumentException("Keys must use ML-KEM-768");
         }
         KEM.Encapsulated probe = kem.newEncapsulator(kemPublicKey).encapsulate();

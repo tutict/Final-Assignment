@@ -1,6 +1,7 @@
 package finalassignmentbackend.config.security.pqc;
 
 import org.bouncycastle.asn1.pkcs.PrivateKeyInfo;
+import org.bouncycastle.asn1.nist.NISTObjectIdentifiers;
 import org.bouncycastle.asn1.x509.SubjectPublicKeyInfo;
 import org.bouncycastle.cert.X509CertificateHolder;
 import org.bouncycastle.jce.provider.BouncyCastleProvider;
@@ -191,13 +192,11 @@ public final class MlDsaKeyRing {
 
     private void add(String kid, PrivateKey privateKey, PublicKey publicKey) {
         if (!isPresent(kid)
-                || !(publicKey instanceof org.bouncycastle.jcajce.interfaces.MLDSAKey publicDsaKey)
-                || !ML_DSA_ALGORITHM.equalsIgnoreCase(publicDsaKey.getParameterSpec().getName())) {
+                || !PqcKeyParameters.publicKeyUses(publicKey, NISTObjectIdentifiers.id_ml_dsa_65)) {
             throw new IllegalArgumentException("A kid and ML-DSA-65 public key are required");
         }
         if (privateKey != null) {
-            if (!(privateKey instanceof org.bouncycastle.jcajce.interfaces.MLDSAKey privateDsaKey)
-                    || !ML_DSA_ALGORITHM.equalsIgnoreCase(privateDsaKey.getParameterSpec().getName())) {
+            if (!PqcKeyParameters.privateKeyUses(privateKey, NISTObjectIdentifiers.id_ml_dsa_65)) {
                 throw new IllegalArgumentException("The private key must use ML-DSA-65");
             }
             try {

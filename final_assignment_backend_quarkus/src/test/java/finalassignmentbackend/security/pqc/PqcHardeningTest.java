@@ -33,6 +33,38 @@ class PqcHardeningTest {
     }
 
     @Test
+    void providerFromAnotherClassLoaderPreservesParameterValidation() throws Exception {
+        java.security.Provider original = java.security.Security.getProvider("BC");
+        int position = java.util.Arrays.asList(java.security.Security.getProviders()).indexOf(original) + 1;
+        var providerJar = original.getClass().getProtectionDomain().getCodeSource().getLocation();
+        try (var isolated = new java.net.URLClassLoader(new java.net.URL[]{providerJar},
+                ClassLoader.getPlatformClassLoader())) {
+            var foreign = (java.security.Provider) isolated.loadClass(original.getClass().getName())
+                    .getConstructor().newInstance();
+            java.security.Security.removeProvider("BC");
+            java.security.Security.insertProviderAt(foreign, position);
+            try {
+                MlDsaKeyRing ring = MlDsaKeyRing.from(new MlDsaKeyRingProperties(), "", "");
+                TokenProvider tokens = new TokenProvider();
+                field(tokens, "mlDsaKeyRing", ring);
+                field(tokens, "configuredAlgorithm", "ML-DSA-65");
+                field(tokens, "accessTokenExpirationSeconds", 3600L);
+                tokens.init();
+                assertTrue(tokens.validateToken(tokens.createToken("alice", "USER")));
+                PqcTokenCrypto crypto = crypto(pair("ML-KEM-768"), true);
+                assertEquals("cross-loader", crypto.decrypt(crypto.encrypt("cross-loader")));
+                assertThrows(IllegalStateException.class, () -> crypto(pair("ML-KEM-512"), true));
+                KeyPair wrong = pair("ML-DSA-44");
+                assertThrows(IllegalArgumentException.class, () -> MlDsaKeyRing.from(new MlDsaKeyRingProperties(),
+                        pem("PRIVATE KEY", wrong.getPrivate().getEncoded()), pem("PUBLIC KEY", wrong.getPublic().getEncoded())));
+            } finally {
+                java.security.Security.removeProvider("BC");
+                java.security.Security.insertProviderAt(original, position);
+            }
+        }
+    }
+
+    @Test
     void partialKemConfigurationNeverFallsBackToEphemeral() {
         assertThrows(IllegalStateException.class, () -> crypto("invalid", "", false));
         assertThrows(IllegalStateException.class, () -> crypto("", "invalid", false));
