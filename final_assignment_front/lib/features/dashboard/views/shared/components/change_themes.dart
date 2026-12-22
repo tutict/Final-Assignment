@@ -1,6 +1,7 @@
 import 'package:final_assignment_front/config/themes/app_theme.dart';
+import 'package:final_assignment_front/core/theme/theme_controller.dart';
 import 'package:final_assignment_front/features/dashboard/views/shared/widgets/dashboard_page_template.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:get/get.dart';
 
 /// ChangeThemes 类是用户用于切换主题的页面。
@@ -29,7 +30,7 @@ class _ChangeThemes extends State<ChangeThemes> {
   void _toggleTheme(String themeKey) {
     setState(() {
       selectedTheme = themeKey;
-      Get.changeTheme(themes[themeKey]!);
+      Get.find<ThemeController>().updateTheme(themes[themeKey]!);
     });
   }
 

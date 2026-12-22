@@ -1,5 +1,5 @@
 import 'package:fl_chart/fl_chart.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// 条形图组件，用于展示交通违法类型的分布（theme-aware）。
 class OffenseBarChart extends StatelessWidget {

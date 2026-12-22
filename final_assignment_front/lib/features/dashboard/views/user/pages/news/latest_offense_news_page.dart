@@ -1,5 +1,5 @@
 import 'package:final_assignment_front/features/dashboard/views/user/widgets/news_page_layout.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 class LatestOffenseNewsPage extends StatelessWidget {
   const LatestOffenseNewsPage({super.key});

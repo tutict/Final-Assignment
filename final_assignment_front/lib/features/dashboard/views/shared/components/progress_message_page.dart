@@ -1,6 +1,6 @@
 import 'package:final_assignment_front/features/model/progress_item.dart';
 import 'package:final_assignment_front/utils/widgets/index.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:intl/intl.dart';
 
 typedef ProgressItemCallback = void Function(ProgressItem item);
@@ -433,7 +433,7 @@ class ProgressFilterBar extends StatelessWidget {
                   children: [
                     dateButton,
                     clearButton,
-                    if (createButton != null) createButton,
+                    ?createButton,
                   ],
                 );
 
@@ -1058,7 +1058,7 @@ class _ProgressMasterDetailState extends State<_ProgressMasterDetail> {
           physics: const AlwaysScrollableScrollPhysics(),
           padding: const EdgeInsets.only(bottom: 12),
           itemCount: widget.items.length,
-          separatorBuilder: (_, __) => const SizedBox(height: 10),
+          separatorBuilder: (_, _) => const SizedBox(height: 10),
           itemBuilder: (context, index) {
             final item = widget.items[index];
             return ProgressMessageCard(

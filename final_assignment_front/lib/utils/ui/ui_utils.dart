@@ -1,6 +1,6 @@
 // 定义一个包含UI相关实用工具的库
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:get/get.dart';
 
 // 导入处理底部弹出窗口的文件
@@ -16,10 +16,6 @@ class UiUtils {}
 
 extension TextStyleExtension on TextStyle {
   TextStyle inputHeader(Color color) {
-    return copyWith(
-      fontWeight: FontWeight.w800,
-      fontSize: 16,
-      color: color,
-    );
+    return copyWith(fontWeight: FontWeight.w800, fontSize: 16, color: color);
   }
 }

@@ -30,7 +30,7 @@ import 'package:final_assignment_front/utils/helpers/app_helpers.dart';
 import 'package:final_assignment_front/utils/navigation/page_resolver.dart';
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:get/get.dart';
 import 'package:intl/intl.dart';
 import 'package:final_assignment_front/shared/utils/navigation_helper.dart';
@@ -838,7 +838,7 @@ class DashboardScreen extends GetView<ManagerDashboardController> {
               shrinkWrap: true,
               physics: const NeverScrollableScrollPhysics(),
               itemCount: stats.queueItems.length,
-              separatorBuilder: (_, __) => Divider(
+              separatorBuilder: (_, _) => Divider(
                 height: 1,
                 color: scheme.outlineVariant.withValues(alpha: 0.36),
               ),

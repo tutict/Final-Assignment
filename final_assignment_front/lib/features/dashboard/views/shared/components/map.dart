@@ -5,7 +5,7 @@ import 'package:final_assignment_front/core/utils/app_logger.dart';
 import 'package:final_assignment_front/features/dashboard/controllers/manager_dashboard_controller.dart';
 import 'package:final_assignment_front/features/dashboard/controllers/user_dashboard_screen_controller.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:get/get.dart';
 import 'package:http/http.dart' as http;
@@ -203,16 +203,14 @@ class _MapPageState extends State<MapPage> {
                       )
                       .toList(growable: false),
                 ),
-                RichAttributionWidget(
-                  attributions: [
-                    TextSourceAttribution(
-                      'OpenStreetMap contributors',
-                      onTap: () => AppLogger.debug(
-                        'OpenStreetMap attribution tapped',
-                        name: 'MapPage',
-                      ),
+                ExpandableAttributionLayer(
+                  expandedBuilder: (context) => GestureDetector(
+                    onTap: () => AppLogger.debug(
+                      'OpenStreetMap attribution tapped',
+                      name: 'MapPage',
                     ),
-                  ],
+                    child: const Text('OpenStreetMap contributors'),
+                  ),
                 ),
               ],
             ),
@@ -311,7 +309,7 @@ class _MapPageState extends State<MapPage> {
               padding: const EdgeInsets.all(12),
               scrollDirection: compact ? Axis.horizontal : Axis.vertical,
               itemCount: _trafficMapPoints.length,
-              separatorBuilder: (_, __) =>
+              separatorBuilder: (_, _) =>
                   SizedBox(width: compact ? 10 : 0, height: compact ? 0 : 10),
               itemBuilder: (context, index) {
                 final point = _trafficMapPoints[index];
@@ -675,9 +673,7 @@ class _MapPointTile extends StatelessWidget {
             border: Border.all(
               color: selected
                   ? color.withValues(alpha: dark ? 0.56 : 0.42)
-                  : scheme.outlineVariant.withValues(
-                      alpha: dark ? 0.28 : 0.42,
-                    ),
+                  : scheme.outlineVariant.withValues(alpha: dark ? 0.28 : 0.42),
             ),
           ),
           child: Row(

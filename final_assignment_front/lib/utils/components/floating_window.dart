@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_floating/floating/assist/floating_edge_type.dart';
 import 'package:flutter_floating/floating/assist/fposition.dart';
 import 'package:flutter_floating/floating/floating_overlay.dart';

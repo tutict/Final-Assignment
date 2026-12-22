@@ -5,7 +5,7 @@ import 'package:final_assignment_front/features/dashboard/views/user/pages/news/
 import 'package:final_assignment_front/features/dashboard/views/user/pages/news/accident_video_quick_page.dart';
 import 'package:final_assignment_front/features/dashboard/views/user/pages/news/fine_payment_notice_page.dart';
 import 'package:final_assignment_front/features/dashboard/views/user/pages/news/latest_offense_news_page.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:get/get.dart';
 
 class GuideDrawer extends StatelessWidget {

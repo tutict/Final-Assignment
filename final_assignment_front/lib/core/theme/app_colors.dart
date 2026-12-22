@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Semantic colors that [ColorScheme] does not provide (e.g. success/warning).
 /// Registered as a [ThemeExtension] on every theme in AppTheme so any

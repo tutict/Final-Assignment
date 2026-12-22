@@ -5,7 +5,7 @@ import 'package:final_assignment_front/features/api/role_management_controller_a
 import 'package:final_assignment_front/features/api/system_logs_controller_api.dart';
 import 'package:final_assignment_front/features/api/system_settings_controller_api.dart';
 import 'package:final_assignment_front/features/dashboard/views/manager/pages/system/simple_records_page.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 class RoleRecordsPage extends StatelessWidget {
   const RoleRecordsPage({super.key});

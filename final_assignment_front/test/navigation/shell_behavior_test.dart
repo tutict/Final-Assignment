@@ -4,7 +4,7 @@ import 'package:final_assignment_front/features/dashboard/views/manager/pages/ma
 import 'package:final_assignment_front/features/dashboard/views/shared/components/progress_message_page.dart';
 import 'package:final_assignment_front/features/dashboard/views/shared/widgets/motion.dart';
 import 'package:final_assignment_front/features/model/progress_item.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 

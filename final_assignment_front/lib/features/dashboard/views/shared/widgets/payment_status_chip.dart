@@ -1,6 +1,6 @@
 import 'package:final_assignment_front/features/dashboard/views/shared/widgets/status_badge.dart';
 import 'package:final_assignment_front/utils/helpers/app_helpers.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// 罚款支付状态徽章：未支付 / 部分支付 / 已支付 / 逾期 / 减免。
 ///

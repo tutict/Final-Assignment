@@ -1,5 +1,5 @@
 import 'package:final_assignment_front/shared/eva_icons_compat.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// 驾驶员主页用户指南面板。
 class UserNewsCard extends StatelessWidget {

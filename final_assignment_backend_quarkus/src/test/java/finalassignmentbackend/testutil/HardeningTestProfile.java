@@ -16,8 +16,9 @@ public class HardeningTestProfile implements QuarkusTestProfile {
         config.put("network.server.port", "18092");
         config.put("backend.url", "http://127.0.0.1");
         config.put("backend.port", "18091");
-        config.put("quarkus.redis.hosts", "redis://127.0.0.1:16379");
-        config.put("quarkus.redis.blacklist.hosts", "redis://127.0.0.1:16379");
+        String redisUrl = System.getenv().getOrDefault("QUARKUS_HARDENING_REDIS_URL", "redis://127.0.0.1:16379");
+        config.put("quarkus.redis.hosts", redisUrl);
+        config.put("quarkus.redis.blacklist.hosts", redisUrl);
         config.put("kafka.bootstrap.servers", "127.0.0.1:19092");
         config.put("quarkus.langchain4j.ollama.base-url", "http://127.0.0.1:19434");
         config.put("quarkus.langchain4j.ollama.devservices.enabled", "false");

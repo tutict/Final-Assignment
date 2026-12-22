@@ -9,7 +9,7 @@ import 'package:final_assignment_front/features/model/progress_item.dart';
 import 'package:final_assignment_front/shared/dialogs/app_dialog.dart';
 import 'package:final_assignment_front/shared/utils/navigation_helper.dart';
 import 'package:final_assignment_front/utils/ui/ui_utils.dart' as ui;
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:get/get.dart';
 
 class ProgressManagementPage extends StatelessWidget {

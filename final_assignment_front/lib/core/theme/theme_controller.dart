@@ -1,5 +1,5 @@
 import 'package:final_assignment_front/core/utils/app_logger.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:get/get.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -15,6 +15,7 @@ class ThemeController extends GetxController {
   static const String kPrefKey = 'isDarkMode';
 
   final Rx<ThemeMode> _themeMode = ThemeMode.light.obs;
+  final Rxn<ThemeData> selectedTheme = Rxn<ThemeData>();
   Future<void>? _loadFuture;
 
   Rx<ThemeMode> get themeMode => _themeMode;
@@ -51,8 +52,17 @@ class ThemeController extends GetxController {
   }
 
   Future<void> setMode(ThemeMode mode) async {
+    selectedTheme.value = null;
     _themeMode.value = mode;
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(kPrefKey, mode == ThemeMode.dark);
+  }
+
+  /// Applies a dashboard's explicit theme without converting design libraries.
+  void updateTheme(ThemeData theme) {
+    selectedTheme.value = theme;
+    _themeMode.value = theme.brightness == Brightness.dark
+        ? ThemeMode.dark
+        : ThemeMode.light;
   }
 }

@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 typedef AppAutocompleteOptionsBuilder<T extends Object> = FutureOr<Iterable<T>>
     Function(String query);

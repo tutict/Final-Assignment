@@ -3,7 +3,7 @@ import 'package:final_assignment_front/features/dashboard/views/user/pages/main_
 import 'package:final_assignment_front/features/dashboard/views/user/pages/main_process/user_appeal.dart';
 import 'package:final_assignment_front/features/dashboard/views/user/pages/main_process/user_offense_list_page.dart';
 import 'package:final_assignment_front/features/dashboard/views/user/pages/main_process/vehicle_management_page.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:get/get.dart';
 
 class BusinessProgressPage extends StatefulWidget {

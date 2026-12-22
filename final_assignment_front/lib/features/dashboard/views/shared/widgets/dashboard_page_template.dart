@@ -6,7 +6,7 @@ import 'package:final_assignment_front/features/dashboard/views/shared/widgets/m
 import 'package:final_assignment_front/features/dashboard/views/shared/widgets/skeleton.dart';
 import 'package:final_assignment_front/config/navigation/shell_navigation.dart';
 import 'package:final_assignment_front/config/themes/app_theme.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 enum DashboardPageType { manager, user, custom }
 

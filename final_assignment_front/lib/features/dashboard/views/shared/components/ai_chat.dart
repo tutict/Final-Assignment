@@ -3,7 +3,7 @@ import 'package:final_assignment_front/features/dashboard/controllers/chat_contr
 import 'package:final_assignment_front/features/model/chat_action.dart';
 import 'package:final_assignment_front/utils/components/manager_predefined_questions.dart';
 import 'package:final_assignment_front/utils/components/user_predefined_questions.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:get/get.dart';
 
 class AiChat extends StatefulWidget {
@@ -159,7 +159,7 @@ class _SearchResultsStrip extends StatelessWidget {
                     shrinkWrap: true,
                     padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
                     itemCount: controller.searchResults.length,
-                    separatorBuilder: (_, __) => Divider(
+                    separatorBuilder: (_, _) => Divider(
                       height: 12,
                       color: scheme.outlineVariant.withValues(alpha: 0.34),
                     ),

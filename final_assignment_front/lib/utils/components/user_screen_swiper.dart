@@ -1,6 +1,6 @@
 import 'package:card_swiper/card_swiper.dart';
 import 'package:final_assignment_front/constants/app_constants.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// 用户屏幕上的轮播图组件
 class UserScreenSwiper extends StatelessWidget {

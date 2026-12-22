@@ -1,5 +1,5 @@
 import 'package:final_assignment_front/config/navigation/shell_navigation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 class AppSidebar extends StatefulWidget {
   const AppSidebar({

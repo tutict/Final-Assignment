@@ -5,7 +5,7 @@ import 'package:final_assignment_front/features/dashboard/views/manager/pages/lo
 import 'package:final_assignment_front/features/dashboard/views/manager/pages/logs/system_log_page.dart';
 import 'package:final_assignment_front/features/dashboard/views/shared/widgets/dashboard_chrome.dart';
 import 'package:final_assignment_front/features/dashboard/views/shared/widgets/dashboard_page_template.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:get/get.dart';
 
 class LogManagement extends StatefulWidget {
@@ -68,7 +68,7 @@ class _LogManagementState extends State<LogManagement> {
             padding: const EdgeInsets.all(16.0),
             child: ListView.separated(
               itemCount: logOptions.length,
-              separatorBuilder: (_, __) => const SizedBox(height: 12),
+              separatorBuilder: (_, _) => const SizedBox(height: 12),
               itemBuilder: (context, index) {
                 final option = logOptions[index];
                 final icon = option['icon'] as IconData;

@@ -74,12 +74,10 @@ class DeviceInfoService {
 
 class LogEventWriter {
   LogEventWriter({
-    required AuthService authService,
-    required DeviceInfoService deviceInfoService,
+    required this._authService,
+    required this._deviceInfoService,
     http.Client? client,
-  })  : _authService = authService,
-        _deviceInfoService = deviceInfoService,
-        _client = client ?? client_factory.createHttpClient();
+  })  : _client = client ?? client_factory.createHttpClient();
 
   final AuthService _authService;
   final DeviceInfoService _deviceInfoService;

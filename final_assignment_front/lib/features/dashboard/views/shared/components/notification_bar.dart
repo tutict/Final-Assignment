@@ -2,7 +2,7 @@ import 'dart:developer' as developer;
 import 'package:final_assignment_front/shared/eva_icons_compat.dart';
 import 'package:final_assignment_front/config/routes/app_routes.dart';
 import 'package:final_assignment_front/constants/app_constants.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:get/get.dart';
 import 'package:final_assignment_front/shared/utils/navigation_helper.dart';
 

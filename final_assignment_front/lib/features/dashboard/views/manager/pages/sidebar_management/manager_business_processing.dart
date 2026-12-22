@@ -6,7 +6,7 @@ import 'package:final_assignment_front/features/dashboard/views/manager/pages/ma
 import 'package:final_assignment_front/features/dashboard/views/manager/pages/main_process/manager_appeal_management_page.dart';
 import 'package:final_assignment_front/features/dashboard/views/manager/pages/main_process/offense_list.dart';
 import 'package:final_assignment_front/features/dashboard/views/manager/pages/main_process/vehicle_list.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:get/get.dart';
 
 class ManagerBusinessProcessing extends StatefulWidget {

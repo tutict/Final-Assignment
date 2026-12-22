@@ -4,7 +4,7 @@
 /// 替代默认的转圈 loading。亮/暗模式自动取主题表面色。
 library;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// 单个会呼吸的占位块（圆角矩形）。
 class ShimmerBox extends StatelessWidget {

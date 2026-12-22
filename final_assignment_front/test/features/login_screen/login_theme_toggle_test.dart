@@ -1,7 +1,8 @@
 import 'package:final_assignment_front/config/themes/app_theme.dart';
 import 'package:final_assignment_front/core/theme/theme_controller.dart';
+import 'package:final_assignment_front/core/theme/app_theme_bridge.dart';
 import 'package:final_assignment_front/features/login_screen/login.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -20,8 +21,11 @@ void main() {
   testWidgets('登录页主题按钮会立即刷新整个登录界面', (tester) async {
     await tester.pumpWidget(
       GetMaterialApp(
-        theme: AppTheme.trafficEnforcementLight,
-        darkTheme: AppTheme.trafficEnforcementDark,
+        localizationsDelegates: appLocalizationsDelegates,
+        builder: (context, child) => AppThemeBridge(
+          theme: AppTheme.trafficEnforcementLight,
+          child: child!,
+        ),
         home: const LoginScreen(),
       ),
     );

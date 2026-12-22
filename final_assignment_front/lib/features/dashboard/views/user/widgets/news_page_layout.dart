@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 typedef NewsContentBuilder = Widget Function(
   BuildContext context,
@@ -568,7 +568,7 @@ class _NewsPageHeader extends StatelessWidget {
             const SizedBox(width: 10),
             _NewsMetaPill(label: badge!, accentColor: accentColor),
           ],
-          if (trailing != null) ...trailing!,
+          ...?trailing,
         ],
       ),
     );

@@ -1,7 +1,7 @@
 import 'package:final_assignment_front/core/theme/app_colors.dart';
 import 'package:final_assignment_front/features/api/progress_item_controller_api.dart';
 import 'package:final_assignment_front/features/model/progress_item.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class UnreadMessageBadge extends StatefulWidget {

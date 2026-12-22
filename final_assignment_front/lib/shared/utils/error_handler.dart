@@ -1,7 +1,7 @@
 import 'dart:developer' as developer;
 
 import 'package:final_assignment_front/core/network/app_exception.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:get/get.dart';
 
 class ErrorHandler {

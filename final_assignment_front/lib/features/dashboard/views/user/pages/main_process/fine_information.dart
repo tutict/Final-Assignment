@@ -15,7 +15,7 @@ import 'package:final_assignment_front/features/dashboard/views/user/pages/main_
 import 'package:final_assignment_front/features/model/fine_information.dart';
 import 'package:final_assignment_front/utils/helpers/app_helpers.dart';
 import 'package:final_assignment_front/utils/workflow_permissions.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:final_assignment_front/features/dashboard/views/shared/widgets/guide_controller.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import 'package:get/get.dart';

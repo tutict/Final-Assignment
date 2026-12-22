@@ -4,7 +4,7 @@
 /// 入场 / 数字滚动 / hover 反馈，避免每个页面各自手写动画。
 library;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// 统一的入场动画：淡入 + 轻微上移，支持可选的级联延迟。
 class FadeSlideIn extends StatefulWidget {

@@ -1,4 +1,5 @@
 import 'package:final_assignment_front/core/utils/app_logger.dart';
+import 'package:final_assignment_front/core/theme/theme_controller.dart';
 import 'package:final_assignment_front/core/auth/role_utils.dart';
 import 'package:final_assignment_front/config/navigation/shell_arguments.dart';
 import 'package:final_assignment_front/config/navigation/shell_navigation.dart';
@@ -14,7 +15,7 @@ import 'package:final_assignment_front/shared/utils/error_handler.dart';
 import 'package:final_assignment_front/utils/components/case_card.dart';
 import 'package:final_assignment_front/utils/components/project_card.dart';
 import 'package:final_assignment_front/utils/helpers/app_helpers.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:get/get.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -254,7 +255,7 @@ class ManagerDashboardController extends GetxController {
       ),
     );
 
-    Get.changeTheme(currentBodyTheme.value);
+    Get.find<ThemeController>().updateTheme(currentBodyTheme.value);
     _persistThemeSelection();
   }
 

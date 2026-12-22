@@ -5,61 +5,63 @@ publish_to: none
 version: 1.0.0+1
 
 environment:
-  sdk: ">=3.4.0 <4.0.0"
-  flutter: ">=3.22.0"
+  sdk: ">=3.14.0 <4.0.0"
+  flutter: ">=3.50.0"
 
 dependencies:
   flutter:
     sdk: flutter
   flutter_localizations:
     sdk: flutter
+  material_ui: ^1.14.0
+  cupertino_ui: ^1.1.8
 
   # State management
   get: ^4.7.3
 
   # Network
-  http: ^1.2.2
-  web_socket_channel: ^3.0.1
+  http: ^1.7.0
+  web_socket_channel: ^3.0.3
 
   # Local storage
   flutter_secure_storage: ^11.2.0
-  shared_preferences: ^2.3.2
+  shared_preferences: ^2.5.6
 
   # JWT
-  jwt_decoder: ^2.0.0
+  jwt_decoder: ^2.0.1
 
   # Utilities
-  uuid: ^4.5.1
-  intl: ^0.20.2
+  uuid: ^4.7.0
+  intl: ^0.20.3
   logger: ^2.8.0
   logging: ^1.3.0
 
   # JSON serialization
-  json_annotation: ^4.9.0
+  json_annotation: ^4.12.0
 
   # UI and visualization
   qr_flutter: ^4.1.0
   latlong2: ^0.10.1
-  flutter_map: ^8.3.2
-  path_provider: ^2.1.5
-  flutter_floating: ^2.0.1
+  flutter_map: ^8.4.0
+  path_provider: ^2.1.7
+  flutter_floating: ^2.0.2
   eva_icons_flutter: ^4.0.0
   local_captcha: ^1.0.5
   card_swiper: ^3.0.1
-  flutter_svg: ^2.2.2
+  flutter_svg: ^2.6.0
   percent_indicator: ^4.2.5
   flutter_login: ^7.0.0
-  fl_chart: ^1.2.0
-  flutter_cache_manager: ^3.4.5
-  web: ^1.1.1
+  fl_chart: ^1.3.2
+  flutter_cache_manager: ^3.6.0
+  web: ^1.1.2
 
 dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^6.0.0
-  build_runner: ^2.4.13
-  json_serializable: ^6.8.0
-  mockito: ^5.4.4
+  build_runner: ^2.17.2
+  json_serializable: ^6.15.2
+  mockito: ^5.9.1
 
 flutter:
   uses-material-design: true

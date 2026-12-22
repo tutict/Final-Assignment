@@ -2,6 +2,10 @@
 
 `final_assignment_front` 是当前主线前端，使用 Flutter Web 承载驾驶员端、普通管理员端和超级管理员端的页面联调。
 
+开发与 CI 使用 Flutter stable 3.50.4（随附 Dart 3.14.4）。项目最低要求 Flutter 3.50.0 / Dart 3.14.0；依赖版本由 `pubspec.lock` 固定。
+
+项目控件使用官方 `material_ui` / `cupertino_ui`。GetX 路由保持现有契约，在应用入口集中提供主题和本地化兼容桥；迁移决策见 [ADR-001](../docs/adr/ADR-001-flutter-design-library-migration.md)。
+
 ## 当前能力
 
 - 登录、注册、验证码刷新和本地会话保持

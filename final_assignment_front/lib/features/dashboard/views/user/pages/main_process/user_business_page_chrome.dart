@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:get/get.dart';
 
 enum UserBusinessStatusKind { error, empty, info, success }
@@ -191,8 +191,8 @@ class UserBusinessPageHeader extends StatelessWidget {
                     runSpacing: 8,
                     crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
-                      if (badgeWidget != null) badgeWidget,
-                      if (trailing != null) trailing!,
+                      ?badgeWidget,
+                      ?trailing,
                     ],
                   ),
                 ],

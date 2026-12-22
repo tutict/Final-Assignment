@@ -1,6 +1,6 @@
 import 'package:final_assignment_front/core/theme/app_colors.dart';
 import 'package:final_assignment_front/utils/helpers/app_helpers.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// 语义化状态色调。映射到 [AppColors] 里的交通执法语义色，
 /// 使状态徽章与当前主题（浅/深）保持一致，而非硬编码 Material 色。

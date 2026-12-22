@@ -1,7 +1,7 @@
 import 'dart:async';
 
 import 'package:final_assignment_front/config/themes/app_theme.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 
 class SidebarSettingsButton extends StatelessWidget {

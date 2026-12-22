@@ -5,7 +5,7 @@ import 'package:final_assignment_front/features/model/offense_information.dart';
 import 'package:final_assignment_front/shared/controllers/base_list_controller.dart';
 import 'package:final_assignment_front/utils/helpers/app_helpers.dart';
 import 'package:final_assignment_front/utils/services/auth_token_store.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:jwt_decoder/jwt_decoder.dart';
 
 enum OffenseFormMode { create, edit }

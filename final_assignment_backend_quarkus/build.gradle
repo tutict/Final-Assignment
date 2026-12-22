@@ -1,8 +1,15 @@
 plugins {
     id 'java'
-    id 'io.quarkus' version '3.39.4'
-    id 'org.graalvm.buildtools.native' version '0.11.1'
+    id 'io.quarkus' version '3.39.5'
+    id 'org.graalvm.buildtools.native' version '0.11.5'
     id 'me.champeau.jmh' version '0.7.3'
+}
+
+// Configure exclusions before runtimeClasspath is resolved.
+configurations.configureEach {
+    exclude group: 'ch.qos.logback'
+    exclude group: 'org.slf4j', module: 'slf4j-simple'
+    exclude group: 'org.slf4j', module: 'slf4j-jdk14'
 }
 
 java {
@@ -20,7 +27,7 @@ repositories {
 }
 
 dependencies {
-    implementation enforcedPlatform('io.quarkus.platform:quarkus-bom:3.39.4')
+    implementation enforcedPlatform('io.quarkus.platform:quarkus-bom:3.39.5')
     implementation 'io.quarkus:quarkus-arc'
     implementation 'io.quarkus:quarkus-scheduler'
     implementation 'io.quarkus:quarkus-config-yaml'
@@ -29,12 +36,12 @@ dependencies {
     implementation 'io.vertx:vertx-web-client'
     implementation 'io.quarkus:quarkus-vertx'
     implementation 'io.quarkus:quarkus-kafka-client'
-    implementation 'io.quarkiverse.mybatis:quarkus-mybatis-plus:2.4.2'
+    implementation 'io.quarkiverse.mybatis:quarkus-mybatis-plus:2.4.3'
     implementation 'org.mindrot:jbcrypt:0.4'
     implementation 'io.quarkus:quarkus-security'
     // Post-quantum cryptography: ML-KEM (FIPS 203) for refresh-token-at-rest encryption
-    implementation 'org.bouncycastle:bcprov-jdk18on:1.86'
-    implementation 'org.bouncycastle:bcpkix-jdk18on:1.86'
+    implementation 'org.bouncycastle:bcprov-jdk18on'
+    implementation 'org.bouncycastle:bcpkix-jdk18on'
     implementation 'io.quarkus:quarkus-jdbc-mysql'
     implementation 'io.quarkus:quarkus-cache'
     implementation 'io.quarkus:quarkus-redis-cache'
@@ -43,19 +50,19 @@ dependencies {
     implementation 'io.quarkus:quarkus-smallrye-jwt'
     implementation 'io.quarkus:quarkus-smallrye-jwt-build'
     implementation 'io.quarkus:quarkus-messaging-kafka'
-    implementation 'io.smallrye.reactive:smallrye-reactive-messaging-api:4.37.0'
+    implementation 'io.smallrye.reactive:smallrye-reactive-messaging-api'
     implementation 'org.openjdk.jmh:jmh-core:1.37'
     implementation 'io.quarkus:quarkus-qute'
-    implementation 'io.quarkiverse.langchain4j:quarkus-langchain4j-ollama:1.13.3'
+    implementation 'io.quarkiverse.langchain4j:quarkus-langchain4j-ollama:1.13.6'
     implementation 'io.quarkus:quarkus-rest'
     implementation 'io.quarkus:quarkus-rest-client'
     implementation 'io.quarkus:quarkus-rest-jsonb'
     implementation 'org.apache.pdfbox:pdfbox:3.0.8'
-    implementation 'org.graalvm.polyglot:polyglot:25.3.4.1'
+    implementation 'org.graalvm.polyglot:polyglot:25.6.5.1'
     implementation 'org.testcontainers:testcontainers:2.0.5'
-    compileOnly 'org.projectlombok:lombok:1.18.46'
-    runtimeOnly 'org.graalvm.polyglot:python:25.3.4.1'
-    annotationProcessor 'org.projectlombok:lombok:1.18.46'
+    compileOnly 'org.projectlombok:lombok:1.18.48'
+    runtimeOnly 'org.graalvm.polyglot:python:25.6.5.1'
+    annotationProcessor 'org.projectlombok:lombok:1.18.48'
     annotationProcessor 'org.openjdk.jmh:jmh-generator-annprocess:1.37'
     testImplementation 'io.smallrye.config:smallrye-config:3.18.3'
     testImplementation 'io.quarkus:quarkus-junit5'
@@ -73,10 +80,4 @@ compileJava {
 
 compileTestJava {
     options.encoding = 'UTF-8'
-}
-
-configurations.configureEach {
-    exclude group: 'ch.qos.logback'
-    exclude group: 'org.slf4j', module: 'slf4j-simple'
-    exclude group: 'org.slf4j', module: 'slf4j-jdk14'
 }

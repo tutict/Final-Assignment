@@ -17,7 +17,7 @@ import 'package:final_assignment_front/features/model/register_request.dart';
 import 'package:final_assignment_front/shared/utils/navigation_helper.dart';
 import 'package:final_assignment_front/utils/components/local_captcha_main.dart';
 import 'package:final_assignment_front/utils/services/auth_token_store.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:get/get.dart';
 import 'package:uuid/uuid.dart';
 
@@ -159,7 +159,7 @@ class _LoginScreenState extends State<LoginScreen> {
       ...data,
       'username': resolvedUsername,
       'email': resolvedEmail,
-      if (jwtRoles != null) 'roleCodes': jwtRoles,
+      'roleCodes': ?jwtRoles,
     });
   }
 

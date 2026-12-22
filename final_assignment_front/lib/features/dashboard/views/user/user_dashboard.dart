@@ -20,7 +20,7 @@ import 'package:final_assignment_front/utils/components/floating_window.dart';
 import 'package:final_assignment_front/utils/components/responsive_builder.dart';
 import 'package:final_assignment_front/utils/navigation/page_resolver.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:get/get.dart';
 import 'dart:developer' as developer;
 import 'dart:math' as math;

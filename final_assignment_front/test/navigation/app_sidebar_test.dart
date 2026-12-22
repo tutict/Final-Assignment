@@ -2,7 +2,7 @@
 import 'package:final_assignment_front/config/navigation/shell_navigation.dart';
 import 'package:final_assignment_front/features/dashboard/views/shared/components/progress_detail.dart';
 import 'package:final_assignment_front/features/dashboard/views/shared/widgets/app_sidebar.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {

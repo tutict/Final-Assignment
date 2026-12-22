@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:get/get.dart';
 
 /// ListProfilImage 小部件用于显示一个可滚动的个人资料图片列表。

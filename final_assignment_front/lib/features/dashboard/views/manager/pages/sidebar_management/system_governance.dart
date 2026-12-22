@@ -5,7 +5,7 @@ import 'package:final_assignment_front/features/dashboard/views/manager/pages/lo
 import 'package:final_assignment_front/features/dashboard/views/manager/pages/logs/system_log_page.dart';
 import 'package:final_assignment_front/features/dashboard/views/manager/pages/sidebar_management/rag_management_page.dart';
 import 'package:final_assignment_front/features/dashboard/views/shared/widgets/dashboard_page_template.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:get/get.dart';
 
 class SystemGovernancePage extends StatefulWidget {

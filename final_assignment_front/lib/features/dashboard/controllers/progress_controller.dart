@@ -114,7 +114,7 @@ class ProgressController extends BaseListController<ProgressItem> {
         await fetchProgress();
         _showSnackbar('成功', '进度提交成功');
       },
-      onError: (_, __) =>
+      onError: (_, _) =>
           _showSnackbar('错误', errorMessage.value, isError: true),
     );
   }
@@ -147,7 +147,7 @@ class ProgressController extends BaseListController<ProgressItem> {
         await fetchProgress();
         _showSnackbar('成功', '进度更新成功');
       },
-      onError: (_, __) =>
+      onError: (_, _) =>
           _showSnackbar('错误', errorMessage.value, isError: true),
     );
   }
@@ -168,7 +168,7 @@ class ProgressController extends BaseListController<ProgressItem> {
         await fetchProgress();
         _showSnackbar('成功', '状态更新成功');
       },
-      onError: (_, __) =>
+      onError: (_, _) =>
           _showSnackbar('错误', errorMessage.value, isError: true),
     );
   }
@@ -180,7 +180,7 @@ class ProgressController extends BaseListController<ProgressItem> {
         await fetchProgress();
         _showSnackbar('成功', '进度删除成功');
       },
-      onError: (_, __) =>
+      onError: (_, _) =>
           _showSnackbar('错误', errorMessage.value, isError: true),
     );
   }

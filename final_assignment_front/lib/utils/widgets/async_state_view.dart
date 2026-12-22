@@ -1,6 +1,6 @@
 import 'package:final_assignment_front/config/themes/app_theme.dart';
 import 'package:final_assignment_front/core/theme/app_colors.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 class LoadingView extends StatelessWidget {
   const LoadingView({super.key, this.message});

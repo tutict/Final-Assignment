@@ -2,7 +2,7 @@ import 'package:final_assignment_front/core/utils/app_logger.dart';
 import 'package:final_assignment_front/features/model/chat_action.dart';
 import 'package:final_assignment_front/utils/services/api_client.dart';
 import 'package:final_assignment_front/utils/ui/ui_utils.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 typedef ChatActionHandler = Future<void> Function(ChatAction action);
 typedef ChatConfirmHandler = Future<bool> Function();
@@ -18,13 +18,13 @@ class ChatActionExecutor with BaseApiClient {
 
   ChatActionExecutor({
     this.context,
-    ApiClient? apiClient,
+    this._apiClient,
     this.onNavigate,
     this.onFillForm,
     this.onCallApi,
     this.onShowModal,
     this.onConfirm,
-  }) : _apiClient = apiClient;
+  });
 
   @override
   ApiClient get apiClient {

@@ -4,7 +4,7 @@ import 'package:final_assignment_front/utils/services/api_client.dart';
 class OAuth implements Authentication {
   String _accessToken;
 
-  OAuth({required String accessToken}) : _accessToken = accessToken;
+  OAuth({required this._accessToken});
 
   @override
   void applyToParams(

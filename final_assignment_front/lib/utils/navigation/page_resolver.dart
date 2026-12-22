@@ -36,7 +36,7 @@ import 'package:final_assignment_front/features/dashboard/views/user/pages/perso
 import 'package:final_assignment_front/features/dashboard/views/user/pages/personal/personal_main.dart';
 import 'package:final_assignment_front/features/dashboard/views/user/pages/personal/setting/setting_main.dart';
 import 'package:final_assignment_front/features/dashboard/views/user/pages/scanner/main_scan.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 Widget? resolveDashboardPage(String routeName) {
   switch (routeName) {

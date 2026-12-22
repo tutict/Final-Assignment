@@ -1,5 +1,5 @@
 import 'package:final_assignment_front/shared/eva_icons_compat.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// SearchField 是一个自定义搜索字段，支持外部搜索回调
 class SearchField extends StatelessWidget {

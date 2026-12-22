@@ -88,10 +88,18 @@ class AppSnackbar {
       snackPosition: SnackPosition.BOTTOM,
       backgroundColor: backgroundColor,
       colorText: onColor,
-      mainButton: actionText != null
-          ? TextButton(
-              onPressed: onAction ?? () {},
-              child: Text(actionText, style: TextStyle(color: onColor)),
+      messageText: actionText != null
+          ? Material(
+              color: Colors.transparent,
+              child: Row(
+                children: [
+                  Expanded(child: Text(message, style: TextStyle(color: onColor))),
+                  TextButton(
+                    onPressed: onAction ?? () {},
+                    child: Text(actionText, style: TextStyle(color: onColor)),
+                  ),
+                ],
+              ),
             )
           : null,
     );

@@ -3,7 +3,7 @@ import 'dart:convert';
 
 import 'package:final_assignment_front/core/network/api_client.dart';
 import 'package:final_assignment_front/core/utils/app_logger.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:get/get.dart';
 
 class AppealStatusChange {

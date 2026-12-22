@@ -5,8 +5,7 @@ import 'package:flutter/widgets.dart';
 import 'package:get/get.dart';
 
 class AppLifecycleObserver extends GetxService with WidgetsBindingObserver {
-  AppLifecycleObserver({required LogEventWriter logWriter})
-      : _logWriter = logWriter;
+  AppLifecycleObserver({required this._logWriter});
 
   final LogEventWriter _logWriter;
   bool _started = false;
