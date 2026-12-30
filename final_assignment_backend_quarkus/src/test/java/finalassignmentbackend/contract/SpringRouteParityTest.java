@@ -57,7 +57,9 @@ class SpringRouteParityTest {
      * Quarkus port. When a route here gets ported, remove it from this set;
      * when a new Spring route is missing here, add it (or port it).
      */
-    private static final Set<String> KNOWN_SPRING_ROUTES_MISSING_FROM_QUARKUS = Set.of();
+    // ADR-003 section 7 stages the other backend ports after the unified Spring work.
+    private static final Set<String> KNOWN_SPRING_ROUTES_MISSING_FROM_QUARKUS = Set.of(
+            "GET /api/appeals/page");
 
     /**
      * Baseline snapshot of Quarkus routes that have no Spring counterpart:
