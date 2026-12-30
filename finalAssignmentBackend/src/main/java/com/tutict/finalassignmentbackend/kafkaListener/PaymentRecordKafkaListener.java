@@ -35,19 +35,19 @@ public class PaymentRecordKafkaListener {
     }
 
     @KafkaListener(topics = "${kafka.topics.payment.create:payment_record_create}", groupId = "${kafka.groups.payment:paymentRecordGroup}", concurrency = "3")
-    public void onPaymentRecordCreate(@Header(value = KafkaHeaders.RECEIVED_KEY, required = false) byte[] rawKey,
+    public void onPaymentRecordCreate(@Header(value = KafkaHeaders.RECEIVED_KEY, required = false) String rawKey,
                                       @Payload String message,
                                       Acknowledgment ack) {
         log.log(Level.INFO, "Received Kafka message for PaymentRecord create (payload omitted)");
-        processMessage(asKey(rawKey), message, "create", ack);
+        processMessage(rawKey, message, "create", ack);
     }
 
     @KafkaListener(topics = "${kafka.topics.payment.update:payment_record_update}", groupId = "${kafka.groups.payment:paymentRecordGroup}", concurrency = "3")
-    public void onPaymentRecordUpdate(@Header(value = KafkaHeaders.RECEIVED_KEY, required = false) byte[] rawKey,
+    public void onPaymentRecordUpdate(@Header(value = KafkaHeaders.RECEIVED_KEY, required = false) String rawKey,
                                       @Payload String message,
                                       Acknowledgment ack) {
         log.log(Level.INFO, "Received Kafka message for PaymentRecord update (payload omitted)");
-        processMessage(asKey(rawKey), message, "update", ack);
+        processMessage(rawKey, message, "update", ack);
     }
 
     private void processMessage(String idempotencyKey, String message, String action, Acknowledgment ack) {
@@ -85,7 +85,7 @@ public class PaymentRecordKafkaListener {
                 "PaymentRecord",
                 action,
                 key -> false,
-                ignored -> processPayload(payload, action),
+                ignored -> processPayload(payload, action, idempotencyKey),
                 (key, result) -> {
                     if (result != null && result.getPaymentId() != null) {
                         paymentRecordService.markHistorySuccess(key, result.getPaymentId());
@@ -95,7 +95,7 @@ public class PaymentRecordKafkaListener {
         );
     }
 
-    private PaymentRecord processPayload(PaymentRecord payload, String action) {
+    private PaymentRecord processPayload(PaymentRecord payload, String action, String key) {
         logPaymentGovernance(PaymentGovernanceLogFactory.shadowClassification(
                 PaymentGovernanceSource.KAFKA,
                 paymentGovernanceClassifier.classifyKafkaMutation(action, false),
@@ -105,17 +105,13 @@ public class PaymentRecordKafkaListener {
 
         if ("create".equalsIgnoreCase(action)) {
             payload.setPaymentId(null);
-            return paymentRecordService.createPaymentRecord(payload);
+            return paymentRecordService.createPaymentRecord(payload, key);
         }
         if ("update".equalsIgnoreCase(action)) {
-            return paymentRecordService.updatePaymentRecord(payload);
+            return paymentRecordService.updatePaymentRecord(payload, key);
         }
         log.log(Level.WARNING, "Unsupported PaymentRecord action: {0}", action);
         return null;
-    }
-
-    private String asKey(byte[] rawKey) {
-        return rawKey == null ? null : new String(rawKey);
     }
 
     private boolean isBlank(String value) {

@@ -22,6 +22,9 @@ import java.util.Set;
 
 @Service
 public class ConsultationFeedbackService {
+    private com.tutict.finalassignmentbackend.common.idempotency.IdempotentCommandExecutor commands;
+    @org.springframework.beans.factory.annotation.Autowired
+    public void setCommands(com.tutict.finalassignmentbackend.common.idempotency.IdempotentCommandExecutor commands) { this.commands=commands; }
 
     static final int MAX_CONTENT = 2000;
     static final int MAX_KEY = 128;
@@ -85,10 +88,24 @@ public class ConsultationFeedbackService {
         if (key != null && key.codePointCount(0, key.length()) > MAX_KEY) {
             throw new IllegalArgumentException("幂等键过长");
         }
+        // The existing feedback protocol allows 128 characters; the shared ledger column allows 64.
+        String ledgerKey = key == null ? null : com.tutict.finalassignmentbackend.reliability.LedgerBodyFingerprint.sha256("FEEDBACK|" + key).substring(7);
+        String fingerprint=com.tutict.finalassignmentbackend.reliability.CommandFingerprint.of(java.util.Arrays.asList(
+                username,requiredContent(firstText(body,"content","feedback")),
+                firstText(body,"feedbackType","type").isBlank()?"咨询":firstText(body,"feedbackType","type"),
+                firstText(body,"contact"),normalizeStatus(firstText(body,"status"),staff,"Pending")));
+        return commands.execute(ledgerKey,"FEEDBACK_CREATE","/api/feedback",fingerprint,
+                ()->insertFeedback(username,staff,body,key),
+                saved->((Number)saved.body().get("feedbackId")).longValue(),
+                ()->new SavedFeedback(replayOwned(findByKey(key),username),false)).value();
+    }
+
+    private SavedFeedback insertFeedback(String username, boolean staff, Map<String, Object> body, String idempotencyKey) {
+        String key = blankToNull(idempotencyKey);
         if (key != null) {
             Map<String, Object> existing = findByKey(key);
             if (existing != null) {
-                return new SavedFeedback(replay(existing, username), false);
+                return new SavedFeedback(replay(existing, username, body), false);
             }
         }
         String content = requiredContent(firstText(body, "content", "feedback"));
@@ -127,13 +144,14 @@ public class ConsultationFeedbackService {
             }
             Map<String, Object> existing = findByKey(key);
             if (existing != null) {
-                return new SavedFeedback(replay(existing, username), false);
+                return new SavedFeedback(replay(existing, username, body), false);
             }
             // 并发窗口内唯一键被占用但回查不到行：仍按幂等冲突处理，避免 5xx。
             throw new IdempotencyConflictException("幂等键已被使用");
         }
         Number id = keys.getKey();
-        return new SavedFeedback(toResponse(id == null ? 0L : id.longValue(), username, type, content, contact, status, createdAt), true);
+        if (id == null) throw new IllegalStateException("Feedback insert returned no identifier");
+        return new SavedFeedback(toResponse(id.longValue(), username, type, content, contact, status, createdAt), true);
     }
 
     public Map<String, Object> update(String username, boolean staff, long feedbackId, Map<String, Object> body) {
@@ -169,7 +187,20 @@ public class ConsultationFeedbackService {
         return current;
     }
 
-    private Map<String, Object> replay(Map<String, Object> existing, String username) {
+    private Map<String, Object> replay(Map<String, Object> existing, String username, Map<String,Object> body) {
+        replayOwned(existing, username);
+        String type=firstText(body,"feedbackType","type");
+        if(type.isBlank()) type="咨询";
+        if (!requiredContent(firstText(body,"content","feedback")).equals(existing.get("content"))
+                || !type.equals(existing.get("feedbackType"))
+                || !firstText(body,"contact").equals(existing.get("contact"))) {
+            throw new IdempotencyConflictException("幂等键已被用于不同的反馈内容");
+        }
+        return existing;
+    }
+
+    private Map<String, Object> replayOwned(Map<String, Object> existing, String username) {
+        if (existing == null) throw new EntityNotFoundException("Recorded feedback no longer exists");
         if (!username.equals(String.valueOf(existing.get("username")))) {
             throw new IdempotencyConflictException("幂等键已被使用");
         }

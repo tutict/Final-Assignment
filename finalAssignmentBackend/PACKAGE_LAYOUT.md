@@ -29,16 +29,22 @@ Controller 只负责协议适配、鉴权注解、请求校验和响应包装。
 | --- | --- |
 | `service.auth` | JWT、刷新令牌、黑名单、登录注册、当前用户画像 |
 | `service.admin` | 系统用户、角色、权限、配置、备份任务 |
-| `service.appeal` | 申诉记录和申诉审核 |
+| `service.appeal` | 保留外部 service/action 与查询缓存的兼容 facade |
+| `appeal.application` | 创建、更新、审核及关联违法变更；完整命令拥有数据库事务与幂等成功记录 |
+| `appeal.domain` | 申诉状态、合并规则和领域请求身份；事件转换从单一表派生 |
+| `appeal.query` | 查询、分页与展示；不参与命令状态判断 |
 | `service.driver` | 驾驶员档案、车辆信息、驾驶员车辆绑定 |
 | `service.offense` | 违法记录、违法类型、扣分、罚款 |
-| `service.payment` | 缴费记录和缴费状态 |
+| `service.payment` | 所有流水变更、净退款汇总、罚款锁定与提交后查询投影；旧状态路由通过适配器翻译 |
+| `payment.domain` | 流水 Pending/Success/Failed/Refunded/Cancelled，区分罚款结清状态 |
 | `service.audit` | 登录日志、操作日志、系统日志 |
 | `service.ai` | AI 聊天、联网搜索、工具调用适配 |
 | `service.messaging` | Kafka、WebSocket/SSE、业务进度推送 |
 | `service.system` | 请求历史、幂等记录和系统支撑服务 |
 
 Service 层应保持事务边界清楚。跨表组合查询可以放在专门的业务视图服务中，避免 Controller 直接拼装多个 Mapper。
+
+幂等命令通过 `IdempotentCommandExecutor` / `LedgerHistoryReserve` 在同一事务完成 claim、业务变更和成功标记；领域提供完整指纹。命令从数据库读取，缓存和 Elasticsearch 保留查询职责。支付按关联罚款 ID 排序加锁，再更新流水与净额，避免不同流水的行锁和罚款聚合锁形成交叉等待。
 
 ## AI 与 RAG
 
@@ -51,7 +57,7 @@ Service 层应保持事务边界清楚。跨表组合查询可以放在专门的
 | `rag.ingestion` | 数据库源抽取、上传文件解析、PDF/DOCX/XLSX 等格式处理 |
 | `rag.chunk` | 文本分块和 chunk 规范化 |
 | `rag.indexing` | 回填任务、索引编排、alias 切换 |
-| `rag.service` | RAG 文档、chunk、embedding task 的持久化服务 |
+| `rag.service` | 文档、chunk、embedding task 的持久化；RagDocumentCommands 收口手工录入的幂等与事务 |
 | `rag.entity` / `rag.mapper` | RAG MySQL 表对应的实体和 Mapper |
 
 当前 RAG 上传解析支持 `txt`、`md`、`csv`、`tsv`、`json`、`docx`、`xlsx` 和 `pdf`。扫描版 PDF 在本机安装 Tesseract（chi_sim+eng）后自动 OCR。
@@ -88,7 +94,8 @@ Elasticsearch 文档保留在 `entity.elastic`，因为它们是搜索读模型�
 
 | 包 | 职责 |
 | --- | --- |
-| `common.idempotency` | HTTP 幂等请求和 Kafka 消息幂等执行器 |
+| `common.idempotency` / `reliability` | HTTP/Kafka 幂等执行、CAS、完整指纹、历史重放及终态保护 |
+| `common.cache` | 单次提交后缓存失效；拆开 transaction-aware decorator，回滚不失效 |
 | `config.security.SecurityRoleUtils` | 角色判断和 Spring Security authority 边界处理 |
 | `cdc` | MySQL CDC 到 Elasticsearch 的同步消费 |
 | `elasticsearch` | 搜索索引、文档投影、模糊搜索支持 |
@@ -118,7 +125,7 @@ Kafka Listener 默认应使用 `IdempotentKafkaMessageProcessor`。只有违法�
 
 | 新能力 | 推荐位置 |
 | --- | --- |
-| 新业务接口 | `controller.business` + 对应 `service.<domain>` |
+| 新业务接口 | `controller.business` + 领域应用入口；申诉复用 `appeal.application`，不要新增纯转发层 |
 | 新后台治理接口 | `controller.admin` 或 `controller.audit` |
 | 超级管理员 RAG 能力 | `controller.rag` + `rag.*` |
 | AI agent 动作 | `ai.chat` / `ai.prompt`，必要时调用领域 Service |

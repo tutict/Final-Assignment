@@ -193,15 +193,9 @@ public class SysUserService {
     @Transactional
     @CacheEvict(cacheNames = CACHE_NAME, allEntries = true)
     public void updateOwnPassword(String username, String rawPassword) {
-        String password = rawPassword == null ? "" : rawPassword.trim();
-        if (password.length() >= 2 && password.startsWith("\"") && password.endsWith("\"")) {
-            password = password.substring(1, password.length() - 1);
-        }
-        if (password.length() < 8) {
-            throw new IllegalArgumentException("密码至少 8 位");
-        }
+        com.tutict.finalassignmentbackend.security.PasswordRules.requireNew(rawPassword);
         SysUser existing = requireByUsername(username);
-        existing.setPassword(passwordEncoder.encode(password));
+        existing.setPassword(passwordEncoder.encode(rawPassword));
         existing.setSalt(null);
         existing.setPasswordUpdateTime(LocalDateTime.now());
         existing.setUpdatedAt(LocalDateTime.now());

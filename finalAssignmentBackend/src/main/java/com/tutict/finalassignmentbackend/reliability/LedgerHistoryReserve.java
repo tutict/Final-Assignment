@@ -10,6 +10,9 @@ import org.springframework.stereotype.Service;
 @Service
 public class LedgerHistoryReserve {
 
+    /** A historical request verified against the domain record by its caller. */
+    public record LegacyRequest(String businessType, String method, String url, String fingerprint) {}
+
     private final SysRequestHistoryMapper historyMapper;
     private final ReliabilityMetrics metrics;
 
@@ -23,26 +26,38 @@ public class LedgerHistoryReserve {
     }
 
     public void reserve(String idempotencyKey, String businessType, String method, String url, String fingerprint, Long businessId) {
+        reserve(idempotencyKey,businessType,method,url,fingerprint,businessId,null);
+    }
+
+    public void reserve(String idempotencyKey, String businessType, String method, String url, String fingerprint, Long businessId, String legacyFingerprint) {
+        reserve(idempotencyKey, businessType, method, url, fingerprint, businessId, legacyFingerprint, null);
+    }
+
+    public void reserve(String idempotencyKey, String businessType, String method, String url, String fingerprint,
+                        Long businessId, String legacyFingerprint, LegacyRequest legacyRequest) {
         if (idempotencyKey == null || idempotencyKey.isBlank()) {
             throw new IllegalArgumentException("Idempotency-Key must not be blank");
+        }
+        if (idempotencyKey.codePointCount(0, idempotencyKey.length()) > 64) {
+            throw new IllegalArgumentException("Idempotency-Key must not exceed 64 characters");
         }
         String storedFingerprint = fingerprint == null || fingerprint.isBlank()
                 ? LedgerBodyFingerprint.sha256("")
                 : fingerprint;
         SysRequestHistory existing = historyMapper.selectByIdempotencyKey(idempotencyKey);
         if (existing != null) {
-            apply(existing, storedFingerprint, businessType, method, url, businessId);
+            apply(existing, storedFingerprint, businessType, method, url, businessId, legacyFingerprint, legacyRequest);
             return;
         }
         SysRequestHistory history = newHistory(idempotencyKey, businessType, method, url, storedFingerprint, businessId);
         try {
             historyMapper.insert(history);
         } catch (DataIntegrityViolationException ex) {
-            SysRequestHistory winner = historyMapper.selectByIdempotencyKey(idempotencyKey);
+            SysRequestHistory winner = historyMapper.selectCurrentByIdempotencyKey(idempotencyKey);
             if (winner == null) {
-                throw new IdempotencyReplayException("Duplicate ledger request detected");
+                throw new IdempotencyInProgressException("Competing ledger request is not yet visible");
             }
-            apply(winner, storedFingerprint, businessType, method, url, businessId);
+            apply(winner, storedFingerprint, businessType, method, url, businessId, legacyFingerprint, legacyRequest);
         }
     }
 
@@ -74,11 +89,25 @@ public class LedgerHistoryReserve {
         historyMapper.markFailedIfNotSuccess(history.getId(), stored, java.time.LocalDateTime.now());
     }
 
-    private void apply(SysRequestHistory existing, String fingerprint, String businessType, String method, String url, Long businessId) {
+    private void apply(SysRequestHistory existing, String fingerprint, String businessType, String method, String url,
+                       Long businessId, String legacyFingerprint, LegacyRequest legacyRequest) {
+        boolean legacyScope = legacyRequest != null
+                && java.util.Objects.equals(existing.getBusinessType(), legacyRequest.businessType())
+                && java.util.Objects.equals(existing.getRequestMethod(), legacyRequest.method())
+                && java.util.Objects.equals(existing.getRequestUrl(), legacyRequest.url())
+                && java.util.Objects.equals(existing.getRequestParams(), legacyRequest.fingerprint());
+        // Legacy rows may omit scope metadata; new reservations always populate it.
+        if (!legacyScope && (hasScope(existing.getBusinessType(), "GENERAL") && !java.util.Objects.equals(existing.getBusinessType(), businessType)
+                || hasScope(existing.getRequestMethod(), "UNKNOWN") && !java.util.Objects.equals(existing.getRequestMethod(), method)
+                || hasScope(existing.getRequestUrl(), "") && !java.util.Objects.equals(existing.getRequestUrl(), url))) {
+            throw new IdempotencyConflictException("Idempotency-Key belongs to another operation");
+        }
         LocalDateTime stamp = existing.getUpdatedAt() != null ? existing.getUpdatedAt() : existing.getCreatedAt();
         Duration age = stamp == null ? Duration.ZERO : Duration.between(stamp, LocalDateTime.now());
         LedgerIdempotencyDecider.Outcome outcome = LedgerIdempotencyDecider.decide(
-                true, existing.getBusinessStatus(), existing.getRequestParams(), fingerprint, age);
+                true, existing.getBusinessStatus(), existing.getRequestParams(),
+                legacyScope ? legacyRequest.fingerprint()
+                        : legacyFingerprint!=null&&legacyFingerprint.equals(existing.getRequestParams())?legacyFingerprint:fingerprint, age);
         switch (outcome) {
             case REPLAY -> throw new IdempotencyReplayException("Duplicate ledger request detected");
             case CONFLICT -> {
@@ -112,6 +141,10 @@ public class LedgerHistoryReserve {
                 existing.setUpdatedAt(now);
             }
         }
+    }
+
+    private static boolean hasScope(String value, String schemaDefault) {
+        return value != null && !value.equals(schemaDefault);
     }
 
     private static SysRequestHistory newHistory(String key, String businessType, String method, String url, String fingerprint, Long businessId) {

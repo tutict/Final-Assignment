@@ -8,7 +8,6 @@ import { useConfirm } from '../../hooks/useConfirm';
 import { useModalState } from '../../hooks/useModalState';
 import { buildColumns } from '../../utils/buildColumns';
 import { getErrorMessage } from '../../utils/errorMessages';
-import { normalizeText } from '../../utils/format';
 import { canApprove, canReject } from '../../utils/workflowPermissions';
 import { getStatusLabel } from '../../utils/statusLabels';
 import type { EntityField } from '../../config/entityTypes';
@@ -44,7 +43,7 @@ export default function AppealManagementPage() {
     close,
   } = useModalState();
 
-  const { data, isLoading, isError, error, approve, reject, isUpdating } = useAppealManagement();
+  const { data, isLoading, isError, error, approve, reject, isUpdating, page, setPage, size, total } = useAppealManagement({search});
 
   const handleCloseDetail = () => {
     setRejectReason('');
@@ -60,17 +59,6 @@ export default function AppealManagementPage() {
   };
 
   const rows: AppealRow[] = Array.isArray(data) ? (data as AppealRow[]) : [];
-
-  const filteredRows = useMemo(() => {
-    if (!search.trim()) return rows;
-    const query = normalizeText(search);
-    return rows.filter((row) =>
-      row.__fetchError ||
-      [row.appealReason, row.appellantName, row.processStatus].some((value) =>
-        normalizeText(value).includes(query)
-      )
-    );
-  }, [rows, search]);
 
   const columns = useMemo(() => buildColumns(appealColumnFields), []);
 
@@ -117,12 +105,17 @@ export default function AppealManagementPage() {
       {isError ? <div className="form-error">{getErrorMessage(error)}</div> : null}
       <DataTable
         columns={columns}
-        rows={filteredRows}
+        rows={rows}
         onView={handleOpenDetail}
         getRowErrorMessage={(row) =>
           (row as AppealRow)?.__fetchError ? '申诉信息加载失败，请刷新重试' : null
         }
       />
+      <div className="pagination">
+        <button disabled={page===1||isLoading} onClick={()=>setPage(page-1)}>上一页</button>
+        <span>第 {page} / {Math.max(1,Math.ceil(total/size))} 页 · 共 {total} 条</span>
+        <button disabled={page*size>=total||isLoading} onClick={()=>setPage(page+1)}>下一页</button>
+      </div>
       <Modal
         isOpen={isDetailOpen}
         title="申诉详情"

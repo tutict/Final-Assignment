@@ -14,7 +14,7 @@ public class UserUpdateRequest {
     @Size(min = 3, max = 50, message = "用户名长度 3~50 位")
     private String username;
 
-    @Size(min = 8, max = 100, message = "密码长度 8~100 位")
+    @com.tutict.finalassignmentbackend.security.NewPassword(optional=true)
     private String password;
 
     @Email(message = "邮箱格式不正确")

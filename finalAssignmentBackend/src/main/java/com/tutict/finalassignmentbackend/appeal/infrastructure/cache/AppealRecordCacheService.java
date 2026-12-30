@@ -2,23 +2,22 @@ package com.tutict.finalassignmentbackend.appeal.infrastructure.cache;
 
 import org.springframework.cache.Cache;
 import org.springframework.cache.CacheManager;
+import org.springframework.cache.transaction.TransactionAwareCacheDecorator;
 import org.springframework.stereotype.Service;
+import com.tutict.finalassignmentbackend.common.cache.CommittedCacheInvalidator;
 
 @Service
 public class AppealRecordCacheService {
 
     public static final String CACHE_NAME = "appealRecordCache";
 
-    private final CacheManager cacheManager;
+    private final CommittedCacheInvalidator invalidator;
 
     public AppealRecordCacheService(CacheManager cacheManager) {
-        this.cacheManager = cacheManager;
+        this.invalidator = new CommittedCacheInvalidator(cacheManager);
     }
 
     public void evictAll() {
-        Cache cache = cacheManager.getCache(CACHE_NAME);
-        if (cache != null) {
-            cache.clear();
-        }
+        invalidator.invalidate(CACHE_NAME);
     }
 }

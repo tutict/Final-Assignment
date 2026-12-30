@@ -2,7 +2,6 @@ package com.tutict.finalassignmentbackend.service.auth;
 
 import com.tutict.finalassignmentbackend.config.login.jwt.TokenProvider;
 import com.tutict.finalassignmentbackend.config.websocket.WsAction;
-import com.tutict.finalassignmentbackend.config.NetWorkHandler;
 import com.tutict.finalassignmentbackend.config.websocket.WsTicketService;
 import com.tutict.finalassignmentbackend.dto.mapper.UserResponseMapper;
 import com.tutict.finalassignmentbackend.dto.request.RefreshRequest;
@@ -75,7 +74,7 @@ public class AuthWsService {
     private final TokenBlacklistService tokenBlacklistService;
     private final DriverInformationService driverInformationService;
     private final WsTicketService wsTicketService;
-    private final NetWorkHandler netWorkHandler;
+    private final UserConnectionCloser netWorkHandler;
 
     @Autowired
     public AuthWsService(TokenProvider tokenProvider,
@@ -89,7 +88,7 @@ public class AuthWsService {
                          TokenBlacklistService tokenBlacklistService,
                          DriverInformationService driverInformationService,
                          WsTicketService wsTicketService,
-                         com.tutict.finalassignmentbackend.config.NetWorkHandler netWorkHandler) {
+                         UserConnectionCloser netWorkHandler) {
         this.tokenProvider = tokenProvider;
         this.auditLoginLogService = auditLoginLogService;
         this.sysUserService = sysUserService;
@@ -452,6 +451,7 @@ public class AuthWsService {
         if (!StringUtils.hasText(registerRequest.getPassword())) {
             throw new IllegalArgumentException("Password must not be blank");
         }
+        com.tutict.finalassignmentbackend.security.PasswordRules.requireNew(registerRequest.getPassword());
     }
 
     private boolean authenticateUser(SysUser user, String password) {
@@ -654,19 +654,13 @@ public class AuthWsService {
         }
     }
 
-    @Data
-    public static class LoginRequest {
-        @NotBlank(message = "username must not be blank")
-        private String username;
-        @NotBlank(message = "password must not be blank")
-        private String password;
-    }
+    public static class LoginRequest extends com.tutict.finalassignmentbackend.dto.request.LoginCredentials {}
 
     @Data
     public static class RegisterRequest {
         @NotBlank(message = "username must not be blank")
         private String username;
-        @NotBlank(message = "password must not be blank")
+        @com.tutict.finalassignmentbackend.security.NewPassword
         private String password;
         private String role;
         private String idempotencyKey;

@@ -9,6 +9,7 @@ function getInputType(type: string | undefined, name: string): string {
   if (type === 'bool') return 'checkbox';
   if (type === 'int' || type === 'double') return 'number';
   if (type === 'DateTime') return 'datetime-local';
+  if (type === 'Date') return 'date';
   if (name.toLowerCase().includes('email')) return 'email';
   if (name.toLowerCase().includes('password')) return 'password';
   return 'text';
@@ -119,6 +120,8 @@ export default function EntityForm({
         const renderedValue =
           inputType === 'datetime-local'
             ? toInputDateTime(rawValue)
+            : inputType === 'date'
+              ? String(rawValue ?? '').slice(0,10)
             : inputType === 'checkbox'
               ? Boolean(rawValue)
               : (rawValue ?? '');

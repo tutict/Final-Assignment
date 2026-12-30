@@ -35,6 +35,20 @@ class AiChatControllerStreamingTest {
 
     private final ObjectMapper objectMapper = new ObjectMapper().findAndRegisterModules();
 
+    @Test void admittedQueuedWorkFailureIsNotQueueTimeout() throws Exception {
+        var limiter = new AiUserStreamLimiter();
+        var first = limiter.tryAdmit(AiCallerIdentity.anonymous().userKey());
+        var service = mock(AiChatService.class);
+        org.mockito.Mockito.when(service.stream(org.mockito.ArgumentMatchers.any(AiChatStreamRequest.class), org.mockito.ArgumentMatchers.any()))
+                .thenReturn(Flux.error(new IllegalStateException("model failed after admission")));
+        var controller = new AiChatController(service, new StreamEventWriter(objectMapper), mock(ChatAgent.class), true, null, limiter, null);
+        var pending = responseStream(controller.stream(new AiChatStreamRequest("hello", "queued-work", Map.of()))).collectList().toFuture();
+        first.release();
+        var events = pending.get(3, TimeUnit.SECONDS);
+        JsonNode last = objectMapper.readTree(events.getLast().data());
+        assertThat(last.path("payload").path("reason").asText()).isEqualTo("model_unavailable");
+    }
+
     @Test
     void streamsTypedSseTokenTokenDone() {
         AiProvider provider = provider("primary", Flux.just(

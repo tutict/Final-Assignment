@@ -25,8 +25,58 @@ String generateIdempotencyKey() => const Uuid().v4();
 
 enum _AuthMode { login, signup, recover }
 
+class _NewPasswordDialog extends StatefulWidget {
+  const _NewPasswordDialog();
+  @override
+  State<_NewPasswordDialog> createState() => _NewPasswordDialogState();
+}
+
+class _NewPasswordDialogState extends State<_NewPasswordDialog> {
+  final _controller = TextEditingController();
+  String? _error;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('重置密码'),
+    content: TextField(
+      controller: _controller,
+      obscureText: true,
+      decoration: InputDecoration(
+        labelText: '新密码',
+        errorText: _error,
+        prefixIcon: const Icon(Icons.lock_reset_rounded),
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('取消'),
+      ),
+      FilledButton(
+        onPressed: () {
+          final password = _controller.text;
+          final error = validatePassword(password);
+          if (error != null) {
+            setState(() => _error = error);
+            return;
+          }
+          Navigator.pop(context, password);
+        },
+        child: const Text('确定'),
+      ),
+    ],
+  );
+}
+
 class LoginScreen extends StatefulWidget {
-  const LoginScreen({super.key});
+  const LoginScreen({super.key, this.authApi});
+  final AuthControllerApi? authApi;
 
   @override
   State<LoginScreen> createState() => _LoginScreenState();
@@ -51,7 +101,7 @@ class _LoginScreenState extends State<LoginScreen> {
   @override
   void initState() {
     super.initState();
-    authApi = AuthControllerApi();
+    authApi = widget.authApi ?? AuthControllerApi();
     _theme = Get.find<ThemeController>();
     _userRole = null;
     _restoreSession();
@@ -133,18 +183,20 @@ class _LoginScreenState extends State<LoginScreen> {
         ? Map<String, dynamic>.from(result['data'] as Map)
         : result;
 
-    await AuthTokenStore.instance.setJwtToken(accessToken);
-
-    final refreshToken =
-        _stringValue(data['refreshToken'] ?? result['refreshToken']);
-    await AuthTokenStore.instance.setRefreshToken(refreshToken);
+    final refreshToken = _stringValue(
+      data['refreshToken'] ?? result['refreshToken'],
+    );
 
     final userData = data['user'];
-    final resolvedUsername = _stringValue(data['username'] ??
-            (userData is Map ? userData['username'] : null)) ??
+    final resolvedUsername =
+        _stringValue(
+          data['username'] ?? (userData is Map ? userData['username'] : null),
+        ) ??
         username;
-    final resolvedEmail = _stringValue(
-            data['email'] ?? (userData is Map ? userData['email'] : null)) ??
+    final resolvedEmail =
+        _stringValue(
+          data['email'] ?? (userData is Map ? userData['email'] : null),
+        ) ??
         (resolvedUsername.contains('@') ? resolvedUsername : username);
 
     // UserProfileService.persistFromLoginResponse is the single writer of
@@ -155,12 +207,16 @@ class _LoginScreenState extends State<LoginScreen> {
     // username/email (so typed-in values backfill an absent response body) and
     // the JWT roles (the authoritative role source, since the response body
     // may omit roles) so the service persists them in one pass.
-    await Get.find<UserProfileService>().persistFromLoginResponse({
-      ...data,
-      'username': resolvedUsername,
-      'email': resolvedEmail,
-      'roleCodes': ?jwtRoles,
-    });
+    await Get.find<AuthService>().acceptLogin(
+      accessToken: accessToken,
+      refreshToken: refreshToken,
+      profile: {
+        ...data,
+        'username': resolvedUsername,
+        'email': resolvedEmail,
+        'roleCodes': ?jwtRoles,
+      },
+    );
   }
 
   Future<String?> _authUser(String username, String password) async {
@@ -169,8 +225,9 @@ class _LoginScreenState extends State<LoginScreen> {
         loginRequest: LoginRequest(username: username, password: password),
       );
 
-      final accessToken =
-          _stringValue(result['accessToken'] ?? result['jwtToken']);
+      final accessToken = _stringValue(
+        result['accessToken'] ?? result['jwtToken'],
+      );
       if (accessToken != null) {
         final decodedJwt = _decodeJwt(accessToken);
         if (decodedJwt == null) {
@@ -222,8 +279,9 @@ class _LoginScreenState extends State<LoginScreen> {
           loginRequest: LoginRequest(username: username, password: password),
         );
 
-        final accessToken =
-            _stringValue(loginResult['accessToken'] ?? loginResult['jwtToken']);
+        final accessToken = _stringValue(
+          loginResult['accessToken'] ?? loginResult['jwtToken'],
+        );
         if (accessToken != null) {
           final decodedJwt = _decodeJwt(accessToken);
           if (decodedJwt == null) {
@@ -271,60 +329,13 @@ class _LoginScreenState extends State<LoginScreen> {
 
     if (isCaptchaValid != true) return '密码重置已取消';
 
-    final TextEditingController newPasswordController = TextEditingController();
     final themeData = _buildTheme();
-
-    // Capture the chosen password inside the dialog so we never read a
-    // disposed controller afterwards.
-    final bool? passwordConfirmed;
-    String? chosenPassword;
-    try {
-      passwordConfirmed = await showDialog<bool>(
-        context: context,
-        builder: (context) => Theme(
-          data: themeData,
-          child: AlertDialog(
-            title: const Text('重置密码'),
-            content: TextField(
-              controller: newPasswordController,
-              obscureText: true,
-              decoration: const InputDecoration(
-                labelText: '新密码',
-                prefixIcon: Icon(Icons.lock_reset_rounded),
-              ),
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(context, false),
-                child: const Text('取消'),
-              ),
-              FilledButton(
-                onPressed: () {
-                  if (newPasswordController.text.trim().length <
-                      kMinPasswordLength) {
-                    Get.snackbar(
-                      '错误',
-                      kPasswordTooShortMessage,
-                      snackPosition: SnackPosition.BOTTOM,
-                    );
-                    return;
-                  }
-                  chosenPassword = newPasswordController.text.trim();
-                  Navigator.pop(context, true);
-                },
-                child: const Text('确定'),
-              ),
-            ],
-          ),
-        ),
-      );
-    } finally {
-      newPasswordController.dispose();
-    }
-
-    if (passwordConfirmed != true) return '密码重置已取消';
-
-    final newPassword = chosenPassword!;
+    final newPassword = await showDialog<String>(
+      context: context,
+      builder: (context) =>
+          Theme(data: themeData, child: const _NewPasswordDialog()),
+    );
+    if (newPassword == null) return '密码重置已取消';
 
     try {
       await authApi.updateCurrentPassword(
@@ -382,7 +393,7 @@ class _LoginScreenState extends State<LoginScreen> {
     setState(() => _isSubmitting = true);
 
     final username = _emailController.text.trim();
-    final password = _passwordController.text.trim();
+    final password = _passwordController.text;
     String? errorMessage;
 
     try {
@@ -392,7 +403,7 @@ class _LoginScreenState extends State<LoginScreen> {
           if (errorMessage == null) _navigateAfterAuth();
           break;
         case _AuthMode.signup:
-          if (_confirmPasswordController.text.trim() != password) {
+          if (_confirmPasswordController.text != password) {
             errorMessage = '两次输入的密码不一致';
             break;
           }
@@ -452,8 +463,10 @@ class _LoginScreenState extends State<LoginScreen> {
         fillColor: isDark
             ? scheme.surfaceContainerHighest.withValues(alpha: 0.42)
             : scheme.surface.withValues(alpha: 0.92),
-        contentPadding:
-            const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
+        contentPadding: const EdgeInsets.symmetric(
+          horizontal: 18,
+          vertical: 16,
+        ),
         // 更现代的圆角与聚焦反馈
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(12),
@@ -506,10 +519,7 @@ class _LoginScreenState extends State<LoginScreen> {
       final themeData = _buildTheme();
 
       if (_isRestoringSession) {
-        return Theme(
-          data: themeData,
-          child: _buildRestoringView(themeData),
-        );
+        return Theme(data: themeData, child: _buildRestoringView(themeData));
       }
 
       return Theme(
@@ -530,7 +540,8 @@ class _LoginScreenState extends State<LoginScreen> {
                       ),
                       child: ConstrainedBox(
                         constraints: BoxConstraints(
-                          minHeight: constraints.maxHeight -
+                          minHeight:
+                              constraints.maxHeight -
                               verticalInset.clamp(0, constraints.maxHeight),
                         ),
                         child: wide
@@ -588,9 +599,7 @@ class _LoginScreenState extends State<LoginScreen> {
       body: Stack(
         children: [
           const Positioned.fill(child: _StaticLoginBackground()),
-          Center(
-            child: CircularProgressIndicator(color: colorScheme.primary),
-          ),
+          Center(child: CircularProgressIndicator(color: colorScheme.primary)),
         ],
       ),
     );
@@ -605,8 +614,9 @@ class _LoginScreenState extends State<LoginScreen> {
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisAlignment:
-            compact ? MainAxisAlignment.start : MainAxisAlignment.center,
+        mainAxisAlignment: compact
+            ? MainAxisAlignment.start
+            : MainAxisAlignment.center,
         children: [
           Row(
             mainAxisSize: MainAxisSize.min,
@@ -737,10 +747,14 @@ class _LoginScreenState extends State<LoginScreen> {
 
     return DecoratedBox(
       decoration: BoxDecoration(
-        color: colorScheme.surface.withValues(alpha: _theme.isDark ? 0.88 : 0.94),
+        color: colorScheme.surface.withValues(
+          alpha: _theme.isDark ? 0.88 : 0.94,
+        ),
         borderRadius: BorderRadius.circular(24),
         border: Border.all(
-          color: colorScheme.outlineVariant.withValues(alpha: _theme.isDark ? 0.30 : 0.5),
+          color: colorScheme.outlineVariant.withValues(
+            alpha: _theme.isDark ? 0.30 : 0.5,
+          ),
         ),
         boxShadow: [
           BoxShadow(
@@ -749,7 +763,9 @@ class _LoginScreenState extends State<LoginScreen> {
             offset: const Offset(0, 20),
           ),
           BoxShadow(
-            color: colorScheme.primary.withValues(alpha: _theme.isDark ? 0.06 : 0.06),
+            color: colorScheme.primary.withValues(
+              alpha: _theme.isDark ? 0.06 : 0.06,
+            ),
             blurRadius: 12,
             offset: const Offset(0, 4),
           ),
@@ -805,7 +821,7 @@ class _LoginScreenState extends State<LoginScreen> {
                   ),
                 ],
                 selected: {
-                  _mode == _AuthMode.recover ? _AuthMode.login : _mode
+                  _mode == _AuthMode.recover ? _AuthMode.login : _mode,
                 },
                 onSelectionChanged: (selection) => _setMode(selection.first),
                 showSelectedIcon: false,
@@ -816,9 +832,12 @@ class _LoginScreenState extends State<LoginScreen> {
                 enabled: !_isSubmitting,
                 keyboardType: TextInputType.emailAddress,
                 autofillHints: const [AutofillHints.email],
-                textInputAction:
-                    isRecover ? TextInputAction.done : TextInputAction.next,
-                validator: _mode == _AuthMode.login ? validateLoginIdentifier : validateEmail,
+                textInputAction: isRecover
+                    ? TextInputAction.done
+                    : TextInputAction.next,
+                validator: _mode == _AuthMode.login
+                    ? validateLoginIdentifier
+                    : validateEmail,
                 decoration: InputDecoration(
                   labelText: _mode == _AuthMode.login ? '用户名或邮箱' : '用户邮箱',
                   prefixIcon: Icon(Icons.alternate_email_rounded),
@@ -833,9 +852,12 @@ class _LoginScreenState extends State<LoginScreen> {
                   autofillHints: isSignup
                       ? const [AutofillHints.newPassword]
                       : const [AutofillHints.password],
-                  textInputAction:
-                      isSignup ? TextInputAction.next : TextInputAction.done,
-                  validator: validatePassword,
+                  textInputAction: isSignup
+                      ? TextInputAction.next
+                      : TextInputAction.done,
+                  validator: isSignup
+                      ? validatePassword
+                      : validateLoginPassword,
                   onFieldSubmitted: (_) {
                     if (!isSignup) _submit();
                   },
@@ -847,8 +869,8 @@ class _LoginScreenState extends State<LoginScreen> {
                       onPressed: _isSubmitting
                           ? null
                           : () => setState(
-                                () => _obscurePassword = !_obscurePassword,
-                              ),
+                              () => _obscurePassword = !_obscurePassword,
+                            ),
                       icon: Icon(
                         _obscurePassword
                             ? Icons.visibility_rounded
@@ -882,9 +904,9 @@ class _LoginScreenState extends State<LoginScreen> {
                       onPressed: _isSubmitting
                           ? null
                           : () => setState(
-                                () => _obscureConfirmPassword =
-                                    !_obscureConfirmPassword,
-                              ),
+                              () => _obscureConfirmPassword =
+                                  !_obscureConfirmPassword,
+                            ),
                       icon: Icon(
                         _obscureConfirmPassword
                             ? Icons.visibility_rounded
@@ -948,9 +970,7 @@ class _InfoChip extends StatelessWidget {
       decoration: BoxDecoration(
         color: colorScheme.primaryContainer.withValues(alpha: 0.54),
         borderRadius: BorderRadius.circular(18),
-        border: Border.all(
-          color: colorScheme.primary.withValues(alpha: 0.16),
-        ),
+        border: Border.all(color: colorScheme.primary.withValues(alpha: 0.16)),
       ),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),

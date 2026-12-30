@@ -1,11 +1,11 @@
-import { useCallback } from 'react';
+import { useCallback, useState, useDeferredValue, useEffect } from 'react';
 import {
   useMutation,
   useQuery,
   useQueryClient,
   type UseQueryResult,
 } from '@tanstack/react-query';
-import { listEntities, postWithIdempotency } from '../api/entities';
+import { listEntities, postWithIdempotency, getPage } from '../api/entities';
 import { entityConfigs } from '../config/entities';
 import { API_PATHS } from '../constants/apiPaths';
 import { APPEAL_PROCESS_EVENT } from '../utils/workflowPermissions';
@@ -60,69 +60,6 @@ export const appealManagementKeys = {
   workflow: () => [...appealManagementKeys.appeals(), 'workflow'],
 };
 
-async function fetchOffenses(queryClient: ReturnType<typeof useQueryClient>): Promise<Record<string, unknown>[]> {
-  const offenses = await queryClient.fetchQuery({
-    queryKey: appealManagementKeys.offenses(),
-    queryFn: () => listEntities<unknown[]>(entityConfigs.offenses.basePath),
-  });
-  return Array.isArray(offenses) ? (offenses as Record<string, unknown>[]) : [];
-}
-
-async function fetchAppealsByOffense(
-  queryClient: ReturnType<typeof useQueryClient>,
-  offenseId: AppealId,
-  appealParams: { page?: number; size?: number }
-): Promise<Record<string, unknown>[]> {
-  const appeals = await queryClient.fetchQuery({
-    queryKey: appealManagementKeys.byOffense(offenseId, appealParams),
-    queryFn: () =>
-      listEntities<unknown[]>(entityConfigs.appeals.basePath, {
-        offenseId,
-        ...normalizeAppealParams(appealParams),
-      }),
-  });
-  return Array.isArray(appeals) ? (appeals as Record<string, unknown>[]) : [];
-}
-
-async function fetchAppealManagementData(
-  queryClient: ReturnType<typeof useQueryClient>,
-  params: ListParams
-): Promise<AppealManagementItem[]> {
-  const { offenseLimit, appealParams } = normalizeListParams(params);
-  const offenses = await fetchOffenses(queryClient);
-  const scopedOffenses = offenses
-    .filter((offense) => offense?.offenseId)
-    .slice(0, offenseLimit);
-
-  const appealGroups = await Promise.all(
-    scopedOffenses.map(async (offense) => {
-      try {
-        const appeals = await fetchAppealsByOffense(
-          queryClient,
-          offense.offenseId as AppealId,
-          appealParams
-        );
-        return appeals.map((appeal) => ({ ...appeal, offense }));
-      } catch (error) {
-        console.warn(
-          `[useAppealManagement] 获取申诉失败 offenseId=${offense.offenseId}:`,
-          (error as { message?: string })?.message
-        );
-        return { __fetchError: true, offenseId: offense.offenseId };
-      }
-    })
-  );
-
-  const appeals = appealGroups.flat() as AppealManagementItem[];
-  appeals.forEach((appeal) => {
-    if (appeal?.appealId) {
-      queryClient.setQueryData(appealManagementKeys.detail(appeal.appealId), appeal);
-    }
-  });
-
-  return appeals;
-}
-
 function resolveAppealIdentity(appealOrId: AppealId | Appealish): Appealish {
   if (appealOrId && typeof appealOrId === 'object') {
     return {
@@ -162,15 +99,16 @@ interface WorkflowVariables extends Appealish {
   reason?: string;
 }
 
-export function useAppealManagement(options: ListParams = {}) {
+export function useAppealManagement(options: { search?: string } = {}) {
   const queryClient = useQueryClient();
-  const listParams = normalizeListParams(options);
-
-  const appealsQuery: UseQueryResult<AppealManagementItem[], unknown> = useQuery({
-    queryKey: appealManagementKeys.list(listParams),
-    queryFn: () => fetchAppealManagementData(queryClient, listParams),
+  const [page,setPage] = useState(1);
+  const size = 50;
+  const search = useDeferredValue(options.search || '');
+  useEffect(() => setPage(1), [search]);
+  const appealsQuery = useQuery({
+    queryKey: [...appealManagementKeys.listPrefix(),page,size,search],
+    queryFn: () => getPage<AppealManagementItem>(API_PATHS.APPEALS_PAGE,{page,size,search}),
   });
-
   const workflowMutation = useMutation({
     mutationKey: appealManagementKeys.workflow(),
     mutationFn: ({ appealId, event, reason }: WorkflowVariables) =>
@@ -202,19 +140,29 @@ export function useAppealManagement(options: ListParams = {}) {
     [workflowMutation]
   );
 
+  const reviewThen = useCallback(async (appealOrId: AppealId | Appealish, event: string, reason?: string) => {
+    const identity = resolveAppealIdentity(appealOrId);
+    const latest = queryClient.getQueryData<Appealish>(appealManagementKeys.detail(identity.appealId as AppealId));
+    const state = latest?.processStatus ?? (typeof appealOrId === 'object' ? appealOrId.processStatus : undefined);
+    if (state === 'Unprocessed') {
+      await triggerWorkflow(appealOrId, 'START_REVIEW');
+    }
+    return triggerWorkflow(appealOrId,event,reason);
+  }, [triggerWorkflow, queryClient]);
   const approve = useCallback(
-    (appealOrId: AppealId | Appealish) => triggerWorkflow(appealOrId, APPEAL_PROCESS_EVENT.approve),
-    [triggerWorkflow]
+    (appealOrId: AppealId | Appealish) => reviewThen(appealOrId, APPEAL_PROCESS_EVENT.approve),
+    [reviewThen]
   );
 
   const reject = useCallback(
     (appealOrId: AppealId | Appealish, reason: string) =>
-      triggerWorkflow(appealOrId, APPEAL_PROCESS_EVENT.reject, reason),
-    [triggerWorkflow]
+      reviewThen(appealOrId, APPEAL_PROCESS_EVENT.reject, reason),
+    [reviewThen]
   );
 
   return {
-    data: Array.isArray(appealsQuery.data) ? appealsQuery.data : [],
+    data: appealsQuery.data?.content || [],
+    page, setPage, size, total: appealsQuery.data?.total || 0,
     isLoading: appealsQuery.isLoading,
     isFetching: appealsQuery.isFetching,
     isError: appealsQuery.isError,

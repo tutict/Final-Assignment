@@ -2,7 +2,7 @@ import 'package:final_assignment_front/core/network/app_exception.dart';
 import 'package:final_assignment_front/features/model/role_management.dart';
 import 'package:final_assignment_front/utils/services/api_client.dart';
 
-final ApiClient defaultApiClient = ApiClient();
+ApiClient get defaultApiClient => ApiClient.defaultClient;
 
 class RoleManagementControllerApi with BaseApiClient {
   @override

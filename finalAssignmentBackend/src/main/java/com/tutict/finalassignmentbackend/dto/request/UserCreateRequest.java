@@ -17,7 +17,7 @@ public class UserCreateRequest {
     private String username;
 
     @NotBlank(message = "密码不能为空")
-    @Size(min = 8, max = 100, message = "密码长度 8~100 位")
+    @com.tutict.finalassignmentbackend.security.NewPassword
     private String password;
 
     @Email(message = "邮箱格式不正确")

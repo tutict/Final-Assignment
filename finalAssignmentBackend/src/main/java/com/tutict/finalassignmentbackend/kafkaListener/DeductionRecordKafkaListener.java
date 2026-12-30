@@ -30,19 +30,19 @@ public class DeductionRecordKafkaListener {
     }
 
     @KafkaListener(topics = "${kafka.topics.deduction.create:deduction_record_create}", groupId = "${kafka.groups.deduction:deductionRecordGroup}", concurrency = "3")
-    public void onDeductionRecordCreate(@Header(value = KafkaHeaders.RECEIVED_KEY, required = false) byte[] rawKey,
+    public void onDeductionRecordCreate(@Header(value = KafkaHeaders.RECEIVED_KEY, required = false) String rawKey,
                                         @Payload String message,
                                         Acknowledgment ack) {
         log.log(Level.INFO, "Received Kafka message for DeductionRecord create (payload omitted)");
-        processMessage(asKey(rawKey), message, "create", ack);
+        processMessage(rawKey, message, "create", ack);
     }
 
     @KafkaListener(topics = "${kafka.topics.deduction.update:deduction_record_update}", groupId = "${kafka.groups.deduction:deductionRecordGroup}", concurrency = "3")
-    public void onDeductionRecordUpdate(@Header(value = KafkaHeaders.RECEIVED_KEY, required = false) byte[] rawKey,
+    public void onDeductionRecordUpdate(@Header(value = KafkaHeaders.RECEIVED_KEY, required = false) String rawKey,
                                         @Payload String message,
                                         Acknowledgment ack) {
         log.log(Level.INFO, "Received Kafka message for DeductionRecord update (payload omitted)");
-        processMessage(asKey(rawKey), message, "update", ack);
+        processMessage(rawKey, message, "update", ack);
     }
 
     private void processMessage(String idempotencyKey, String message, String action, Acknowledgment ack) {
@@ -79,10 +79,6 @@ public class DeductionRecordKafkaListener {
         }
         log.log(Level.WARNING, "Unsupported DeductionRecord action: {0}", action);
         return null;
-    }
-
-    private String asKey(byte[] rawKey) {
-        return rawKey == null ? null : new String(rawKey);
     }
 
     private boolean isBlank(String value) {

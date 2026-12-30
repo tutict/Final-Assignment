@@ -9,7 +9,7 @@ import com.tutict.finalassignmentbackend.config.websocket.WsTicketService;
 import com.tutict.finalassignmentbackend.dto.response.ApiResponse;
 import com.tutict.finalassignmentbackend.reliability.WsTokenAccessPolicy;
 import com.tutict.finalassignmentbackend.service.auth.TokenBlacklistService;
-import com.tutict.finalassignmentbackend.service.auth.AuthWsService;
+import com.tutict.finalassignmentbackend.dto.request.LoginCredentials;
 import com.tutict.finalassignmentbackend.security.auth.LoginAttemptGuard;
 import org.springframework.dao.DataAccessException;
 import org.springframework.security.authentication.BadCredentialsException;
@@ -49,7 +49,7 @@ import static io.vertx.core.Vertx.vertx;
 
 @Slf4j
 @Component
-public class NetWorkHandler extends AbstractVerticle {
+public class NetWorkHandler extends AbstractVerticle implements com.tutict.finalassignmentbackend.service.auth.UserConnectionCloser {
 
     @Value("${network.server.port:8080}")
     int port;
@@ -368,7 +368,7 @@ public class NetWorkHandler extends AbstractVerticle {
 
     private void handleLoginAction(ServerWebSocket ws, String requestId, Object bean, Method method, Object[] args)
             throws IllegalAccessException {
-        AuthWsService.LoginRequest request = args[0] instanceof AuthWsService.LoginRequest login ? login : null;
+        LoginCredentials request = args[0] instanceof LoginCredentials login ? login : null;
         LoginAttemptGuard.LoginDecision decision = loginAttemptGuard.inspectPeer(
                 request == null ? null : request.getUsername(), ws.remoteAddress().host());
         if (!decision.allowed()) {

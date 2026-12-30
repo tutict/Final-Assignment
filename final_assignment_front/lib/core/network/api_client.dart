@@ -1,9 +1,9 @@
 import 'package:final_assignment_front/core/utils/app_logger.dart';
+
 import 'dart:async';
 import 'dart:convert';
 
 import 'package:final_assignment_front/config/routes/app_routes.dart';
-import 'package:final_assignment_front/core/realtime/business_event_listener.dart';
 import 'package:final_assignment_front/shared/utils/error_handler.dart';
 import 'package:final_assignment_front/shared/utils/navigation_helper.dart';
 import 'package:flutter/foundation.dart';
@@ -25,9 +25,12 @@ import 'interceptor.dart';
 export '../../utils/services/query_param.dart';
 
 class ApiClient {
+  static ApiClient get defaultClient =>
+      Get.isRegistered<ApiClient>() ? Get.find<ApiClient>() : ApiClient();
+  void Function()? onReconnected;
   ApiClient({String? basePath, http.Client? client})
-      : basePath = basePath ?? AppConfig.apiBaseUrl,
-        client = client ?? _createHttpClient();
+    : basePath = basePath ?? AppConfig.apiBaseUrl,
+      client = client ?? _createHttpClient();
 
   String basePath;
   http.Client client;
@@ -48,14 +51,17 @@ class ApiClient {
   List<QueryParam> _lastWsQueryParams = const [];
   bool _manualWsClose = false;
   bool _isReconnecting = false;
+  int _wsRevision = 0;
+  Timer? _reconnectTimer;
   int _reconnectAttempts = 0;
   final Map<String, Completer<Map<String, dynamic>>> _pendingRequests = {};
   final StreamController<String> _wsMessageController =
       StreamController<String>.broadcast();
-  static Completer<SessionRefreshStatus>? _refreshCompleter;
   static const int _maxReconnectAttempts = 5;
-  static const bool _logHttpBody =
-      bool.fromEnvironment('LOG_HTTP_BODY', defaultValue: false);
+  static const bool _logHttpBody = bool.fromEnvironment(
+    'LOG_HTTP_BODY',
+    defaultValue: false,
+  );
   static const Set<String> _sensitiveHeaders = {
     'authorization',
     'cookie',
@@ -65,6 +71,8 @@ class ApiClient {
   static const Duration _initialReconnectDelay = Duration(seconds: 1);
 
   Stream<String> get wsMessageStream => _wsMessageController.stream;
+  bool get isWebSocketConnected =>
+      !_manualWsClose && _wsChannel != null && _wsSubscription != null;
 
   static http.Client _createHttpClient() {
     final rawClient = client_factory.createHttpClient();
@@ -152,16 +160,32 @@ class ApiClient {
   String serialize(Object obj) => jsonEncode(obj);
 
   Future<http.Response> invokeAPI(
-      String path,
-      String method,
-      Iterable<QueryParam> queryParams,
-      Object? body,
-      Map<String, String> headerParams,
-      Map<String, String> formParams,
-      String? nullableContentType,
-      List<String> authNames,
-      {Set<int> passThroughStatusCodes = const {},
-      bool isRetry = false}) async {
+    String path,
+    String method,
+    Iterable<QueryParam> queryParams,
+    Object? body,
+    Map<String, String> headerParams,
+    Map<String, String> formParams,
+    String? nullableContentType,
+    List<String> authNames, {
+    Set<int> passThroughStatusCodes = const {},
+    bool isRetry = false,
+  }) async {
+    final auth =
+        authNames.contains('bearerAuth') && Get.isRegistered<AuthService>()
+        ? Get.find<AuthService>()
+        : null;
+    final revision = auth?.sessionRevision;
+    bool sameSession() => auth == null || revision == auth.sessionRevision;
+    void requireSameSession() {
+      if (!sameSession()) {
+        throw const AppException(
+          type: AppErrorType.network,
+          message: '账户已切换，请在当前账户重新操作',
+        );
+      }
+    }
+
     try {
       final normalizedMethod = method.toUpperCase();
       if (normalizedMethod == 'WS_CONNECT') {
@@ -180,6 +204,7 @@ class ApiClient {
       final queryParamsList = queryParams.toList();
       await _refreshJwtForAuth(authNames);
       await _loadJwtForAuth(authNames);
+      requireSameSession();
       _updateParamsForAuth(authNames, queryParamsList, headerParams);
 
       headerParams.addAll(_defaultHeaderMap);
@@ -191,13 +216,16 @@ class ApiClient {
       if (kDebugMode) {
         AppLogger.debug('Request URL: $uri');
         AppLogger.debug(
-            'Final Request Headers: ${_redactHeaders(headerParams)}');
+          'Final Request Headers: ${_redactHeaders(headerParams)}',
+        );
       }
 
       final msgBody =
           contentType.startsWith('application/x-www-form-urlencoded')
-              ? formParams
-              : serialize(body ?? {});
+          ? formParams
+          : contentType.startsWith('text/plain')
+          ? (body as String? ?? '')
+          : serialize(body ?? {});
 
       final response = await _sendHttp(
         normalizedMethod,
@@ -205,6 +233,7 @@ class ApiClient {
         headerParams,
         msgBody,
       ).timeout(const Duration(seconds: 30));
+      requireSameSession();
 
       if (kDebugMode && _logHttpBody) {
         AppLogger.debug('Response: ${response.statusCode} - ${response.body}');
@@ -225,6 +254,7 @@ class ApiClient {
           authNames.contains('bearerAuth') &&
           !passThroughStatusCodes.contains(401)) {
         final refreshStatus = await _safeRefreshToken();
+        requireSameSession();
         if (refreshStatus == SessionRefreshStatus.success) {
           return await invokeAPI(
             path,
@@ -240,7 +270,6 @@ class ApiClient {
           );
         }
         if (refreshStatus == SessionRefreshStatus.rejected) {
-          await _clearSessionAndRedirect();
           throw const AppException(
             type: AppErrorType.unauthorized,
             message: 'Login expired',
@@ -260,19 +289,27 @@ class ApiClient {
       );
       return response;
     } on AppException catch (e) {
-      await _handleAppException(e);
+      if (sameSession()) {
+        await _handleAppException(e, expectedRevision: revision);
+      }
       rethrow;
     } on TimeoutException catch (e) {
       final exception = AppException.fromError(e);
-      await _handleAppException(exception);
+      if (sameSession()) {
+        await _handleAppException(exception, expectedRevision: revision);
+      }
       throw exception;
     } on http.ClientException catch (e) {
       final exception = AppException.fromError(e);
-      await _handleAppException(exception);
+      if (sameSession()) {
+        await _handleAppException(exception, expectedRevision: revision);
+      }
       throw exception;
     } catch (e) {
       final exception = AppException.fromError(e);
-      await _handleAppException(exception);
+      if (sameSession()) {
+        await _handleAppException(exception, expectedRevision: revision);
+      }
       throw exception;
     }
   }
@@ -286,11 +323,14 @@ class ApiClient {
     throw AppException.fromResponse(response);
   }
 
-  Future<void> _handleAppException(AppException exception) async {
+  Future<void> _handleAppException(
+    AppException exception, {
+    int? expectedRevision,
+  }) async {
     if (!Get.isRegistered<AuthService>()) return;
     final authService = Get.find<AuthService>();
     if (exception.type == AppErrorType.unauthorized) {
-      await authService.handleUnauthorized();
+      await authService.handleUnauthorized(expectedRevision: expectedRevision);
       return;
     }
     if (exception.type == AppErrorType.forbidden) {
@@ -299,41 +339,17 @@ class ApiClient {
   }
 
   Future<SessionRefreshStatus> _safeRefreshToken() async {
-    if (_refreshCompleter != null) {
-      return _refreshCompleter!.future;
-    }
-
-    final completer = Completer<SessionRefreshStatus>();
-    _refreshCompleter = completer;
+    if (!Get.isRegistered<AuthService>()) return SessionRefreshStatus.rejected;
     try {
-      if (!Get.isRegistered<AuthService>()) {
-        completer.complete(SessionRefreshStatus.rejected);
-        return SessionRefreshStatus.rejected;
-      }
       final status = await Get.find<AuthService>().refreshSession();
       if (status == SessionRefreshStatus.success) {
         final token = await AuthTokenStore.instance.getJwtToken();
-        if (token != null && token.isNotEmpty) {
-          setJwtToken(token);
-        }
+        if (token != null && token.isNotEmpty) setJwtToken(token);
       }
-      completer.complete(status);
       return status;
     } catch (_) {
-      if (!completer.isCompleted) {
-        completer.complete(SessionRefreshStatus.transientFailure);
-      }
       return SessionRefreshStatus.transientFailure;
-    } finally {
-      _refreshCompleter = null;
     }
-  }
-
-  Future<void> _clearSessionAndRedirect() async {
-    if (!Get.isRegistered<AuthService>()) return;
-    final authService = Get.find<AuthService>();
-    await authService.clearTokens();
-    await authService.redirectToLogin(clearStoredTokens: false);
   }
 
   Future<void> _refreshJwtForAuth(List<String> authNames) async {
@@ -370,10 +386,9 @@ class ApiClient {
   Map<String, String> _redactHeaders(Map<String, String> headers) {
     return {
       for (final entry in headers.entries)
-        entry.key:
-            _sensitiveHeaders.contains(entry.key.toLowerCase())
-                ? '<redacted>'
-                : entry.value,
+        entry.key: _sensitiveHeaders.contains(entry.key.toLowerCase())
+            ? '<redacted>'
+            : entry.value,
     };
   }
 
@@ -453,6 +468,8 @@ class ApiClient {
     String path,
     Iterable<QueryParam> queryParams,
   ) async {
+    closeWebSocket(manual: false);
+    final revision = _wsRevision;
     _lastWsPath = path;
     _lastWsQueryParams = List<QueryParam>.unmodifiable(queryParams);
     _manualWsClose = false;
@@ -461,68 +478,78 @@ class ApiClient {
       final isValid = await Get.find<AuthService>().ensureValidSession(
         redirectIfInvalid: false,
       );
+      if (revision != _wsRevision) {
+        throw AppException.http(409, 'WebSocket session changed');
+      }
       if (!isValid) {
         AppLogger.error(
           'WebSocket connect: session invalid, redirecting to login',
         );
-        NavigationHelper.offAllNamed(Routes.login);
-        return;
+        throw AppException.http(401, 'WebSocket session invalid');
       }
     }
 
-    closeWebSocket(manual: false);
-
     final token = await AuthTokenStore.instance.getJwtToken();
-    if (token != null && token.isNotEmpty) {
-      setJwtToken(token);
+    if (revision != _wsRevision) {
+      throw AppException.http(409, 'WebSocket session changed');
     }
+    if (token == null || token.isEmpty) {
+      throw AppException.http(401, 'WebSocket session missing');
+    }
+    setJwtToken(token);
 
-    final wsTicket = AppConfig.isWeb && token != null && token.isNotEmpty
-        ? await _issueWsTicket(token)
-        : null;
-    final wsUri = _buildWsUri(
-      _normalizeWsPath(path),
-      queryParams,
-      wsTicket,
-    );
+    final wsTicket = AppConfig.isWeb ? await _issueWsTicket(token) : null;
+    if (revision != _wsRevision) {
+      throw AppException.http(409, 'WebSocket session changed');
+    }
+    final wsUri = _buildWsUri(_normalizeWsPath(path), queryParams, wsTicket);
     final headers = <String, dynamic>{};
-    if (!AppConfig.isWeb && token != null && token.isNotEmpty) {
+    if (!AppConfig.isWeb) {
       headers['Authorization'] = 'Bearer $token';
     }
 
-    _wsChannel = connectWebSocketFactory(
+    final channel = connectWebSocketFactory(
       wsUri,
       headers: headers.isEmpty ? null : headers,
     );
+    _wsChannel = channel;
     _wsUrl = wsUri.toString();
-    _wsSubscription = _wsChannel!.stream.listen(
-      _handleWsData,
+    _wsSubscription = channel.stream.listen(
+      (data) {
+        if (revision == _wsRevision) _handleWsData(data);
+      },
       onError: (Object error) {
+        if (revision != _wsRevision) return;
         _completePendingWithError(
           AppException.http(500, 'WebSocket error: $error'),
         );
         _handleWsDisconnect(error);
       },
       onDone: () {
+        if (revision != _wsRevision) return;
         _completePendingWithError(AppException.http(500, 'WebSocket closed'));
         _handleWsDisconnect(null);
       },
     );
+    await channel.ready;
+    if (revision != _wsRevision) {
+      throw AppException.http(409, 'WebSocket session changed');
+    }
     _reconnectAttempts = 0;
     _isReconnecting = false;
 
     if (kDebugMode) {
-      AppLogger.debug(
-        '[WebSocket connected] ${_sanitizeWsUrl(_wsUrl ?? '')}',
-      );
+      AppLogger.debug('[WebSocket connected] ${_sanitizeWsUrl(_wsUrl ?? '')}');
     }
   }
 
   Future<String> _issueWsTicket(String token) async {
-    final response = await client.post(
-      Uri.parse('${AppConfig.apiBaseUrl}/api/ws-ticket'),
-      headers: {'Authorization': 'Bearer $token'},
-    ).timeout(const Duration(seconds: 10));
+    final response = await client
+        .post(
+          Uri.parse('${AppConfig.apiBaseUrl}/api/ws-ticket'),
+          headers: {'Authorization': 'Bearer $token'},
+        )
+        .timeout(const Duration(seconds: 10));
     if (response.statusCode != 200 || response.body.isEmpty) {
       throw AppException.http(
         response.statusCode,
@@ -568,12 +595,16 @@ class ApiClient {
   String _joinWsPath(String basePath, String path) {
     final normalizedBase = basePath == '/' || basePath.isEmpty
         ? ''
-        : (basePath.startsWith('/') ? basePath : '/$basePath')
-            .replaceFirst(RegExp(r'/+$'), '');
+        : (basePath.startsWith('/') ? basePath : '/$basePath').replaceFirst(
+            RegExp(r'/+$'),
+            '',
+          );
     final normalizedPath = path.isEmpty
         ? ''
-        : (path.startsWith('/') ? path : '/$path')
-            .replaceFirst(RegExp(r'/+$'), '');
+        : (path.startsWith('/') ? path : '/$path').replaceFirst(
+            RegExp(r'/+$'),
+            '',
+          );
 
     if (normalizedPath.isEmpty) {
       return normalizedBase.isEmpty ? '/' : normalizedBase;
@@ -665,11 +696,13 @@ class ApiClient {
   }
 
   Future<void> _retryConnectAfterRefresh() async {
+    final revision = _wsRevision;
     if (!Get.isRegistered<AuthService>()) {
       NavigationHelper.offAllNamed(Routes.login);
       return;
     }
     final refreshed = await Get.find<AuthService>().refreshJwtToken();
+    if (revision != _wsRevision || _manualWsClose) return;
     if (refreshed) {
       await connectWebSocket(
         _lastWsPath ?? '/eventbus/websocket',
@@ -701,18 +734,22 @@ class ApiClient {
       milliseconds: _initialReconnectDelay.inMilliseconds * exponent,
     );
 
-    Future.delayed(delay, () async {
+    final revision = _wsRevision;
+    _reconnectTimer = Timer(delay, () async {
+      if (revision != _wsRevision || _manualWsClose) return;
       _isReconnecting = false;
+      final connecting = connectWebSocket(
+        _lastWsPath ?? '/eventbus/websocket',
+        _lastWsQueryParams,
+      );
+      final connectingRevision = _wsRevision;
       try {
-        await connectWebSocket(
-          _lastWsPath ?? '/eventbus/websocket',
-          _lastWsQueryParams,
-        );
+        await connecting;
+        if (connectingRevision != _wsRevision || _manualWsClose) return;
         _reconnectAttempts = 0;
-        if (Get.isRegistered<BusinessEventListener>()) {
-          Get.find<BusinessEventListener>().resumeSubscriptions();
-        }
+        onReconnected?.call();
       } catch (error) {
+        if (connectingRevision != _wsRevision || _manualWsClose) return;
         _reconnectAttempts++;
         _scheduleReconnect();
       }
@@ -752,10 +789,7 @@ class ApiClient {
       _completePendingWithError(
         error is AppException
             ? error
-            : AppException.http(
-                500,
-                'WebSocket response parse error: $error',
-              ),
+            : AppException.http(500, 'WebSocket response parse error: $error'),
       );
     }
   }
@@ -780,23 +814,18 @@ class ApiClient {
   }
 
   String _sanitizeWsUrl(String value) {
-    return value.replaceAll(
-      RegExp(r'(ws_ticket)=[^&]+'),
-      r'$1=***',
-    );
+    return value.replaceAll(RegExp(r'(ws_ticket)=[^&]+'), r'$1=***');
   }
 
   void closeWebSocket({bool manual = true}) {
+    _wsRevision++;
     _manualWsClose = manual;
+    _reconnectTimer?.cancel();
+    _reconnectTimer = null;
+    _isReconnecting = false;
     final channel = _wsChannel;
-    if (channel == null) {
-      if (kDebugMode) {
-        AppLogger.debug('[WebSocket] no active connection');
-      }
-      return;
-    }
 
-    channel.sink.close();
+    channel?.sink.close();
     _wsSubscription?.cancel();
     _completePendingWithError(AppException.http(500, 'WebSocket closed'));
     if (kDebugMode) {

@@ -1,7 +1,7 @@
 import 'package:final_assignment_front/features/model/offense_information.dart';
 import 'package:final_assignment_front/utils/services/api_client.dart';
 
-final ApiClient defaultApiClient = ApiClient();
+ApiClient get defaultApiClient => ApiClient.defaultClient;
 
 class OffenseControllerApi with BaseApiClient {
   @override

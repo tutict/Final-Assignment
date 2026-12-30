@@ -172,6 +172,7 @@ public class ChatStreamService {
                 error.toString()
         );
         markAiFallback();
-        return ChatStreamEvent.error(sessionKey, messageId, message);
+        return ChatStreamEvent.error(sessionKey, messageId, message,
+                error instanceof AiQueueException ? "queue_unavailable" : "model_unavailable");
     }
 }

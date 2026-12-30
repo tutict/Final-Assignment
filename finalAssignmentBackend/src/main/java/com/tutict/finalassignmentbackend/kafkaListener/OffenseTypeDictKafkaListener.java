@@ -30,19 +30,19 @@ public class OffenseTypeDictKafkaListener {
     }
 
     @KafkaListener(topics = "${kafka.topics.offense-type-dict.create:offense_type_dict_create}", groupId = "${kafka.groups.offense-type-dict:offenseTypeDictGroup}", concurrency = "3")
-    public void onOffenseTypeDictCreate(@Header(value = KafkaHeaders.RECEIVED_KEY, required = false) byte[] rawKey,
+    public void onOffenseTypeDictCreate(@Header(value = KafkaHeaders.RECEIVED_KEY, required = false) String rawKey,
                                         @Payload String message,
                                         Acknowledgment ack) {
         log.log(Level.INFO, "Received Kafka message for OffenseTypeDict create (payload omitted)");
-        processMessage(asKey(rawKey), message, "create", ack);
+        processMessage(rawKey, message, "create", ack);
     }
 
     @KafkaListener(topics = "${kafka.topics.offense-type-dict.update:offense_type_dict_update}", groupId = "${kafka.groups.offense-type-dict:offenseTypeDictGroup}", concurrency = "3")
-    public void onOffenseTypeDictUpdate(@Header(value = KafkaHeaders.RECEIVED_KEY, required = false) byte[] rawKey,
+    public void onOffenseTypeDictUpdate(@Header(value = KafkaHeaders.RECEIVED_KEY, required = false) String rawKey,
                                         @Payload String message,
                                         Acknowledgment ack) {
         log.log(Level.INFO, "Received Kafka message for OffenseTypeDict update (payload omitted)");
-        processMessage(asKey(rawKey), message, "update", ack);
+        processMessage(rawKey, message, "update", ack);
     }
 
     private void processMessage(String idempotencyKey, String message, String action, Acknowledgment ack) {
@@ -79,10 +79,6 @@ public class OffenseTypeDictKafkaListener {
         }
         log.log(Level.WARNING, "Unsupported OffenseTypeDict action: {0}", action);
         return null;
-    }
-
-    private String asKey(byte[] rawKey) {
-        return rawKey == null ? null : new String(rawKey);
     }
 
     private boolean isBlank(String value) {

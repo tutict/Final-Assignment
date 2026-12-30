@@ -3,6 +3,7 @@ package com.tutict.finalassignmentbackend.service.payment;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.tutict.finalassignmentbackend.config.statemachine.states.PaymentState;
+import com.tutict.finalassignmentbackend.payment.domain.LegacyPaymentStateAdapter;
 import com.tutict.finalassignmentbackend.entity.offense.FineRecord;
 import com.tutict.finalassignmentbackend.config.websocket.WsAction;
 import com.tutict.finalassignmentbackend.entity.payment.PaymentRecord;
@@ -51,6 +52,7 @@ public class PaymentRecordService {
 
     private static final Logger log = Logger.getLogger(PaymentRecordService.class.getName());
     private static final String CACHE_NAME = "paymentRecordCache";
+    @Autowired private com.tutict.finalassignmentbackend.repository.FineRecordSearchRepository fineRecordSearchRepository;
 
     private final PaymentRecordMapper paymentRecordMapper;
     private final FineRecordMapper fineRecordMapper;
@@ -60,6 +62,7 @@ public class PaymentRecordService {
     private final PaymentGovernanceClassifier paymentGovernanceClassifier;
     private final SensitiveDataPersistenceService sensitiveDataPersistenceService;
     private final ReliabilityMetrics reliabilityMetrics;
+    private final com.tutict.finalassignmentbackend.reliability.LedgerHistoryReserve ledger;
 
     @Autowired
     public PaymentRecordService(PaymentRecordMapper paymentRecordMapper,
@@ -77,6 +80,7 @@ public class PaymentRecordService {
         this.paymentGovernanceClassifier = new PaymentGovernanceClassifier();
         this.sensitiveDataPersistenceService = sensitiveDataPersistenceService;
         this.reliabilityMetrics = reliabilityMetrics;
+        this.ledger = new com.tutict.finalassignmentbackend.reliability.LedgerHistoryReserve(sysRequestHistoryMapper,reliabilityMetrics);
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -98,6 +102,7 @@ public class PaymentRecordService {
     @CacheEvict(cacheNames = CACHE_NAME, allEntries = true)
     public PaymentRecord createPaymentRecord(PaymentRecord paymentRecord) {
         validatePaymentRecord(paymentRecord);
+        lockFines(paymentRecord.getFineId());
         sensitiveDataPersistenceService.prepare(paymentRecord);
         paymentRecordMapper.insert(paymentRecord);
         reconcileFinePayment(paymentRecord.getFineId());
@@ -108,6 +113,8 @@ public class PaymentRecordService {
     @Transactional(rollbackFor = Exception.class)
     @CacheEvict(cacheNames = CACHE_NAME, allEntries = true)
     public PaymentRecord createPaymentRecord(PaymentRecord paymentRecord, String idempotencyKey) {
+        String fingerprint=paymentFingerprint(paymentRecord);
+        String legacyFingerprint=verifiedLegacyFingerprint(paymentRecord, idempotencyKey);
         validatePaymentRecord(paymentRecord);
         SysRequestHistory history = insertProcessingHistory(
                 idempotencyKey,
@@ -115,8 +122,9 @@ public class PaymentRecordService {
                 "POST",
                 "/api/payments",
                 paymentRecord.getPaymentId(),
-                paymentFingerprint(paymentRecord)
+                fingerprint, legacyFingerprint
         );
+        lockFines(paymentRecord.getFineId());
         sensitiveDataPersistenceService.prepare(paymentRecord);
         paymentRecordMapper.insert(paymentRecord);
         reconcileFinePayment(paymentRecord.getFineId());
@@ -133,11 +141,14 @@ public class PaymentRecordService {
     public PaymentRecord updatePaymentRecord(PaymentRecord paymentRecord) {
         validatePaymentRecord(paymentRecord);
         requirePositive(paymentRecord.getPaymentId(), "Payment ID");
+        PaymentRecord previous = paymentRecordMapper.selectById(paymentRecord.getPaymentId());
+        lockFines(previous == null ? null : previous.getFineId(), paymentRecord.getFineId());
         sensitiveDataPersistenceService.prepare(paymentRecord);
         int rows = paymentRecordMapper.updateById(paymentRecord);
         if (rows == 0) {
             throw new PaymentOptimisticLockException("Payment record was updated concurrently; refresh and retry");
         }
+        reconcileAffectedFines(previous, paymentRecord);
         syncToIndexAfterCommit(paymentRecord);
         publishPaymentStatusChanged(paymentRecord);
         return paymentRecord;
@@ -146,21 +157,26 @@ public class PaymentRecordService {
     @Transactional(rollbackFor = Exception.class)
     @CacheEvict(cacheNames = CACHE_NAME, allEntries = true)
     public PaymentRecord updatePaymentRecord(PaymentRecord paymentRecord, String idempotencyKey) {
+        String fingerprint=paymentFingerprint(paymentRecord);
+        String legacyFingerprint=verifiedLegacyFingerprint(paymentRecord, idempotencyKey);
         validatePaymentRecord(paymentRecord);
         requirePositive(paymentRecord.getPaymentId(), "Payment ID");
+        PaymentRecord previous = paymentRecordMapper.selectById(paymentRecord.getPaymentId());
         SysRequestHistory history = insertProcessingHistory(
                 idempotencyKey,
                 "PAYMENT_UPDATE",
                 "PUT",
                 "/api/payments/" + paymentRecord.getPaymentId(),
                 paymentRecord.getPaymentId(),
-                paymentFingerprint(paymentRecord)
+                fingerprint, legacyFingerprint
         );
+        lockFines(previous == null ? null : previous.getFineId(), paymentRecord.getFineId());
         sensitiveDataPersistenceService.prepare(paymentRecord);
         int rows = paymentRecordMapper.updateById(paymentRecord);
         if (rows == 0) {
             throw new PaymentOptimisticLockException("Payment record was updated concurrently; refresh and retry");
         }
+        reconcileAffectedFines(previous, paymentRecord);
         applicationEventPublisher.publishEvent(
                 new PaymentRecordKafkaEvent("payment_record_update", idempotencyKey, paymentRecord)
         );
@@ -198,15 +214,32 @@ public class PaymentRecordService {
         if (existing == null) {
             throw new EntityNotFoundException("PaymentRecord not found for id=" + paymentId);
         }
+        lockFines(existing.getFineId());
         logPaymentGovernance(PaymentGovernanceLogFactory.workflowStatus(
                 paymentGovernanceClassifier.classifyWorkflowStatus(newState),
                 existing,
                 newState == null ? null : newState.getCode()
         ));
-        if (newState != null && Objects.equals(existing.getPaymentStatus(), newState.getCode())) {
+        if (newState == PaymentState.WAIVED || newState == PaymentState.OVERDUE) {
+            FineRecord fine = fineRecordMapper.selectForReconciliation(existing.getFineId());
+            if (fine == null) throw new EntityNotFoundException("Fine not found");
+            if (newState.getCode().equals(fine.getPaymentStatus()) || "Waived".equals(fine.getPaymentStatus())
+                    || newState == PaymentState.OVERDUE && "Paid".equals(fine.getPaymentStatus())) {
+                throw new PaymentOptimisticLockException("Fine settlement transition rejected");
+            }
+            fine.setPaymentStatus(newState.getCode());
+            if (newState == PaymentState.WAIVED) fine.setUnpaidAmount(BigDecimal.ZERO);
+            if (fineRecordMapper.updateById(fine) != 1) throw new PaymentOptimisticLockException("Fine changed concurrently");
+            syncFineProjectionAfterCommit(fine);
+            evictFineCachesAfterCommit();
+            publishPaymentStatusChanged(existing);
+            return existing;
+        }
+        String target = LegacyPaymentStateAdapter.attemptStatus(newState).getCode();
+        if (Objects.equals(LegacyPaymentStateAdapter.normalizeAttempt(existing.getPaymentStatus()), target)) {
             throw new PaymentOptimisticLockException("Payment status is already " + newState.getCode());
         }
-        existing.setPaymentStatus(newState != null ? toPaymentRecordStatus(newState.getCode()) : existing.getPaymentStatus());
+        existing.setPaymentStatus(target);
         existing.setUpdatedAt(LocalDateTime.now());
         int updated = paymentRecordMapper.updateById(existing);
         if (updated == 0) {
@@ -222,10 +255,14 @@ public class PaymentRecordService {
     @CacheEvict(cacheNames = CACHE_NAME, allEntries = true)
     public void deletePaymentRecord(Long paymentId) {
         requirePositive(paymentId, "Payment ID");
-        int rows = paymentRecordMapper.deleteById(paymentId);
+        PaymentRecord previous = paymentRecordMapper.selectById(paymentId);
+        if (previous == null) throw new EntityNotFoundException("PaymentRecord not found for id=" + paymentId);
+        lockFines(previous.getFineId());
+        int rows = paymentRecordMapper.deleteObservedPayment(previous);
         if (rows == 0) {
-            throw new IllegalStateException("No PaymentRecord deleted for id=" + paymentId);
+            throw new PaymentOptimisticLockException("Payment record changed before deletion; refresh and retry");
         }
+        if (previous != null) reconcileFinePayment(previous.getFineId());
         runAfterCommitOrNow(() -> paymentRecordSearchRepository.deleteById(paymentId));
     }
 
@@ -237,7 +274,8 @@ public class PaymentRecordService {
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override
             public void afterCommit() {
-                action.run();
+                try { action.run(); }
+                catch (RuntimeException failure) { log.log(Level.SEVERE, "Payment committed; projection update failed", failure); }
             }
         });
     }
@@ -256,6 +294,19 @@ public class PaymentRecordService {
                     }
                     return entity;
                 });
+    }
+
+    public PaymentRecord loadForWorkflow(Long paymentId) {
+        requirePositive(paymentId, "Payment ID");
+        return paymentRecordMapper.selectById(paymentId);
+    }
+
+    public PaymentState loadLegacyWorkflowState(PaymentRecord payment) {
+        FineRecord fine = fineRecordMapper.selectById(payment.getFineId());
+        if (fine == null) throw new EntityNotFoundException("Fine not found: " + payment.getFineId());
+        PaymentState state = PaymentState.fromCode(fine.getPaymentStatus());
+        if (state == null) throw new IllegalStateException("Unknown fine settlement status");
+        return state;
     }
 
     @Transactional(readOnly = true)
@@ -449,29 +500,9 @@ public class PaymentRecordService {
         return !isBlank(idempotencyKey) && sysRequestHistoryMapper.selectByIdempotencyKey(idempotencyKey) != null;
     }
 
-    public void markHistorySuccess(String idempotencyKey, Long paymentId) {
-        SysRequestHistory history = sysRequestHistoryMapper.selectByIdempotencyKey(idempotencyKey);
-        if (history == null) {
-            log.log(Level.WARNING, "Cannot mark success for missing idempotency key {0}", idempotencyKey);
-            return;
-        }
-        history.setBusinessStatus("SUCCESS");
-        history.setBusinessId(paymentId);
-        if (history.getRequestParams() == null || !history.getRequestParams().startsWith("sha256:")) {
-            history.setRequestParams("DONE");
-        }
-        history.setUpdatedAt(LocalDateTime.now());
-        sysRequestHistoryMapper.updateById(history);
-    }
+    public void markHistorySuccess(String key,Long paymentId) { ledger.markSuccess(key,paymentId); }
 
-    public void markHistoryFailure(String idempotencyKey, String reason) {
-        SysRequestHistory history = sysRequestHistoryMapper.selectByIdempotencyKey(idempotencyKey);
-        if (history == null) {
-            log.log(Level.WARNING, "Cannot mark failure for missing idempotency key {0}", idempotencyKey);
-            return;
-        }
-        sysRequestHistoryMapper.markFailedIfNotSuccess(history.getId(), truncate(reason), LocalDateTime.now());
-    }
+    public void markHistoryFailure(String key,String reason) { ledger.markFailed(key,reason); }
 
     private void syncToIndexAfterCommit(PaymentRecord paymentRecord) {
         if (paymentRecord == null) {
@@ -499,129 +530,64 @@ public class PaymentRecordService {
         return records;
     }
 
-    private SysRequestHistory insertProcessingHistory(String idempotencyKey,
-                                                      String businessType,
-                                                      String requestMethod,
-                                                      String requestUrl,
-                                                      Long businessId,
-                                                      String requestParams) {
-        if (isBlank(idempotencyKey)) {
-            throw new IllegalArgumentException("Idempotency-Key must not be blank");
-        }
-        String fingerprint = requestParams != null && requestParams.startsWith("sha256:")
-                ? requestParams
-                : LedgerBodyFingerprint.sha256(requestParams == null ? "" : requestParams);
-        SysRequestHistory existing = sysRequestHistoryMapper.selectByIdempotencyKey(idempotencyKey);
-        if (existing != null) {
-            return applyExistingHistory(existing, fingerprint, requestMethod, requestUrl, businessType, businessId);
-        }
-        SysRequestHistory history = newHistory(idempotencyKey, businessType, requestMethod, requestUrl, businessId, fingerprint);
-        try {
-            sysRequestHistoryMapper.insert(history);
-            return history;
-        } catch (DataIntegrityViolationException ex) {
-            SysRequestHistory winner = sysRequestHistoryMapper.selectByIdempotencyKey(idempotencyKey);
-            if (winner == null) {
-                throw new PaymentDuplicateRequestException("Duplicate payment request detected", ex);
-            }
-            return applyExistingHistory(winner, fingerprint, requestMethod, requestUrl, businessType, businessId);
-        }
+    private SysRequestHistory insertProcessingHistory(String key,String type,String method,String url,Long id,String fingerprint) {
+        return insertProcessingHistory(key,type,method,url,id,fingerprint,null);
     }
-
-    private SysRequestHistory applyExistingHistory(SysRequestHistory existing,
-                                                   String fingerprint,
-                                                   String requestMethod,
-                                                   String requestUrl,
-                                                   String businessType,
-                                                   Long businessId) {
-        LocalDateTime stamp = existing.getUpdatedAt() != null ? existing.getUpdatedAt() : existing.getCreatedAt();
-        Duration age = stamp == null ? Duration.ZERO : Duration.between(stamp, LocalDateTime.now());
-        LedgerIdempotencyDecider.Outcome outcome = LedgerIdempotencyDecider.decide(
-                true, existing.getBusinessStatus(), existing.getRequestParams(), fingerprint, age);
-        return switch (outcome) {
-            case REPLAY -> throw new PaymentDuplicateRequestException("Duplicate payment request detected");
-            case CONFLICT -> {
-                reliabilityMetrics.idempotencyConflict();
-                throw new IdempotencyConflictException("Idempotency-Key was reused with a different payload");
-            }
-            case IN_PROGRESS -> throw new IdempotencyInProgressException("Idempotency-Key is already in progress");
-            case INSERT, RETRY -> {
-                LocalDateTime now = LocalDateTime.now();
-                int claimed = sysRequestHistoryMapper.claimProcessing(
-                        existing.getId(),
-                        businessType,
-                        requestMethod,
-                        requestUrl,
-                        fingerprint,
-                        businessId != null ? businessId : existing.getBusinessId(),
-                        now,
-                        existing.getBusinessStatus(),
-                        existing.getUpdatedAt());
-                if (claimed == 0) {
-                    throw new IdempotencyInProgressException("Idempotency-Key is already in progress");
-                }
-                existing.setRequestMethod(requestMethod);
-                existing.setRequestUrl(requestUrl);
-                existing.setRequestParams(fingerprint);
-                existing.setBusinessType(businessType);
-                existing.setBusinessId(businessId);
-                existing.setBusinessStatus("PROCESSING");
-                existing.setUpdatedAt(now);
-                yield existing;
-            }
-        };
-    }
-
-    private static SysRequestHistory newHistory(String idempotencyKey,
-                                                String businessType,
-                                                String requestMethod,
-                                                String requestUrl,
-                                                Long businessId,
-                                                String fingerprint) {
-        SysRequestHistory history = new SysRequestHistory();
-        history.setIdempotencyKey(idempotencyKey);
-        history.setRequestMethod(requestMethod);
-        history.setRequestUrl(requestUrl);
-        history.setRequestParams(fingerprint);
-        history.setBusinessType(businessType);
-        history.setBusinessId(businessId);
-        history.setBusinessStatus("PROCESSING");
-        history.setCreatedAt(LocalDateTime.now());
-        history.setUpdatedAt(LocalDateTime.now());
+    private SysRequestHistory insertProcessingHistory(String key,String type,String method,String url,Long id,String fingerprint,String legacy) {
+        ledger.reserve(key,type,method,url,fingerprint,id,legacy);
+        SysRequestHistory history=sysRequestHistoryMapper.selectByIdempotencyKey(key);
+        if(history==null) throw new IllegalStateException("Reserved payment history is missing");
         return history;
     }
-
-    private static String paymentFingerprint(PaymentRecord paymentRecord) {
-        if (paymentRecord == null) {
-            return LedgerBodyFingerprint.sha256("");
-        }
-        return LedgerBodyFingerprint.sha256(String.join("|",
-                String.valueOf(paymentRecord.getFineId()),
-                String.valueOf(paymentRecord.getPaymentAmount()),
-                String.valueOf(paymentRecord.getPaymentMethod()),
-                String.valueOf(paymentRecord.getPayerName()),
-                String.valueOf(paymentRecord.getPaymentStatus())));
+    private static String paymentFingerprint(PaymentRecord payment) {
+        return com.tutict.finalassignmentbackend.reliability.CommandFingerprint.of(java.util.Arrays.asList(
+            payment.getPaymentId(),payment.getFineId(),payment.getDriverId(),payment.getPaymentNumber(),payment.getPaymentAmount(),
+            normalizePaymentMethod(payment.getPaymentMethod()),payment.getPayerName(),LegacyPaymentStateAdapter.normalizeAttempt(payment.getPaymentStatus()),
+            payment.getRefundAmount()==null?BigDecimal.ZERO:payment.getRefundAmount(),payment.getPaymentTime()==null?null:payment.getPaymentTime().toString(),
+            payment.getPaymentChannel(),payment.getPayerContact(),payment.getPayerIdCard(),payment.getBankName(),payment.getBankAccount(),
+            payment.getTransactionId(),payment.getReceiptNumber(),payment.getReceiptUrl(),payment.getRefundTime()==null?null:payment.getRefundTime().toString(),
+            payment.getCreatedBy(),payment.getUpdatedBy(),payment.getRemarks()));
     }
-
+    private static String legacyPaymentFingerprint(PaymentRecord payment) {
+        return LedgerBodyFingerprint.sha256(String.join("|",String.valueOf(payment.getFineId()),String.valueOf(payment.getPaymentAmount()),
+            String.valueOf(payment.getPaymentMethod()),String.valueOf(payment.getPayerName()),payment.getPaymentStatus()==null?"Pending":payment.getPaymentStatus()));
+    }
+    private String verifiedLegacyFingerprint(PaymentRecord request, String key) {
+        var history = sysRequestHistoryMapper.selectByIdempotencyKey(key);
+        String legacy = legacyPaymentFingerprint(request);
+        if (history == null || !legacy.equals(history.getRequestParams()) || history.getBusinessId() == null) return null;
+        var stored = paymentRecordMapper.selectById(history.getBusinessId());
+        if (stored == null) return null;
+        var comparable = new PaymentRecord();
+        org.springframework.beans.BeanUtils.copyProperties(stored, comparable);
+        if (request.getPaymentId() == null) comparable.setPaymentId(null);
+        if (request.getPaymentNumber() == null) comparable.setPaymentNumber(null);
+        if (request.getPaymentTime() == null) comparable.setPaymentTime(null);
+        if (request.getDriverId() == null) comparable.setDriverId(null);
+        if (request.getCreatedBy() == null) comparable.setCreatedBy(null);
+        if (request.getUpdatedBy() == null) comparable.setUpdatedBy(null);
+        return paymentFingerprint(request).equals(paymentFingerprint(comparable)) ? legacy : null;
+    }
     private static String statusFingerprint(Long paymentId, PaymentState newState) {
         return LedgerBodyFingerprint.sha256("status|" + paymentId + "|" + (newState == null ? "" : newState.getCode()));
     }
 
-    private void markHistorySuccess(SysRequestHistory history, Long paymentId) {
-        history.setBusinessStatus("SUCCESS");
-        history.setBusinessId(paymentId);
-        if (history.getRequestParams() == null || !history.getRequestParams().startsWith("sha256:")) {
-            history.setRequestParams("DONE");
-        }
-        history.setUpdatedAt(LocalDateTime.now());
-        sysRequestHistoryMapper.updateById(history);
-    }
+    private void markHistorySuccess(SysRequestHistory history,Long paymentId) { ledger.markSuccess(history.getIdempotencyKey(),paymentId); }
 
     private void validatePaymentRecord(PaymentRecord paymentRecord) {
         Objects.requireNonNull(paymentRecord, "PaymentRecord must not be null");
         if (paymentRecord.getFineId() == null) {
             throw new IllegalArgumentException("Fine ID must not be null");
         }
+        BigDecimal amount = paymentRecord.getPaymentAmount();
+        BigDecimal refund = paymentRecord.getRefundAmount();
+        if (amount == null || amount.signum() < 0 || amount.compareTo(new BigDecimal("100000")) > 0) {
+            throw new IllegalArgumentException("Payment amount must be between 0 and 100000");
+        }
+        if (refund != null && (refund.signum() < 0 || refund.compareTo(amount) > 0)) {
+            throw new IllegalArgumentException("Refund amount must be between 0 and the payment amount");
+        }
+        paymentRecord.setPaymentStatus(LegacyPaymentStateAdapter.normalizeAttempt(paymentRecord.getPaymentStatus()));
         if (paymentRecord.getVersion() == null) {
             paymentRecord.setVersion(0);
         }
@@ -640,9 +606,11 @@ public class PaymentRecordService {
         if (isBlank(paymentRecord.getPaymentMethod())) {
             throw new IllegalArgumentException("请选择缴费方式");
         }
+        paymentRecord.setPaymentMethod(normalizePaymentMethod(paymentRecord.getPaymentMethod()));
         if (paymentRecord.getFineId() != null) {
             FineRecord fine = fineRecordMapper.selectById(paymentRecord.getFineId());
-            if (fine != null) {
+            if (fine == null) throw new EntityNotFoundException("Fine not found: " + paymentRecord.getFineId());
+            {
                 if (paymentRecord.getDriverId() == null) {
                     paymentRecord.setDriverId(fine.getDriverId());
                 } else if (fine.getDriverId() != null && !Objects.equals(paymentRecord.getDriverId(), fine.getDriverId())) {
@@ -656,6 +624,19 @@ public class PaymentRecordService {
         if (page < 1 || size < 1) {
             throw new IllegalArgumentException("Page must be >= 1 and size must be >= 1");
         }
+    }
+
+    private static String normalizePaymentMethod(String method) {
+        if (method == null) return null;
+        return switch (method.trim().toLowerCase(java.util.Locale.ROOT)) {
+            case "cash", "现金" -> "Cash";
+            case "bankcard", "银行卡" -> "BankCard";
+            case "alipay", "支付宝", "支付宝支付" -> "Alipay";
+            case "wechat", "微信", "微信支付" -> "WeChat";
+            case "banktransfer", "银行转账" -> "BankTransfer";
+            case "other", "其他" -> "Other";
+            default -> throw new IllegalArgumentException("不支持的缴费方式");
+        };
     }
 
     private void requirePositive(Number number, String fieldName) {
@@ -741,14 +722,22 @@ public class PaymentRecordService {
         if (fineId == null) {
             return;
         }
-        FineRecord fine = fineRecordMapper.selectById(fineId);
-        if (fine == null || "Waived".equalsIgnoreCase(fine.getPaymentStatus())) {
+        FineRecord fine = fineRecordMapper.selectForReconciliation(fineId);
+        if (fine == null) {
             return;
         }
+        boolean waived = "Waived".equalsIgnoreCase(fine.getPaymentStatus());
         QueryWrapper<PaymentRecord> wrapper = new QueryWrapper<>();
-        wrapper.eq("fine_id", fineId).eq("payment_status", "Success");
+        wrapper.eq("fine_id", fineId).in("payment_status", List.of("Success", "Refunded", "Paid", "Partial"));
+        // A locking read sees committed attempts even under MySQL REPEATABLE READ.
+        wrapper.last("FOR UPDATE");
         BigDecimal paid = paymentRecordMapper.selectList(wrapper).stream()
-                .map(payment -> payment.getPaymentAmount() == null ? BigDecimal.ZERO : payment.getPaymentAmount())
+                .map(payment -> {
+                    BigDecimal amount = payment.getPaymentAmount() == null ? BigDecimal.ZERO : payment.getPaymentAmount();
+                    BigDecimal refund = payment.getRefundAmount() == null ? BigDecimal.ZERO : payment.getRefundAmount();
+                    if ("Refunded".equals(payment.getPaymentStatus()) && refund.signum()==0) return BigDecimal.ZERO;
+                    return amount.subtract(refund).max(BigDecimal.ZERO);
+                })
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
         BigDecimal total = fine.getTotalAmount() != null ? fine.getTotalAmount() : fine.getFineAmount();
         if (total == null) {
@@ -762,51 +751,68 @@ public class PaymentRecordService {
             unpaid = BigDecimal.ZERO;
         }
         fine.setPaidAmount(paid);
-        fine.setUnpaidAmount(unpaid);
-        if (paid.signum() <= 0) {
+        fine.setUnpaidAmount(waived ? BigDecimal.ZERO : unpaid);
+        if (waived) {
+            fine.setPaymentStatus("Waived");
+        } else if (paid.signum() <= 0) {
             fine.setPaymentStatus("Unpaid");
         } else if (unpaid.signum() == 0) {
             fine.setPaymentStatus("Paid");
         } else {
             fine.setPaymentStatus("Partial");
         }
-        fineRecordMapper.updateById(fine);
+        if (fineRecordMapper.updateById(fine) != 1) throw new PaymentOptimisticLockException("Fine settlement could not be recorded");
+        syncFineProjectionAfterCommit(fine);
+        evictFineCachesAfterCommit();
     }
 
-
-    private static String toPaymentRecordStatus(String raw) {
-        if (raw == null || raw.isBlank()) {
-            throw new IllegalArgumentException("支付状态不能为空");
+    private void reconcileAffectedFines(PaymentRecord previous, PaymentRecord current) {
+        if (previous != null && !Objects.equals(previous.getFineId(), current.getFineId())) {
+            reconcileFinePayment(previous.getFineId());
         }
-        return switch (raw.trim().toLowerCase()) {
-            case "paid", "success", "partial" -> "Success";
-            case "unpaid", "pending", "overdue" -> "Pending";
-            case "failed", "failure", "error" -> "Failed";
-            case "refunded", "refund" -> "Refunded";
-            case "cancelled", "canceled" -> "Cancelled";
-            default -> throw new IllegalArgumentException("不支持的支付状态");
-        };
+        reconcileFinePayment(current.getFineId());
     }
 
+    private void lockFines(Long... fineIds) {
+        java.util.Arrays.stream(fineIds).filter(Objects::nonNull).distinct().sorted().forEach(id -> {
+            if (fineRecordMapper.selectForReconciliation(id) == null) throw new EntityNotFoundException("Fine not found: " + id);
+        });
+    }
+
+    private void syncFineProjectionAfterCommit(FineRecord fine) {
+        if (fineRecordSearchRepository != null) {
+            var document = com.tutict.finalassignmentbackend.entity.elastic.FineRecordDocument.fromEntity(fine);
+            runAfterCommitOrNow(() -> fineRecordSearchRepository.save(document));
+        }
+    }
+
+    private com.tutict.finalassignmentbackend.common.cache.CommittedCacheInvalidator fineCacheInvalidator;
+
+    @Autowired
+    public void setFineCacheManager(org.springframework.cache.CacheManager manager) {
+        this.fineCacheInvalidator = new com.tutict.finalassignmentbackend.common.cache.CommittedCacheInvalidator(manager);
+    }
+
+    private void evictFineCachesAfterCommit() {
+        if (fineCacheInvalidator != null) fineCacheInvalidator.invalidate("fineRecordCache");
+    }
+
+    @Autowired
+    private com.tutict.finalassignmentbackend.service.driver.DriverAccountLookup paymentOwnerLookup;
     private void publishPaymentStatusChanged(PaymentRecord record) {
         if (record == null || isBlank(record.getPaymentStatus())) {
             return;
         }
+        FineRecord fine = fineRecordMapper.selectById(record.getFineId());
+        String recipient = paymentOwnerLookup == null || fine == null ? null : paymentOwnerLookup.username(fine.getDriverId());
+        if (recipient == null) return;
         applicationEventPublisher.publishEvent(new PaymentStatusChangedEvent(
-                firstNonBlank(record.getCreatedBy(), record.getUpdatedBy(), record.getPayerContact()),
+                recipient,
                 record.getPaymentId(),
                 record.getFineId(),
                 record.getPaymentStatus(),
-                record.getUpdatedAt()
+                record.getUpdatedAt(),
+                fine.getPaymentStatus()
         ));
-    }
-
-    private String firstNonBlank(String... values) {
-        for (String value : values) {
-            if (!isBlank(value)) {
-                return value;
-            }
-        }
-        return null;
     }
 }

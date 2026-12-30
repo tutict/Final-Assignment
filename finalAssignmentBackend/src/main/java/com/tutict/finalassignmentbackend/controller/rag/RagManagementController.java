@@ -66,6 +66,9 @@ import java.util.UUID;
 @SecurityRequirement(name = "bearerAuth")
 @RolesAllowed({"SUPER_ADMIN", "ADMIN"})
 public class RagManagementController {
+    private com.tutict.finalassignmentbackend.rag.service.RagDocumentCommands documentCommands;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    public void setDocumentCommands(com.tutict.finalassignmentbackend.rag.service.RagDocumentCommands commands) { this.documentCommands=commands; }
 
     private final RagDocumentMapper documentMapper;
     private final RagChunkMapper chunkMapper;
@@ -388,7 +391,9 @@ public class RagManagementController {
     @Operation(summary = "Index a manually entered RAG document")
     @CacheEvict(cacheNames = "ragAdminReadCache", allEntries = true)
     public ResponseEntity<ApiResponse<RagIndexResponse>> createManualDocument(
-            @Valid @RequestBody ManualRagDocumentRequest request
+            @Valid @RequestBody ManualRagDocumentRequest request,
+            @org.springframework.web.bind.annotation.RequestHeader(value="Idempotency-Key", required=false) String key,
+            org.springframework.security.core.Authentication caller
     ) {
         RagIndexingService indexingService = indexingServiceProvider.getIfAvailable();
         if (!ragEnabled || !ragIndexingEnabled || indexingService == null) {
@@ -396,8 +401,6 @@ public class RagManagementController {
                     .body(ApiResponse.error("RAG_DISABLED", "RAG indexing is not enabled"));
         }
 
-        String sourceId = defaultIfBlank(request.sourceId(), "manual-" + UUID.randomUUID());
-        String sourceVersion = defaultIfBlank(request.sourceVersion(), "v" + Instant.now().toEpochMilli());
         String metadataJson;
         try {
             metadataJson = normalizeMetadataJson(request.metadataJson());
@@ -405,20 +408,10 @@ public class RagManagementController {
             return ResponseEntity.badRequest()
                     .body(ApiResponse.error("INVALID_METADATA_JSON", error.getMessage()));
         }
-        RagSourceDocument source = new RagSourceDocument(
-                "MANUAL",
-                "manual_rag_document",
-                sourceId,
-                sourceVersion,
-                request.title(),
-                request.content(),
-                defaultIfBlank(request.aclScope(), "PUBLIC"),
-                defaultIfBlank(request.route(), ""),
-                metadataJson,
-                "content"
-        );
-        RagIndexingService.RagIndexingResult result = indexingService.index(source);
-        return ResponseEntity.status(HttpStatus.CREATED).body(ApiResponse.ok(
+        var outcome=documentCommands.createManual(new com.tutict.finalassignmentbackend.rag.service.RagDocumentCommands.Manual(
+                request.sourceId(),request.sourceVersion(),request.title(),request.content(),request.aclScope(),request.route(),metadataJson),key,caller.getName());
+        RagIndexingService.RagIndexingResult result = outcome.value();
+        return ResponseEntity.status(outcome.replayed()?HttpStatus.ALREADY_REPORTED:HttpStatus.CREATED).body(ApiResponse.ok(
                 new RagIndexResponse(
                         result.document(),
                         result.chunks().size(),

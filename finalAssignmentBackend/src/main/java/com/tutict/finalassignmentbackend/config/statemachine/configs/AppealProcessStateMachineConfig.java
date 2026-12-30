@@ -48,45 +48,10 @@ public class AppealProcessStateMachineConfig extends StateMachineConfigurerAdapt
     @Override
     public void configure(StateMachineTransitionConfigurer<AppealProcessState, AppealProcessEvent> transitions)
             throws Exception {
-        transitions
-                // 未处理 -> 审核中
-                .withExternal()
-                .source(AppealProcessState.UNPROCESSED)
-                .target(AppealProcessState.UNDER_REVIEW)
-                .event(AppealProcessEvent.START_REVIEW)
-                .and()
-
-                // 审核中 -> 已批准
-                .withExternal()
-                .source(AppealProcessState.UNDER_REVIEW)
-                .target(AppealProcessState.APPROVED)
-                .event(AppealProcessEvent.APPROVE)
-                .and()
-
-                // 审核中 -> 已驳回
-                .withExternal()
-                .source(AppealProcessState.UNDER_REVIEW)
-                .target(AppealProcessState.REJECTED)
-                .event(AppealProcessEvent.REJECT)
-                .and()
-
-                // 已驳回 -> 审核中（重新审核）
-                .withExternal()
-                .source(AppealProcessState.REJECTED)
-                .target(AppealProcessState.UNDER_REVIEW)
-                .event(AppealProcessEvent.REOPEN_REVIEW)
-                .and()
-
-                // 任何状态 -> 已撤回
-                .withExternal()
-                .source(AppealProcessState.UNPROCESSED)
-                .target(AppealProcessState.WITHDRAWN)
-                .event(AppealProcessEvent.WITHDRAW)
-                .and()
-                .withExternal()
-                .source(AppealProcessState.UNDER_REVIEW)
-                .target(AppealProcessState.WITHDRAWN)
-                .event(AppealProcessEvent.WITHDRAW);
+        for (var item : com.tutict.finalassignmentbackend.appeal.domain.policy.AppealEventTransitions.ALL) {
+            transitions.withExternal().source(AppealProcessState.fromCode(item.source()))
+                    .target(AppealProcessState.fromCode(item.target())).event(AppealProcessEvent.valueOf(item.event())).and();
+        }
     }
 
     @Bean

@@ -8,7 +8,7 @@ import 'package:final_assignment_front/features/model/chat_action_response.dart'
 import 'package:final_assignment_front/features/model/chat_response.dart';
 import 'package:final_assignment_front/utils/services/api_client.dart';
 
-final ApiClient defaultApiClient = ApiClient();
+ApiClient get defaultApiClient => ApiClient.defaultClient;
 
 class ChatStreamChunk {
   const ChatStreamChunk({

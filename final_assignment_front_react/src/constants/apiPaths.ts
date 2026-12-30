@@ -51,6 +51,7 @@ export const API_PATHS = {
   REQUEST_HISTORY_SEARCH: (field: RequestHistorySearchField) =>
     `/api/system/logs/requests/search/${field}`,
   APPEAL_LIST: '/api/appeals',
+  APPEALS_PAGE: '/api/appeals/page',
   APPEALS_MY: '/api/appeals/my',
   APPEAL_WORKFLOW_EVENT: (appealId: string | number, event: string) =>
     `/api/workflow/appeals/${appealId}/events/${event}`,

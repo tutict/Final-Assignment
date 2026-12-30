@@ -196,6 +196,20 @@ public class BusinessRecordViewService {
     }
 
     @Transactional(readOnly = true)
+    public Page<AppealRecord> pageAppeals(int page, int size, String search) {
+        QueryWrapper<AppealRecord> wrapper = new QueryWrapper<AppealRecord>().isNull("deleted_at")
+                .orderByDesc("appeal_time", "appeal_id");
+        if (search != null && !search.isBlank()) {
+            String text = search.trim();
+            wrapper.and(query -> query.like("appeal_reason", text).or().like("appellant_name", text).or().like("process_status", text));
+        }
+        Page<AppealRecord> result = new Page<>(PageLimits.normalizePage(page), PageLimits.normalizeSize(size));
+        appealRecordMapper.selectPage(result, wrapper);
+        result.setRecords(enrichAppeals(result.getRecords()));
+        return result;
+    }
+
+    @Transactional(readOnly = true)
     public DriverInformation enrichDriver(DriverInformation record) {
         if (record == null) {
             return null;

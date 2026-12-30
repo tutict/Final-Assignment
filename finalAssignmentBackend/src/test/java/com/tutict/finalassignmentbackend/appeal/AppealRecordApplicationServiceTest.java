@@ -3,7 +3,7 @@ package com.tutict.finalassignmentbackend.appeal;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.tutict.finalassignmentbackend.appeal.application.AppealRecordApplicationService;
-import com.tutict.finalassignmentbackend.appeal.application.workflow.AppealWorkflowOrchestrator;
+
 import com.tutict.finalassignmentbackend.appeal.cache.AppealCachePolicy;
 import com.tutict.finalassignmentbackend.appeal.domain.AppealRecordDomainService;
 import com.tutict.finalassignmentbackend.appeal.domain.AppealUpdateMergeCoordinator;
@@ -70,19 +70,6 @@ class AppealRecordApplicationServiceTest {
         verify(searchIndexer).indexAfterCommit(appeal);
         verify(cachePolicy).onWrite();
         verifyNoInteractions(eventPublisher);
-    }
-
-    @Test
-    void workflowOrchestratorDelegatesCreateToApplicationService() {
-        AppealRecordApplicationService applicationService = mock(AppealRecordApplicationService.class);
-        AppealWorkflowOrchestrator orchestrator = new AppealWorkflowOrchestrator(applicationService);
-        AppealRecord appeal = appealRecord();
-        when(applicationService.createAppeal(appeal)).thenReturn(appeal);
-
-        AppealRecord created = orchestrator.createAppeal(appeal);
-
-        assertThat(created).isSameAs(appeal);
-        verify(applicationService).createAppeal(appeal);
     }
 
     @Test
@@ -476,7 +463,9 @@ class AppealRecordApplicationServiceTest {
     @Test
     void idempotencyServiceKeepsExistingHistorySemantics() {
         SysRequestHistoryMapper mapper = mock(SysRequestHistoryMapper.class);
-        AppealIdempotencyService service = new AppealIdempotencyService(mapper, new AppealBusinessPolicy());
+        AppealIdempotencyService service = new AppealIdempotencyService(mapper, new AppealBusinessPolicy(),
+                new com.tutict.finalassignmentbackend.reliability.LedgerHistoryReserve(mapper,
+                        mock(com.tutict.finalassignmentbackend.reliability.ReliabilityMetrics.class)));
         SysRequestHistory history = new SysRequestHistory();
         history.setBusinessStatus("SUCCESS");
         history.setRequestParams("DONE");
@@ -535,7 +524,7 @@ class AppealRecordApplicationServiceTest {
     @Test
     void cachePolicyEvictsAfterWriteThroughSingleEntryPoint() {
         AppealRecordCacheService cacheService = mock(AppealRecordCacheService.class);
-        AppealCachePolicy cachePolicy = new AppealCachePolicy(cacheService, new AfterCommitExecutor());
+        AppealCachePolicy cachePolicy = new AppealCachePolicy(cacheService);
 
         cachePolicy.onWrite();
 
@@ -546,7 +535,7 @@ class AppealRecordApplicationServiceTest {
     @Test
     void cachePolicySkipsFallbackCachePutOnce() {
         AppealRecordCacheService cacheService = mock(AppealRecordCacheService.class);
-        AppealCachePolicy cachePolicy = new AppealCachePolicy(cacheService, new AfterCommitExecutor());
+        AppealCachePolicy cachePolicy = new AppealCachePolicy(cacheService);
 
         cachePolicy.markFallbackRead();
 

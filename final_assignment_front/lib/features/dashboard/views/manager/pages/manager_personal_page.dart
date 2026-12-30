@@ -16,8 +16,6 @@ import 'package:final_assignment_front/core/network/app_exception.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:get/get.dart';
-import 'package:jwt_decoder/jwt_decoder.dart';
-import 'package:final_assignment_front/utils/services/auth_token_store.dart';
 
 String generateIdempotencyKey() {
   return DateTime.now().millisecondsSinceEpoch.toString();
@@ -77,6 +75,9 @@ class _ManagerPersonalPageState extends State<ManagerPersonalPage> {
 
   Future<void> _loadCurrentManager() async {
     if (!mounted) return;
+    final profiles = Get.find<UserProfileService>();
+    final revision = profiles.sessionRevision.value;
+    bool isCurrent() => mounted && revision == profiles.sessionRevision.value;
 
     setState(() {
       _isLoading = true;
@@ -84,34 +85,22 @@ class _ManagerPersonalPageState extends State<ManagerPersonalPage> {
     });
 
     try {
-      final jwtToken = (await AuthTokenStore.instance.getJwtToken());
-      AppLogger.debug('JWT token loaded for manager profile request');
-      if (jwtToken == null || jwtToken.isEmpty) {
-        throw Exception('JWT token not found; please log in again');
-      }
-
+      final profile = await profiles.getProfile();
+      if (!isCurrent()) return;
       await userApi.initializeWithJwt();
       await driverApi.initializeWithJwt();
-      AppLogger.debug('UserManagement and Driver APIs initialized with JWT');
-
-      final decodedToken = JwtDecoder.decode(jwtToken);
-      final username = decodedToken['sub']?.toString();
-      if (username == null || username.isEmpty) {
-        throw Exception('未能从凭证中解析当前用户');
-      }
-
-      final manager = await userApi.getUserByUsername(username: username);
+      if (!isCurrent()) return;
+      final manager = await userApi.getUserByUsername(username: profile.username);
+      if (!isCurrent()) return;
       if (manager == null || manager.userId == null) {
         throw Exception('未找到当前用户信息');
       }
 
       DriverInformation? driverInfo;
-      if (Get.isRegistered<UserProfileService>()) {
-        final profile = await Get.find<UserProfileService>().getProfile();
-        final driverId = profile.driverId;
-        if (driverId != null) {
-          driverInfo = await driverApi.getDriver(driverId: driverId);
-        }
+      final driverId = profile.driverId;
+      if (driverId != null) {
+        driverInfo = await driverApi.getDriver(driverId: driverId);
+        if (!isCurrent()) return;
       }
 
       _driverInfo = driverInfo;
@@ -131,8 +120,9 @@ class _ManagerPersonalPageState extends State<ManagerPersonalPage> {
         });
       }
       controller?.updateCurrentUser(
-          driverInfo?.name ?? '', manager.username ?? '');
+          driverInfo?.name ?? profile.displayName ?? profile.username, manager.email ?? profile.email ?? '');
     } catch (e) {
+      if (!isCurrent()) return;
       AppLogger.error('Load current manager error: $e');
       if (mounted) {
         setState(() {
@@ -147,11 +137,14 @@ class _ManagerPersonalPageState extends State<ManagerPersonalPage> {
 
   Future<void> _updateField(String field, String value) async {
     if (!mounted) return;
+    final profiles = Get.find<UserProfileService>();
+    final revision = profiles.sessionRevision.value;
 
     setState(() => _isLoading = true);
 
     try {
       final currentManager = _currentManager ?? await _managerFuture;
+      if (!mounted || revision != profiles.sessionRevision.value) return;
       if (currentManager == null || currentManager.userId == null) {
         throw Exception('未找到当前用户信息');
       }

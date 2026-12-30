@@ -179,6 +179,8 @@ public class AuthController {
                         LOG.log(Level.INFO, "Register succeeded for username: {0}", registerRequest.getUsername());
                         return ResponseEntity.status(HttpStatus.CREATED)
                                 .body(Map.of("status", status));
+                    } catch (IllegalArgumentException ex) {
+                        return ResponseEntity.badRequest().body(Map.of("error", ex.getMessage()));
                     } catch (Exception ex) {
                         if (isRegisterConflict(ex)) {
                             LOG.log(Level.WARNING, "Register conflict for username: {0}, error: {1}",

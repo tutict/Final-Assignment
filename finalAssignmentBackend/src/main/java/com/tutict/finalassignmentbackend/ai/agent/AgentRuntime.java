@@ -412,7 +412,8 @@ public class AgentRuntime {
         String message = error instanceof AiQueueException && error.getMessage() != null
                 ? error.getMessage()
                 : "AI stream failed";
-        return ChatStreamEvent.error(sessionKey, messageId, message);
+        return ChatStreamEvent.error(sessionKey, messageId, message,
+                error instanceof AiQueueException ? "queue_unavailable" : "model_unavailable");
     }
 
     private static String lastUserContent(List<Map<String, Object>> messages) {

@@ -80,7 +80,7 @@ public class AiChatController {
         if (draftStore != null && !draftStore.bindSession(identity.userKey(), sessionKey)) {
             String messageId = UUID.randomUUID().toString();
             Flux<ServerSentEvent<String>> rejected = streamEventWriter.write(Flux.just(
-                    ChatStreamEvent.error(sessionKey, messageId, "不能使用其他用户的会话")
+                    ChatStreamEvent.error(sessionKey, messageId, "不能使用其他用户的会话", "forbidden_session")
             ));
             return ResponseEntity.ok()
                     .contentType(MediaType.TEXT_EVENT_STREAM)
@@ -112,7 +112,8 @@ public class AiChatController {
                     .onErrorResume(error -> Flux.just(ChatStreamEvent.error(
                             sessionKey,
                             messageId,
-                            error.getMessage() == null ? "AI stream failed" : error.getMessage()
+                            error.getMessage() == null ? "AI stream failed" : error.getMessage(),
+                            error instanceof AiQueueException ? "queue_unavailable" : "model_unavailable"
                     )));
         }
         if (lease != null) {

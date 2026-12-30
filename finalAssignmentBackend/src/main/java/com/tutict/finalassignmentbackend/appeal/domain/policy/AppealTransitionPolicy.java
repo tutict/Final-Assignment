@@ -34,7 +34,7 @@ public class AppealTransitionPolicy {
         if (currentState == requestedState) {
             return TransitionDecision.NO_OP;
         }
-        if (isTerminal(currentState)) {
+        if (isTerminal(currentState) && currentState != AppealProcessState.REJECTED) {
             return TransitionDecision.INVALID;
         }
         return ALLOWED_TRANSITIONS.getOrDefault(currentState, Set.of()).contains(requestedState)
@@ -56,7 +56,7 @@ public class AppealTransitionPolicy {
         if (currentState == null) {
             return EnumSet.allOf(AppealProcessState.class);
         }
-        if (isTerminal(currentState)) {
+        if (isTerminal(currentState) && currentState != AppealProcessState.REJECTED) {
             return EnumSet.of(currentState);
         }
         return Set.copyOf(ALLOWED_TRANSITIONS.getOrDefault(currentState, Set.of()));
@@ -68,21 +68,11 @@ public class AppealTransitionPolicy {
 
     private static Map<AppealProcessState, Set<AppealProcessState>> allowedTransitions() {
         Map<AppealProcessState, Set<AppealProcessState>> transitions = new EnumMap<>(AppealProcessState.class);
-        transitions.put(AppealProcessState.UNPROCESSED, EnumSet.of(
-                AppealProcessState.UNDER_REVIEW,
-                AppealProcessState.APPROVED,
-                AppealProcessState.REJECTED,
-                AppealProcessState.WITHDRAWN
-        ));
-        transitions.put(AppealProcessState.UNDER_REVIEW, EnumSet.of(
-                AppealProcessState.UNPROCESSED,
-                AppealProcessState.APPROVED,
-                AppealProcessState.REJECTED,
-                AppealProcessState.WITHDRAWN
-        ));
-        transitions.put(AppealProcessState.APPROVED, EnumSet.of(AppealProcessState.APPROVED));
-        transitions.put(AppealProcessState.REJECTED, EnumSet.of(AppealProcessState.REJECTED));
-        transitions.put(AppealProcessState.WITHDRAWN, EnumSet.of(AppealProcessState.WITHDRAWN));
+        for (var item : AppealEventTransitions.ALL) {
+            var source = AppealProcessState.fromCode(item.source());
+            var target = AppealProcessState.fromCode(item.target());
+            transitions.computeIfAbsent(source, ignored -> EnumSet.noneOf(AppealProcessState.class)).add(target);
+        }
         return transitions;
     }
 }

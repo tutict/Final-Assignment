@@ -1,6 +1,6 @@
 package com.tutict.finalassignmentbackend.service.appeal;
 
-import com.tutict.finalassignmentbackend.appeal.application.workflow.AppealWorkflowOrchestrator;
+import com.tutict.finalassignmentbackend.appeal.application.AppealRecordApplicationService;
 import com.tutict.finalassignmentbackend.appeal.query.AppealRecordQueryService;
 import com.tutict.finalassignmentbackend.config.statemachine.states.AppealProcessState;
 import com.tutict.finalassignmentbackend.config.websocket.WsAction;
@@ -16,53 +16,58 @@ public class AppealRecordService {
 
     private static final String CACHE = "appealRecordCache";
 
-    private final AppealWorkflowOrchestrator workflowOrchestrator;
+    private final AppealRecordApplicationService applicationService;
     private final AppealRecordQueryService queryService;
 
     public AppealRecordService(
-            AppealWorkflowOrchestrator workflowOrchestrator,
+            AppealRecordApplicationService applicationService,
             AppealRecordQueryService queryService
     ) {
-        this.workflowOrchestrator = workflowOrchestrator;
+        this.applicationService = applicationService;
         this.queryService = queryService;
     }
 
     @Transactional
     @WsAction(service = "AppealRecordService", action = "checkAndInsertIdempotency", roles = {"SUPER_ADMIN", "ADMIN", "APPEAL_REVIEWER"})
     public void checkAndInsertIdempotency(String idempotencyKey, AppealRecord appealRecord, String action) {
-        workflowOrchestrator.checkAndInsertIdempotency(idempotencyKey, appealRecord, action);
+        applicationService.checkAndInsertIdempotency(idempotencyKey, appealRecord, action);
     }
 
     @Transactional
     public AppealRecord createAppeal(AppealRecord appealRecord) {
-        return workflowOrchestrator.createAppeal(appealRecord);
+        return applicationService.createAppeal(appealRecord);
     }
 
     @Transactional
     public AppealRecord updateAppeal(AppealRecord appealRecord) {
-        return workflowOrchestrator.updateAppeal(appealRecord);
+        return applicationService.updateAppeal(appealRecord);
     }
 
     /**
      * 供工作流调用的状态更新方法，只改 processStatus 字段（驳回时可附带原因）
      */
     public AppealRecord updateProcessStatus(Long appealId, AppealProcessState newState) {
-        return workflowOrchestrator.updateProcessStatus(appealId, newState);
+        return applicationService.updateProcessStatus(appealId, newState);
     }
 
     public AppealRecord updateProcessStatus(Long appealId, AppealProcessState newState, String rejectionReason) {
-        return workflowOrchestrator.updateProcessStatus(appealId, newState, rejectionReason);
+        return applicationService.updateProcessStatus(appealId, newState, rejectionReason);
     }
 
     @Transactional
     public AppealRecord applyKafkaEvent(AppealRecord appealRecord, String action) {
-        return workflowOrchestrator.applyKafkaEvent(appealRecord, action);
+        return applicationService.applyKafkaEvent(appealRecord, action);
     }
 
     @Transactional
     public void deleteAppeal(Long appealId) {
-        workflowOrchestrator.deleteAppeal(appealId);
+        applicationService.deleteAppeal(appealId);
     }
+
+    public AppealRecord loadForWorkflow(Long id) { return applicationService.loadForWorkflow(id); }
+
+    public AppealRecord createAppeal(AppealRecord appeal, String key) { return applicationService.createAppeal(appeal, key); }
+    public AppealRecord updateAppeal(AppealRecord appeal, String key) { return applicationService.updateAppeal(appeal, key); }
 
     @Cacheable(cacheNames = CACHE, key = "#appealId", unless = "@appealCachePolicy.shouldSkipCache(#result)")
     public AppealRecord getAppealById(Long appealId) {
@@ -130,15 +135,15 @@ public class AppealRecordService {
     }
 
     public boolean shouldSkipProcessing(String idempotencyKey) {
-        return workflowOrchestrator.shouldSkipProcessing(idempotencyKey);
+        return applicationService.shouldSkipProcessing(idempotencyKey);
     }
 
     public void markHistorySuccess(String idempotencyKey, Long appealId) {
-        workflowOrchestrator.markHistorySuccess(idempotencyKey, appealId);
+        applicationService.markHistorySuccess(idempotencyKey, appealId);
     }
 
     public void markHistoryFailure(String idempotencyKey, String reason) {
-        workflowOrchestrator.markHistoryFailure(idempotencyKey, reason);
+        applicationService.markHistoryFailure(idempotencyKey, reason);
     }
 
 }

@@ -5,11 +5,9 @@ import 'package:final_assignment_front/features/dashboard/controllers/user_dashb
 import 'package:final_assignment_front/features/dashboard/views/shared/widgets/dashboard_page_template.dart';
 import 'package:final_assignment_front/features/model/driver_information.dart';
 import 'package:final_assignment_front/utils/services/api_client.dart';
-import 'package:final_assignment_front/utils/services/auth_token_store.dart';
 import 'package:final_assignment_front/utils/ui/ui_utils.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:get/get.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 String generateIdempotencyKey() =>
     DateTime.now().microsecondsSinceEpoch.toString();
@@ -54,18 +52,18 @@ class _PersonalMainPageState extends State<PersonalMainPage> {
   }
 
   Future<void> _loadCurrentUser() async {
+    final profiles = Get.find<UserProfileService>();
+    final revision = profiles.sessionRevision.value;
+    bool isCurrent() => mounted && revision == profiles.sessionRevision.value;
+    if (!isCurrent()) return;
     setState(() {
       _isLoading = true;
       _errorMessage = '';
     });
 
     try {
-      final jwtToken = await AuthTokenStore.instance.getJwtToken();
-      if (jwtToken == null || jwtToken.isEmpty) {
-        throw Exception('未登录，请重新登录');
-      }
-
-      final profile = await Get.find<UserProfileService>().getProfile();
+      final profile = await profiles.getProfile();
+      if (!isCurrent()) return;
       final driverId = profile.driverId;
 
       _driverId = driverId;
@@ -85,7 +83,9 @@ class _PersonalMainPageState extends State<PersonalMainPage> {
       }
 
       await driverApi.initializeWithJwt();
+      if (!isCurrent()) return;
       final driverInfo = await driverApi.getDriver(driverId: driverId);
+      if (!isCurrent()) return;
 
       setState(() {
         _driverInfo = driverInfo;
@@ -95,10 +95,8 @@ class _PersonalMainPageState extends State<PersonalMainPage> {
       });
 
       dashboardController.updateCurrentUser(_displayName, _email);
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString('driverId', driverId.toString());
-      await prefs.setString('driver_id', driverId.toString());
     } catch (error) {
+      if (!isCurrent()) return;
       setState(() {
         _isLoading = false;
         _errorMessage = _formatErrorMessage(error);
@@ -107,6 +105,7 @@ class _PersonalMainPageState extends State<PersonalMainPage> {
   }
 
   Future<void> _updateField(String field, String value) async {
+    if (!mounted) return;
     final driverId = _driverId;
     final current = _driverInfo;
     if (driverId == null || current == null) {

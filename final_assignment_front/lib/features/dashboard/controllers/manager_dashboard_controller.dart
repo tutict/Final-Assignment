@@ -1,4 +1,7 @@
+import 'dart:async';
 import 'package:final_assignment_front/core/utils/app_logger.dart';
+import 'package:final_assignment_front/core/auth/user_profile.dart';
+import 'package:final_assignment_front/core/auth/user_profile_service.dart';
 import 'package:final_assignment_front/core/theme/theme_controller.dart';
 import 'package:final_assignment_front/core/auth/role_utils.dart';
 import 'package:final_assignment_front/config/navigation/shell_arguments.dart';
@@ -20,7 +23,6 @@ import 'package:flutter/rendering.dart';
 import 'package:get/get.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:final_assignment_front/shared/utils/navigation_helper.dart';
-import 'package:final_assignment_front/utils/services/auth_token_store.dart';
 
 class ManagerDashboardController extends GetxController {
   final caseCardDataList = <CaseCardData>[].obs;
@@ -41,7 +43,7 @@ class ManagerDashboardController extends GetxController {
   final isChatExpanded = false.obs;
   final focusAppearance = false.obs;
   final Rx<Profile?> currentUser = Rx<Profile?>(null);
-  late Rx<Future<List<OffenseInformation>>> offensesFuture;
+  final offensesFuture = Rx<Future<List<OffenseInformation>>>(Future.value([]));
   final RxString currentDriverName = ''.obs;
   final RxString currentEmail = ''.obs;
   final RxString currentRole = 'USER'.obs;
@@ -50,11 +52,24 @@ class ManagerDashboardController extends GetxController {
   final offenseApi = OffenseInformationControllerApi();
   final roleApi = RoleManagementControllerApi();
   Widget? Function(String routeName)? pageResolver;
+  Worker? _profileWorker;
+  Worker? _sessionWorker;
+  int _identityRevision = 0;
 
   @override
   void onInit() {
     super.onInit();
     _initializeCaseCardData();
+    if (Get.isRegistered<UserProfileService>()) {
+      final profiles = Get.find<UserProfileService>();
+      _sessionWorker = ever(profiles.sessionRevision, (_) => _resetAccountState());
+      _profileWorker = ever<UserProfile?>(profiles.profile, (profile) {
+        _identityRevision++;
+        if (profile != null) _applyProfile(profile);
+      });
+      final profile = profiles.profile.value;
+      if (profile != null) _applyProfile(profile);
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _loadUserFromPrefs();
       _loadTheme();
@@ -87,48 +102,50 @@ class ManagerDashboardController extends GetxController {
   }
 
   void loadAdminData() {
-    offensesFuture = Rx<Future<List<OffenseInformation>>>(_fetchAllOffenses());
+    offensesFuture.value = _fetchAllOffenses();
   }
 
   Future<void> _loadUserFromPrefs() async {
-    final prefs = await SharedPreferences.getInstance();
-    final jwtToken = await AuthTokenStore.instance.getJwtToken();
-    final userName = prefs.getString('userName');
-    final userEmail = prefs.getString('userEmail');
-    final userRole = prefs.getString('roles') ?? prefs.getString('userRole');
-
-    if (jwtToken != null &&
-        userName != null &&
-        userEmail != null &&
-        userRole != null &&
-        RoleUtils.canAccessStaffDashboard(userRole)) {
-      currentUser.value = Profile(
-        photo: const AssetImage(ImageRasterPath.avatar1),
-        name: userName,
-        email: userEmail,
-      );
-      currentDriverName.value = userName;
-      currentEmail.value = userEmail;
-      currentRole.value = RoleUtils.preferredRole(userRole);
-      _shellArgsReady = true;
-      consumeShellArguments();
-      await offenseApi.initializeWithJwt();
-      await roleApi.initializeWithJwt();
-    } else {
-      ErrorHandler.showError(
-        Exception('Login required to access manager features'),
-        fallbackMessage: 'Login required to access manager features',
-      );
-      _redirectToLogin();
+    final revision = _identityRevision;
+    try {
+      final profile = await Get.find<UserProfileService>().getProfile();
+      if (revision != _identityRevision || isClosed) return;
+      _applyProfile(profile);
+    } catch (error) {
+      if (revision != _identityRevision || isClosed) return;
+      errorMessage.value = ErrorHandler.extractMessage(error);
     }
+  }
+
+  void _applyProfile(UserProfile profile) {
+    currentRole.value = RoleUtils.preferredRole(profile.roles);
+    if (!RoleUtils.canAccessStaffDashboard(profile.roles)) {
+      _resetAccountState();
+      return;
+    }
+    updateCurrentUser(profile.displayName ?? profile.username, profile.email ?? profile.username);
+    _shellArgsReady = true;
+    consumeShellArguments();
+  }
+
+  void _resetAccountState() {
+    _identityRevision++;
+    currentUser.value = null;
+    currentDriverName.value = '';
+    currentEmail.value = '';
+    currentRole.value = 'USER';
+    errorMessage.value = '';
+    offensesFuture.value = Future.value([]);
+    _shellArgsReady = false;
+    _consumedShellArgsSignature = null;
+    isChatExpanded.value = false;
+    exitSidebarContent();
   }
 
   Future<void> _validateTokenAndRole() async {
     try {
-      final prefs = await SharedPreferences.getInstance();
-      final roleSource =
-          prefs.getString('roles') ?? prefs.getString('userRole');
-      if (!RoleUtils.canAccessStaffDashboard(roleSource)) {
+      final profile = await Get.find<UserProfileService>().getProfile();
+      if (!RoleUtils.canAccessStaffDashboard(profile.roles)) {
         throw Exception('Manager role is required');
       }
     } catch (e) {
@@ -149,14 +166,6 @@ class ManagerDashboardController extends GetxController {
     );
     AppLogger.debug(
         'ManagerDashboardController updated - Name: $name, Email: $email');
-    _saveUserToPrefs(name, email, currentRole.value);
-  }
-
-  Future<void> _saveUserToPrefs(String name, String email, String role) async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString('userName', name);
-    await prefs.setString('userEmail', email);
-    await prefs.setString('userRole', role);
   }
 
   Profile get currentProfile =>
@@ -380,10 +389,14 @@ class ManagerDashboardController extends GetxController {
   }
 
   Future<List<OffenseInformation>> _fetchAllOffenses() async {
+    final revision = _identityRevision;
     try {
       await _validateTokenAndRole();
-      return await offenseApi.listOffenses();
+      if (revision != _identityRevision || isClosed) return [];
+      final offenses = await offenseApi.listOffenses();
+      return revision == _identityRevision && !isClosed ? offenses : [];
     } catch (e) {
+      if (revision != _identityRevision || isClosed) return [];
       errorMessage.value = ErrorHandler.extractMessage(e);
       rethrow;
     }
@@ -436,6 +449,9 @@ class ManagerDashboardController extends GetxController {
 
   @override
   void onClose() {
+    _identityRevision++;
+    _profileWorker?.dispose();
+    _sessionWorker?.dispose();
     ShellSession.rememberManager(activeNavRoute.value);
     super.onClose();
   }

@@ -24,7 +24,6 @@ import com.tutict.finalassignmentbackend.service.events.AppealStatusChangedEvent
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.cache.Cache;
 import org.springframework.cache.CacheManager;
 import org.springframework.transaction.annotation.Transactional;
@@ -35,6 +34,65 @@ import java.util.UUID;
 
 @Service
 public class AppealRecordApplicationService {
+    private com.tutict.finalassignmentbackend.common.idempotency.IdempotentCommandExecutor commands;
+
+    @Autowired
+    public void setCommands(com.tutict.finalassignmentbackend.common.idempotency.IdempotentCommandExecutor commands) {
+        this.commands = commands;
+    }
+
+    public AppealRecord loadForWorkflow(Long id) {
+        domainService.validateAppealId(id);
+        return appealRecordMapper.selectById(id);
+    }
+
+    public AppealRecord createAppeal(AppealRecord appeal, String key) {
+        String fingerprint = com.tutict.finalassignmentbackend.reliability.CommandFingerprint.of(java.util.Arrays.asList(
+                appeal.getCreatedBy(), appeal.getOffenseId(), appeal.getDriverId(), appeal.getAppealType(), appeal.getAppealReason(),
+                appeal.getAppellantName(), appeal.getAppellantIdCard(), appeal.getAppellantContact(),
+                appeal.getAppealTime() == null ? null : appeal.getAppealTime().toString()));
+        return commands.execute(key, "APPEAL", "POST", "/api/appeals", fingerprint,
+                () -> verifiedLegacyRequest(key, appeal, false),
+                () -> createAppeal(appeal), AppealRecord::getAppealId, null).value();
+    }
+
+    public AppealRecord updateAppeal(AppealRecord appeal, String key) {
+        String fingerprint = com.tutict.finalassignmentbackend.reliability.CommandFingerprint.of(java.util.Arrays.asList(
+                appeal.getAppealId(), appeal.getUpdatedBy(), appeal.getOffenseId(), appeal.getDriverId(), appeal.getAppealType(), appeal.getAppealReason(),
+                appeal.getAppellantName(), appeal.getAppellantIdCard(), appeal.getAppellantContact(),
+                appeal.getAppealTime() == null ? null : appeal.getAppealTime().toString()));
+        return commands.execute(key, "APPEAL_UPDATE", "PUT", "/api/appeals/" + appeal.getAppealId(), fingerprint,
+                () -> verifiedLegacyRequest(key, appeal, true),
+                () -> updateAppeal(appeal), AppealRecord::getAppealId, null).value();
+    }
+
+    private com.tutict.finalassignmentbackend.reliability.LedgerHistoryReserve.LegacyRequest verifiedLegacyRequest(
+            String key, AppealRecord request, boolean update) {
+        var history = idempotencyService.findHistory(key);
+        String fingerprint = com.tutict.finalassignmentbackend.reliability.LedgerBodyFingerprint.sha256(
+                request.getOffenseId() + "|" + request.getAppealType() + "|" + request.getAppealReason());
+        if (history == null || history.getBusinessId() == null || !fingerprint.equals(history.getRequestParams())) return null;
+        if (update && !Objects.equals(request.getAppealId(), history.getBusinessId())) return null;
+        AppealRecord stored = appealRecordMapper.selectById(history.getBusinessId());
+        if (stored == null) return null;
+        String actor = update ? request.getUpdatedBy() : request.getCreatedBy();
+        String storedActor = update ? stored.getUpdatedBy() : stored.getCreatedBy();
+        if (actor == null || !actor.equals(storedActor)
+                || !Objects.equals(request.getOffenseId(), stored.getOffenseId())
+                || !Objects.equals(request.getAppealType(), stored.getAppealType())
+                || !Objects.equals(request.getAppealReason(), stored.getAppealReason())
+                || !matchesSupplied(request.getDriverId(), stored.getDriverId())
+                || !matchesSupplied(request.getAppellantName(), stored.getAppellantName())
+                || !matchesSupplied(request.getAppellantIdCard(), stored.getAppellantIdCard())
+                || !matchesSupplied(request.getAppellantContact(), stored.getAppellantContact())
+                || !matchesSupplied(request.getAppealTime(), stored.getAppealTime())) return null;
+        return new com.tutict.finalassignmentbackend.reliability.LedgerHistoryReserve.LegacyRequest(
+                "APPEAL", "POST", "/api/appeals", fingerprint);
+    }
+
+    private static boolean matchesSupplied(Object requested, Object stored) {
+        return requested == null || Objects.equals(requested, stored);
+    }
 
     private static final AppealCallerMetadata FULL_UPDATE_CALLER =
             AppealCallerMetadata.controller("AppealRecordApplicationService.updateAppeal");
@@ -403,14 +461,19 @@ public class AppealRecordApplicationService {
         if (Objects.equals(oldStatus, updated.getProcessStatus())) {
             return;
         }
+        if (accountLookup == null) return;
+        var offense = offenseRecordMapper.selectById(updated.getOffenseId());
+        String recipient = accountLookup == null || offense == null ? null : accountLookup.username(offense.getDriverId());
+        if (recipient == null) return;
         applicationEventPublisher.publishEvent(new AppealStatusChangedEvent(
-                firstNonBlank(updated.getCreatedBy(), existing == null ? null : existing.getCreatedBy(),
-                        updated.getAppellantContact(), updated.getAppellantEmail()),
+                recipient,
                 updated.getAppealId(),
                 updated.getProcessStatus(),
                 updated.getUpdatedAt()
         ));
     }
+
+    @Autowired private com.tutict.finalassignmentbackend.service.driver.DriverAccountLookup accountLookup;
 
     private void prepareSensitiveData(AppealRecord appealRecord) {
         if (sensitiveDataPersistenceService != null) {

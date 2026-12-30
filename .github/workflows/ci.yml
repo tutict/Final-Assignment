@@ -52,7 +52,7 @@ jobs:
         working-directory: finalAssignmentBackend
         run: mvn -B -ntp compile
 
-      - name: Unit tests (Testcontainers available via the runner Docker)
+      - name: Tests and javac architecture boundary guard
         working-directory: finalAssignmentBackend
         run: mvn -B -ntp test
 
@@ -243,7 +243,7 @@ jobs:
           flutter-version: "3.50.4"
           channel: stable
           cache: true
-      - name: Pub get + analyze + tests
+      - name: Pub get + analyze + tests and session architecture guard
         working-directory: final_assignment_front
         run: |
           flutter pub get

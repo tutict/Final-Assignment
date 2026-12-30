@@ -411,3 +411,20 @@ JOIN sys_role r ON
     OR (u.username = 'testuser' AND r.role_code = 'USER')
     OR (u.username = 'superadmin' AND r.role_code = 'SUPER_ADMIN')
 ON DUPLICATE KEY UPDATE created_by = VALUES(created_by);
+
+CREATE TABLE IF NOT EXISTS offense_type_dict (
+    type_id INT PRIMARY KEY AUTO_INCREMENT,
+    offense_code VARCHAR(50) NOT NULL UNIQUE,
+    offense_name VARCHAR(200) NOT NULL,
+    category VARCHAR(50) NOT NULL,
+    standard_fine_amount DECIMAL(10,2) NULL,
+    min_fine_amount DECIMAL(10,2) NULL,
+    max_fine_amount DECIMAL(10,2) NULL,
+    deducted_points INT NULL,
+    status VARCHAR(32) NULL,
+    deleted_at DATETIME NULL
+);
+INSERT INTO offense_type_dict (offense_code, offense_name, category, standard_fine_amount,
+    min_fine_amount, max_fine_amount, deducted_points, status)
+VALUES ('OSS-001', 'Synthetic integration offense', 'Test', 200, 0, 100000, 3, 'Active')
+ON DUPLICATE KEY UPDATE status='Active', deleted_at=NULL;

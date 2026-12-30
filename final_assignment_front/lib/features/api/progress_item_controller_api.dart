@@ -1,7 +1,7 @@
 import 'package:final_assignment_front/features/model/progress_item.dart';
 import 'package:final_assignment_front/utils/services/api_client.dart';
 
-final ApiClient defaultApiClient = ApiClient();
+ApiClient get defaultApiClient => ApiClient.defaultClient;
 
 class ProgressControllerApi with BaseApiClient {
   @override

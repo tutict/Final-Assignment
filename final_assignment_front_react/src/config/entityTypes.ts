@@ -3,6 +3,7 @@ export type FieldType =
   | 'double'
   | 'String'
   | 'DateTime'
+  | 'Date'
   | 'bool'
   | 'select';
 
@@ -19,7 +20,7 @@ export interface FieldValidation {
 
 export interface EntityField {
   name: string;
-  type?: FieldType | string;
+  type?: FieldType;
   label?: string;
   readOnly?: boolean;
   validation?: FieldValidation;

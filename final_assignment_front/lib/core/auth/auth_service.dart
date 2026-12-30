@@ -55,6 +55,37 @@ class AuthService extends GetxService {
   bool _isRedirecting = false;
   bool _restoreAttempted = false;
   Completer<SessionRefreshStatus>? _refreshCompleter;
+  int _sessionRevision = 0;
+  int get sessionRevision => _sessionRevision;
+  Future<void> _sessionWrite = Future<void>.value();
+
+  Future<void> _serializeSessionWrite(Future<void> Function() write) {
+    final next = _sessionWrite.then((_) => write());
+    _sessionWrite = next.then<void>(
+      (_) {},
+      onError: (Object _, StackTrace _) {},
+    );
+    return next;
+  }
+
+  Future<void> acceptLogin({
+    required String accessToken,
+    String? refreshToken,
+    required Map<String, dynamic> profile,
+  }) {
+    final revision = ++_sessionRevision;
+    _refreshCompleter = null;
+    if (Get.isRegistered<UserProfileService>()) {
+      Get.find<UserProfileService>().clearSession();
+    }
+    return _serializeSessionWrite(() async {
+      if (revision != _sessionRevision) return;
+      await AuthTokenStore.instance.setJwtToken(accessToken);
+      await AuthTokenStore.instance.setRefreshToken(refreshToken);
+      if (revision != _sessionRevision) return;
+      await Get.find<UserProfileService>().persistFromLoginResponse(profile);
+    });
+  }
 
   /// Restores the session persisted by a previous run (app restart or browser
   /// reload). The stored access token is renewed silently with the refresh
@@ -75,7 +106,11 @@ class AuthService extends GetxService {
   }
 
   Future<bool> ensureValidSession({bool redirectIfInvalid = false}) async {
+    final revision = _sessionRevision;
     final token = await AuthTokenStore.instance.getJwtToken();
+    if (revision != _sessionRevision) {
+      return ensureValidSession(redirectIfInvalid: redirectIfInvalid);
+    }
     if (token == null || token.isEmpty) {
       if (redirectIfInvalid) {
         await redirectToLogin(clearStoredTokens: false);
@@ -90,6 +125,9 @@ class AuthService extends GetxService {
       }
 
       final status = await refreshSession();
+      if (revision != _sessionRevision) {
+        return await ensureValidSession(redirectIfInvalid: redirectIfInvalid);
+      }
       if (status == SessionRefreshStatus.success) {
         final refreshedToken = await AuthTokenStore.instance.getJwtToken();
         if (refreshedToken != null && !JwtDecoder.isExpired(refreshedToken)) {
@@ -110,28 +148,42 @@ class AuthService extends GetxService {
         return false;
       }
 
+      final clearedRevision = revision + 1;
       await clearTokens();
+      if (clearedRevision != _sessionRevision) {
+        return await ensureValidSession(redirectIfInvalid: redirectIfInvalid);
+      }
       if (redirectIfInvalid) {
-        await redirectToLogin(clearStoredTokens: false);
+        await redirectToLogin(
+          clearStoredTokens: false,
+          expectedRevision: clearedRevision,
+        );
       }
       return false;
     } catch (error, stackTrace) {
-      developer.log(
-        'Invalid JWT token',
-        error: error,
-        stackTrace: stackTrace,
-      );
+      if (revision != _sessionRevision) {
+        return ensureValidSession(redirectIfInvalid: redirectIfInvalid);
+      }
+      developer.log('Invalid JWT token', error: error, stackTrace: stackTrace);
+      final clearedRevision = revision + 1;
       await clearTokens();
+      if (clearedRevision != _sessionRevision) {
+        return ensureValidSession(redirectIfInvalid: redirectIfInvalid);
+      }
       if (redirectIfInvalid) {
-        await redirectToLogin(clearStoredTokens: false);
+        await redirectToLogin(
+          clearStoredTokens: false,
+          expectedRevision: clearedRevision,
+        );
       }
       return false;
     }
   }
 
   Future<String?> getValidJwtToken({bool redirectIfInvalid = false}) async {
-    final isValid =
-        await ensureValidSession(redirectIfInvalid: redirectIfInvalid);
+    final isValid = await ensureValidSession(
+      redirectIfInvalid: redirectIfInvalid,
+    );
     if (!isValid) return null;
     return AuthTokenStore.instance.getJwtToken();
   }
@@ -141,8 +193,9 @@ class AuthService extends GetxService {
     bool redirectIfInvalid = false,
   }) async {
     if (refreshIfNeeded) {
-      final isValid =
-          await ensureValidSession(redirectIfInvalid: redirectIfInvalid);
+      final isValid = await ensureValidSession(
+        redirectIfInvalid: redirectIfInvalid,
+      );
       if (!isValid) return null;
     }
 
@@ -177,9 +230,10 @@ class AuthService extends GetxService {
     }
 
     final completer = Completer<SessionRefreshStatus>();
+    final revision = _sessionRevision;
     _refreshCompleter = completer;
     try {
-      final result = await _refreshJwtTokenInternal();
+      final result = await _refreshJwtTokenInternal(revision);
       completer.complete(result);
       return result;
     } catch (error, stackTrace) {
@@ -193,12 +247,15 @@ class AuthService extends GetxService {
       }
       return SessionRefreshStatus.transientFailure;
     } finally {
-      _refreshCompleter = null;
+      if (identical(_refreshCompleter, completer)) _refreshCompleter = null;
     }
   }
 
-  Future<SessionRefreshStatus> _refreshJwtTokenInternal() async {
+  Future<SessionRefreshStatus> _refreshJwtTokenInternal(int revision) async {
     final refreshToken = await AuthTokenStore.instance.getRefreshToken();
+    if (revision != _sessionRevision) {
+      return SessionRefreshStatus.transientFailure;
+    }
     if (refreshToken == null || refreshToken.isEmpty) {
       developer.log('No refresh token found');
       return SessionRefreshStatus.rejected;
@@ -213,10 +270,17 @@ class AuthService extends GetxService {
           )
           .timeout(const Duration(seconds: 10));
 
+      if (revision != _sessionRevision) {
+        return SessionRefreshStatus.transientFailure;
+      }
+
       if (response.statusCode == 404) {
         AppLogger.error('Refresh endpoint not found - may be using Cloud auth');
+        final clearedRevision = revision + 1;
         await clearTokens();
-        NavigationHelper.offAllNamed(Routes.login);
+        if (clearedRevision == _sessionRevision) {
+          NavigationHelper.offAllNamed(Routes.login);
+        }
         return SessionRefreshStatus.rejected;
       }
 
@@ -240,11 +304,20 @@ class AuthService extends GetxService {
         return SessionRefreshStatus.transientFailure;
       }
 
-      await AuthTokenStore.instance.setJwtToken(newJwt);
       final newRefreshToken = data['refreshToken']?.toString();
-      if (newRefreshToken != null && newRefreshToken.isNotEmpty) {
-        await AuthTokenStore.instance.setRefreshToken(newRefreshToken);
-      }
+      var applied = false;
+      await _serializeSessionWrite(() async {
+        if (revision != _sessionRevision ||
+            await AuthTokenStore.instance.getRefreshToken() != refreshToken) {
+          return;
+        }
+        await AuthTokenStore.instance.setJwtToken(newJwt);
+        if (newRefreshToken != null && newRefreshToken.isNotEmpty) {
+          await AuthTokenStore.instance.setRefreshToken(newRefreshToken);
+        }
+        applied = revision == _sessionRevision;
+      });
+      if (!applied) return SessionRefreshStatus.transientFailure;
       developer.log('JWT token refreshed successfully');
       return SessionRefreshStatus.success;
     } catch (error, stackTrace) {
@@ -271,76 +344,111 @@ class AuthService extends GetxService {
     );
   }
 
-  Future<void> handleUnauthorized({String? source}) async {
-    if (_isRedirecting || Get.currentRoute == Routes.login) {
+  Future<void> handleUnauthorized({
+    String? source,
+    int? expectedRevision,
+  }) async {
+    if (expectedRevision != null && expectedRevision != _sessionRevision) {
+      return;
+    }
+    if (_isRedirecting) {
       return;
     }
 
-    developer.log(
-      'Handling 401${source == null ? '' : ' from $source'}',
+    developer.log('Handling 401${source == null ? '' : ' from $source'}');
+    await redirectToLogin(
+      clearStoredTokens: true,
+      expectedRevision: expectedRevision,
     );
-    await redirectToLogin(clearStoredTokens: true);
   }
 
-  Future<void> redirectToLogin({bool clearStoredTokens = true}) async {
-    if (_isRedirecting || Get.currentRoute == Routes.login) {
+  Future<void> redirectToLogin({
+    bool clearStoredTokens = true,
+    int? expectedRevision,
+  }) async {
+    if (expectedRevision != null && expectedRevision != _sessionRevision) {
+      return;
+    }
+    if (_isRedirecting) {
       return;
     }
 
     _isRedirecting = true;
-    if (clearStoredTokens) {
-      await clearTokens();
-    }
-
-    for (var i = 0; i < 50; i++) {
-      if (Get.context != null && Get.currentRoute != Routes.login) {
-        NavigationHelper.offAllNamed(Routes.login);
-        break;
+    final revision = clearStoredTokens
+        ? _sessionRevision + 1
+        : _sessionRevision;
+    try {
+      if (clearStoredTokens) await clearTokens();
+      if (Get.currentRoute == Routes.login) return;
+      for (var i = 0; i < 50 && revision == _sessionRevision; i++) {
+        if (Get.context != null && Get.currentRoute != Routes.login) {
+          NavigationHelper.offAllNamed(Routes.login);
+          break;
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 100));
       }
-      await Future<void>.delayed(const Duration(milliseconds: 100));
+    } finally {
+      _isRedirecting = false;
     }
-
-    _isRedirecting = false;
   }
 
-  Future<void> clearTokens() async {
-    await AuthTokenStore.instance.clearAll();
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.remove('authUserId');
-    await prefs.remove('auth_user_id');
-    await prefs.remove('driverId');
-    await prefs.remove('driver_id');
-    await prefs.remove('userId');
-    await prefs.remove('userRole');
-    await prefs.remove('userName');
-    await prefs.remove('username');
-    await prefs.remove('roles');
-    await prefs.remove('displayName');
-    await prefs.remove('email');
-    await prefs.remove('phoneNumber');
-    await prefs.remove('driverName');
-    await prefs.remove('userEmail');
-    if (Get.isRegistered<UserProfileService>()) {
-      Get.find<UserProfileService>().invalidate();
-    }
+  Future<void> clearTokens() {
+    ++_sessionRevision;
+    _refreshCompleter = null;
+    final profiles = Get.isRegistered<UserProfileService>()
+        ? Get.find<UserProfileService>()
+        : null;
+    profiles?.clearSession();
+    return _serializeSessionWrite(() async {
+      await AuthTokenStore.instance.clearAll();
+      if (profiles != null) {
+        await profiles.clearStoredProfile();
+        return;
+      }
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove('authUserId');
+      await prefs.remove('auth_user_id');
+      await prefs.remove('driverId');
+      await prefs.remove('driver_id');
+      await prefs.remove('userId');
+      await prefs.remove('userRole');
+      await prefs.remove('userName');
+      await prefs.remove('username');
+      await prefs.remove('roles');
+      await prefs.remove('displayName');
+      await prefs.remove('email');
+      await prefs.remove('phoneNumber');
+      await prefs.remove('driverName');
+      await prefs.remove('userEmail');
+      await prefs.remove('user_profile_cache_version');
+      await prefs.remove('driverLicenseNumber');
+      await prefs.remove('idCardNumber');
+    });
   }
 
   Future<void> clearToken() => clearTokens();
 
   Future<void> logout() async {
+    final expectedRevision = _sessionRevision;
+    final token = await AuthTokenStore.instance.getJwtToken();
+    if (expectedRevision != _sessionRevision) return;
+    final revision = expectedRevision + 1;
+    await clearTokens();
     try {
-      final token = await AuthTokenStore.instance.getJwtToken();
       if (token != null && token.isNotEmpty) {
-        final response = await _client.post(
-          Uri.parse('${AppConfig.apiBaseUrl}/api/auth/logout'),
-          headers: {
-            'Authorization': 'Bearer $token',
-            'Content-Type': 'application/json',
-          },
-        ).timeout(const Duration(seconds: 5));
+        final response = await _client
+            .post(
+              Uri.parse('${AppConfig.apiBaseUrl}/api/auth/logout'),
+              headers: {
+                'Authorization': 'Bearer $token',
+                'Content-Type': 'application/json',
+              },
+            )
+            .timeout(const Duration(seconds: 5));
         if (response.statusCode == 404) {
           AppLogger.error(
-              'Logout endpoint not found - may be using Cloud auth');
+            'Logout endpoint not found - may be using Cloud auth',
+          );
         }
       }
     } catch (error, stackTrace) {
@@ -350,8 +458,9 @@ class AuthService extends GetxService {
         stackTrace: stackTrace,
       );
     } finally {
-      await clearTokens();
-      NavigationHelper.offAllNamed(Routes.login);
+      if (revision == _sessionRevision) {
+        NavigationHelper.offAllNamed(Routes.login);
+      }
     }
   }
 

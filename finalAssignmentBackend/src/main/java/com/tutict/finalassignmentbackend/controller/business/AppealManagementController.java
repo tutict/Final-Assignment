@@ -90,28 +90,8 @@ public class AppealManagementController {
             }
             appealRecord.setDriverId(profile.getDriverId());
         }
-        try {
-            if (useIdempotency) {
-                if (appealRecordService.shouldSkipProcessing(idempotencyKey)) {
-                    LOG.log(Level.INFO, "Appeal create skipped by idempotency key {0}", idempotencyKey);
-                    return ResponseEntity.status(HttpStatus.ALREADY_REPORTED).body(ApiResponse.ok(null));
-                }
-                appealRecordService.checkAndInsertIdempotency(idempotencyKey, appealRecord, "create");
-            }
-            AppealRecord saved = appealRecordService.createAppeal(appealRecord);
-            if (useIdempotency && saved.getAppealId() != null) {
-                appealRecordService.markHistorySuccess(idempotencyKey, saved.getAppealId());
-            }
-            return ResponseEntity.status(HttpStatus.CREATED).body(ApiResponse.ok(AppealResponse.from(saved)));
-        } catch (IdempotencyReplayException | IdempotencyConflictException | IdempotencyInProgressException ex) {
-            throw ex;
-        } catch (RuntimeException ex) {
-            if (useIdempotency) {
-                appealRecordService.markHistoryFailure(idempotencyKey, ex.getMessage());
-            }
-            LOG.log(Level.SEVERE, "Create appeal failed", ex);
-            throw ex;
-        }
+        AppealRecord saved = appealRecordService.createAppeal(appealRecord, idempotencyKey);
+        return ResponseEntity.status(HttpStatus.CREATED).body(ApiResponse.ok(AppealResponse.from(saved)));
     }
 
     @GetMapping("/my")
@@ -127,6 +107,16 @@ public class AppealManagementController {
                 : appealRecordService.findByCreatedBy(authentication.getName(), page, size);
         List<AppealResponse> content = toResponses(enrich(records));
         return ResponseEntity.ok(ApiResponse.ok(PageResponse.of(content, content.size(), page, size)));
+    }
+
+    @GetMapping("/page")
+    @RolesAllowed({"ADMIN", "APPEAL_REVIEWER", "SUPER_ADMIN"})
+    public ResponseEntity<ApiResponse<PageResponse<AppealResponse>>> pageAppeals(
+            @RequestParam(defaultValue="1") int page, @RequestParam(defaultValue="50") int size,
+            @RequestParam(required=false) String search) {
+        var result = businessRecordViewService.pageAppeals(page, size, search);
+        return ResponseEntity.ok(ApiResponse.ok(PageResponse.of(toResponses(result.getRecords()), result.getTotal(),
+                (int)result.getCurrent(), (int)result.getSize())));
     }
 
     @GetMapping
@@ -166,13 +156,8 @@ public class AppealManagementController {
         appealRecord.setAppealId(appealId);
         appealRecord.setUpdatedBy(authentication.getName());
         try {
-            if (useIdempotency) {
-                appealRecordService.checkAndInsertIdempotency(idempotencyKey, appealRecord, "update");
-            }
-            AppealRecord updated = appealRecordService.updateAppeal(appealRecord);
-            if (useIdempotency && updated.getAppealId() != null) {
-                appealRecordService.markHistorySuccess(idempotencyKey, updated.getAppealId());
-            }
+            AppealRecord updated = useIdempotency ? appealRecordService.updateAppeal(appealRecord, idempotencyKey)
+                    : appealRecordService.updateAppeal(appealRecord);
             return ResponseEntity.ok(ApiResponse.ok(AppealResponse.from(updated)));
         } catch (IdempotencyReplayException | IdempotencyConflictException | IdempotencyInProgressException ex) {
             throw ex;

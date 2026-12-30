@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:final_assignment_front/core/auth/current_profile_gateway.dart';
 
 import 'package:final_assignment_front/core/network/app_exception.dart';
 import 'package:final_assignment_front/features/model/login_request.dart';
@@ -6,9 +7,9 @@ import 'package:final_assignment_front/features/model/register_request.dart';
 import 'package:final_assignment_front/features/model/user_response.dart';
 import 'package:final_assignment_front/utils/services/api_client.dart';
 
-final ApiClient defaultApiClient = ApiClient();
+ApiClient get defaultApiClient => ApiClient.defaultClient;
 
-class AuthControllerApi with BaseApiClient {
+class AuthControllerApi with BaseApiClient implements CurrentProfileGateway {
   @override
   final ApiClient apiClient;
 
@@ -67,6 +68,7 @@ class AuthControllerApi with BaseApiClient {
     return decoded is Map<String, dynamic> ? decoded : {'data': decoded};
   }
 
+  @override
   Future<Map<String, dynamic>?> getCurrentProfile() async {
     final response = await request(
       'GET',

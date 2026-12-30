@@ -86,7 +86,13 @@ public class OllamaAiProvider implements AiProvider {
                 .bodyToMono(String.class)
                 .timeout(options.timeout())
                 .map(this::readJson)
-                .map(node -> new AiMessage(extractText(node), Map.of("provider", providerName())));
+                .map(node -> {
+                    Map<String, Object> metadata = new java.util.LinkedHashMap<>();
+                    metadata.put("provider", providerName());
+                    var calls = AiProviderToolSupport.parseToolCalls(node);
+                    if (!calls.isEmpty()) metadata.put("toolCalls", calls);
+                    return new AiMessage(extractText(node), metadata);
+                });
         if (slotLimiter == null) {
             return completion;
         }
@@ -94,8 +100,9 @@ public class OllamaAiProvider implements AiProvider {
                 new AiToken(message.text(), true, message.metadata())
         ).flux());
         return protectedTokens
-                .reduce(new StringBuilder(), (buffer, token) -> buffer.append(token.text() == null ? "" : token.text()))
-                .map(buffer -> new AiMessage(buffer.toString(), Map.of("provider", providerName())));
+                .filter(AiToken::finished)
+                .single()
+                .map(token -> new AiMessage(token.text(), token.metadata()));
     }
 
     @Override
@@ -133,7 +140,7 @@ public class OllamaAiProvider implements AiProvider {
         if (options.responseFormat() != null && !options.responseFormat().isEmpty()) {
             body.put("format", options.responseFormat());
         }
-        body.put("messages", AiProviderToolSupport.messagesFrom(prompt));
+        body.put("messages", ollamaMessages(prompt));
         java.util.List<java.util.Map<String, Object>> tools = AiProviderToolSupport.toolsFrom(prompt);
         if (!tools.isEmpty()) {
             body.put("tools", tools);
@@ -169,6 +176,35 @@ public class OllamaAiProvider implements AiProvider {
             tokens.add(new AiToken(extractText(node), finished, metadata));
         }
         return tokens;
+    }
+
+    private List<Map<String, Object>> ollamaMessages(AiChatPrompt prompt) {
+        List<Map<String, Object>> messages = new ArrayList<>();
+        for (Map<String, Object> original : AiProviderToolSupport.messagesFrom(prompt)) {
+            Map<String, Object> message = new java.util.LinkedHashMap<>(original);
+            if (original.get("tool_calls") instanceof List<?> calls) {
+                List<Map<String, Object>> converted = new ArrayList<>();
+                for (Object raw : calls) {
+                    if (!(raw instanceof Map<?, ?> call)) throw new IllegalArgumentException("Invalid tool call");
+                    Map<String, Object> copy = new java.util.LinkedHashMap<>();
+                    call.forEach((key, value) -> copy.put(String.valueOf(key), value));
+                    if (call.get("function") instanceof Map<?, ?> function) {
+                        Map<String, Object> adapted = new java.util.LinkedHashMap<>();
+                        function.forEach((key, value) -> adapted.put(String.valueOf(key), value));
+                        if (function.get("arguments") instanceof String arguments) {
+                            JsonNode parsed = readJson(arguments);
+                            if (!parsed.isObject()) throw new IllegalArgumentException("Tool arguments must be an object");
+                            adapted.put("arguments", objectMapper.convertValue(parsed, Map.class));
+                        }
+                        copy.put("function", adapted);
+                    }
+                    converted.add(copy);
+                }
+                message.put("tool_calls", converted);
+            }
+            messages.add(message);
+        }
+        return messages;
     }
 
     private JsonNode readJson(String json) {

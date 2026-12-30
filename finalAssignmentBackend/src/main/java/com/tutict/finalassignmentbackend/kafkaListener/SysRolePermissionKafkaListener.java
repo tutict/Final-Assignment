@@ -30,19 +30,19 @@ public class SysRolePermissionKafkaListener {
     }
 
     @KafkaListener(topics = "${kafka.topics.sys-role-permission.create:sys_role_permission_create}", groupId = "${kafka.groups.sys-role-permission:sysRolePermissionGroup}", concurrency = "3")
-    public void onSysRolePermissionCreateReceived(@Header(value = KafkaHeaders.RECEIVED_KEY, required = false) byte[] rawKey,
+    public void onSysRolePermissionCreateReceived(@Header(value = KafkaHeaders.RECEIVED_KEY, required = false) String rawKey,
                                                   @Payload String message,
                                                   Acknowledgment ack) {
         log.log(Level.INFO, "Received Kafka message for sys role permission create (payload omitted)");
-        processMessage(asKey(rawKey), message, "create", ack);
+        processMessage(rawKey, message, "create", ack);
     }
 
     @KafkaListener(topics = "${kafka.topics.sys-role-permission.update:sys_role_permission_update}", groupId = "${kafka.groups.sys-role-permission:sysRolePermissionGroup}", concurrency = "3")
-    public void onSysRolePermissionUpdateReceived(@Header(value = KafkaHeaders.RECEIVED_KEY, required = false) byte[] rawKey,
+    public void onSysRolePermissionUpdateReceived(@Header(value = KafkaHeaders.RECEIVED_KEY, required = false) String rawKey,
                                                   @Payload String message,
                                                   Acknowledgment ack) {
         log.log(Level.INFO, "Received Kafka message for sys role permission update (payload omitted)");
-        processMessage(asKey(rawKey), message, "update", ack);
+        processMessage(rawKey, message, "update", ack);
     }
 
     private void processMessage(String idempotencyKey, String message, String action, Acknowledgment ack) {
@@ -79,10 +79,6 @@ public class SysRolePermissionKafkaListener {
         }
         log.log(Level.WARNING, "Unsupported SysRolePermission action: {0}", action);
         return null;
-    }
-
-    private String asKey(byte[] rawKey) {
-        return rawKey == null ? null : new String(rawKey);
     }
 
     private boolean isBlank(String value) {

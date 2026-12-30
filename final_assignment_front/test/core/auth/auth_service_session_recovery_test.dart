@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:final_assignment_front/core/auth/auth_service.dart';
@@ -77,6 +78,23 @@ void main() {
   tearDown(() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(secureChannel, null);
+  });
+
+  test('a refresh response arriving after logout cannot restore tokens', () async {
+    await seedSession(jwt: buildJwt(expiresIn: const Duration(minutes: 30)));
+    final response = Completer<http.Response>();
+    final started = Completer<void>();
+    final service = AuthService(client: MockClient((request) {
+      started.complete();
+      return response.future;
+    }));
+    final pending = service.refreshSession();
+    await started.future;
+    await service.clearTokens();
+    response.complete(http.Response(jsonEncode({'accessToken': 'old-response', 'refreshToken': 'old-refresh'}), 200));
+    await pending;
+    expect(await AuthTokenStore.instance.getJwtToken(), isNull);
+    expect(await AuthTokenStore.instance.getRefreshToken(), isNull);
   });
 
   group('transient refresh failures preserve the session (RED pre-change)', () {

@@ -30,19 +30,19 @@ public class AppealRecordKafkaListener {
     }
 
     @KafkaListener(topics = "${kafka.topics.appeal.create:appeal_record_create}", groupId = "${kafka.groups.appeal:appealRecordGroup}", concurrency = "3")
-    public void onAppealRecordCreate(@Header(value = KafkaHeaders.RECEIVED_KEY, required = false) byte[] rawKey,
+    public void onAppealRecordCreate(@Header(value = KafkaHeaders.RECEIVED_KEY, required = false) String rawKey,
                                      @Payload String message,
                                      Acknowledgment ack) {
         log.log(Level.INFO, "Received Kafka message for AppealRecord create (payload omitted)");
-        processMessage(asKey(rawKey), message, "create", ack);
+        processMessage(rawKey, message, "create", ack);
     }
 
     @KafkaListener(topics = "${kafka.topics.appeal.update:appeal_record_update}", groupId = "${kafka.groups.appeal:appealRecordGroup}", concurrency = "3")
-    public void onAppealRecordUpdate(@Header(value = KafkaHeaders.RECEIVED_KEY, required = false) byte[] rawKey,
+    public void onAppealRecordUpdate(@Header(value = KafkaHeaders.RECEIVED_KEY, required = false) String rawKey,
                                      @Payload String message,
                                      Acknowledgment ack) {
         log.log(Level.INFO, "Received Kafka message for AppealRecord update (payload omitted)");
-        processMessage(asKey(rawKey), message, "update", ack);
+        processMessage(rawKey, message, "update", ack);
     }
 
     private void processMessage(String idempotencyKey, String message, String action, Acknowledgment ack) {
@@ -79,10 +79,6 @@ public class AppealRecordKafkaListener {
         }
         log.log(Level.WARNING, "Unsupported appeal record action: {0}", action);
         return null;
-    }
-
-    private String asKey(byte[] rawKey) {
-        return rawKey == null ? null : new String(rawKey);
     }
 
     private boolean isBlank(String value) {

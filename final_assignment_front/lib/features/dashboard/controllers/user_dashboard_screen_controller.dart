@@ -1,11 +1,12 @@
+import 'dart:async';
 import 'dart:developer' as developer;
 import 'package:final_assignment_front/core/theme/theme_controller.dart';
 
 import 'package:final_assignment_front/config/navigation/shell_arguments.dart';
 import 'package:final_assignment_front/config/navigation/shell_navigation.dart';
-import 'package:final_assignment_front/config/routes/app_routes.dart';
 import 'package:final_assignment_front/features/dashboard/views/shared/widgets/guide_controller.dart';
 import 'package:final_assignment_front/core/auth/user_profile_service.dart';
+import 'package:final_assignment_front/core/auth/user_profile.dart';
 import 'package:final_assignment_front/config/themes/app_theme.dart';
 import 'package:final_assignment_front/constants/app_constants.dart';
 import 'package:final_assignment_front/features/api/driver_information_controller_api.dart';
@@ -19,8 +20,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:get/get.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:final_assignment_front/shared/utils/navigation_helper.dart';
-import 'package:final_assignment_front/utils/services/auth_token_store.dart';
 
 /// UserDashboardController 管理用户主页的主线控制器，包含主要的进入流程、数据处理和界面的控制。
 
@@ -52,14 +51,27 @@ class UserDashboardController extends GetxController {
   final roleApi = RoleManagementControllerApi();
   Widget? Function(String routeName)? pageResolver;
   Future<void>? _loadUserFuture;
-  bool _authRedirectScheduled = false;
+  int _identityRevision = 0;
+  Worker? _profileWorker;
+  Worker? _sessionWorker;
 
   @override
   void onInit() {
     super.onInit();
     _initializeCaseCardData();
-    _loadUserFromPrefs();
-    loadCredentials();
+    if (Get.isRegistered<UserProfileService>()) {
+      final profiles = Get.find<UserProfileService>();
+      _sessionWorker = ever(profiles.sessionRevision, (_) => _resetAccountState());
+      _profileWorker = ever<UserProfile?>(profiles.profile, (profile) {
+        if (profile == null) return;
+        _identityRevision++;
+        _loadUserFuture = null;
+        _applyProfile(profile);
+        unawaited(refreshUserData());
+      });
+      final profile = profiles.profile.value;
+      if (profile != null) _applyProfile(profile);
+    }
     _loadTheme();
   }
 
@@ -93,91 +105,33 @@ class UserDashboardController extends GetxController {
         'userTheme_${selectedStyle.value}', currentTheme.value);
   }
 
-  Future<void> _loadUserFromPrefs() {
+  Future<void> refreshUserData() {
     final pendingLoad = _loadUserFuture;
     if (pendingLoad != null) return pendingLoad;
 
-    final load = _loadUserFromPrefsInternal();
-    _loadUserFuture = load.whenComplete(() => _loadUserFuture = null);
-    return _loadUserFuture!;
-  }
-
-  Future<void> _loadUserFromPrefsInternal() async {
-    isLoading.value = true;
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      final jwtToken = await AuthTokenStore.instance.getJwtToken();
-      final userName = _readableName(
-        prefs.getString('userName') ??
-            prefs.getString('username') ??
-            prefs.getString('displayName'),
-        fallback: prefs.getString('email') ?? prefs.getString('userEmail'),
-      );
-      final userEmail = prefs.getString('userEmail') ??
-          prefs.getString('email') ??
-          (userName.contains('@') ? userName : null);
-      final userRole = prefs.getString('userRole');
-
-      developer.log(
-        'Loading user from prefs: hasJwtToken=${jwtToken != null && jwtToken.isNotEmpty}, userName=$userName, userEmail=$userEmail, userRole=$userRole',
-      );
-      if (jwtToken != null && jwtToken.isNotEmpty && userName.isNotEmpty) {
-        _authRedirectScheduled = false;
-        final resolvedEmail = userEmail ?? userName;
-        currentUser.value = Profile(
-          photo: const AssetImage(ImageRasterPath.avatar1),
-          name: userName,
-          email: resolvedEmail,
-        );
-        currentDriverName.value = userName;
-        currentEmail.value = resolvedEmail;
-        await prefs.setString('userEmail', resolvedEmail);
-        await prefs.setString('email', resolvedEmail);
-        await offenseApi.initializeWithJwt();
-        await roleApi.initializeWithJwt();
-        await _loadUserProfile();
-      } else {
-        _redirectToLogin(message: '请先登录后再继续。');
-      }
-    } catch (e) {
-      developer.log('Error loading user from prefs: $e');
-      _redirectToLogin(message: '登录状态没有准备好，请重新登录。');
-    } finally {
-      isLoading.value = false;
-    }
+    late final Future<void> load;
+    load = _loadUserProfile().whenComplete(() {
+      if (identical(_loadUserFuture, load)) _loadUserFuture = null;
+    });
+    _loadUserFuture = load;
+    return load;
   }
 
   Future<void> _loadUserProfile() async {
+    final revision = _identityRevision;
+    isLoading.value = true;
     try {
-      final prefs = await SharedPreferences.getInstance();
-      if (!Get.isRegistered<UserProfileService>()) {
-        throw Exception('UserProfileService is not registered');
-      }
       final profile = await Get.find<UserProfileService>().getProfile();
+      if (revision != _identityRevision || isClosed) return;
+      _applyProfile(profile);
       final driverId = profile.driverId;
-      if (driverId == null) {
-        final resolvedName = _readableName(
-          profile.displayName,
-          fallback: profile.username,
-        );
-        final resolvedEmail = profile.email ??
-            (currentEmail.value.isNotEmpty
-                ? currentEmail.value
-                : profile.username);
-        updateCurrentUser(resolvedName, resolvedEmail);
-        await prefs.setString('userName', resolvedName);
-        await prefs.setString('userEmail', resolvedEmail);
-        await prefs.setString('authUserId', profile.authUserId.toString());
-        await prefs.setString('userId', profile.authUserId.toString());
-        developer.log(
-          'User has no linked driver profile yet; using account profile only.',
-        );
-        return;
-      }
+      if (driverId == null) return;
 
       final driverApi = DriverInformationControllerApi();
       await driverApi.initializeWithJwt();
+      if (revision != _identityRevision || isClosed) return;
       final driver = await driverApi.getDriver(driverId: driverId);
+      if (revision != _identityRevision || isClosed) return;
       final resolvedName = _readableName(
         driver?.name ?? profile.driverName ?? profile.displayName,
         fallback: profile.username,
@@ -190,34 +144,34 @@ class UserDashboardController extends GetxController {
       );
       driverLicenseNumber.value = driver?.driverLicenseNumber ?? '';
       idCardNumber.value = driver?.idCardNumber ?? '';
-      await prefs.setString('userName', resolvedName);
-      await prefs.setString('authUserId', profile.authUserId.toString());
-      await prefs.setString('userId', profile.authUserId.toString());
-      await prefs.setString('driverId', driverId.toString());
-      if (resolvedEmail.isNotEmpty) {
-        await prefs.setString('userEmail', resolvedEmail);
-      }
-      developer.log(
-        'Updated user info from profile: name=$resolvedName, driverId=$driverId',
-      );
     } catch (e) {
+      if (revision != _identityRevision || isClosed) return;
       developer.log('Failed to fetch driver data: $e');
       _showErrorSnackBar('没有读取到驾驶员资料，请稍后重试。');
+    } finally {
+      if (revision == _identityRevision && !isClosed) isLoading.value = false;
     }
   }
 
-  Future<void> refreshUserData() async {
-    developer.log('Refreshing user data');
-    await _loadUserFromPrefs();
+  void _applyProfile(UserProfile profile) {
+    updateCurrentUser(
+      _readableName(profile.driverName ?? profile.displayName, fallback: profile.username),
+      profile.email ?? profile.username,
+    );
   }
 
-  void _redirectToLogin({String? message}) {
-    if (_authRedirectScheduled) return;
-    _authRedirectScheduled = true;
-    if (message != null) {
-      _showErrorSnackBar(message);
-    }
-    NavigationHelper.offAllNamed(Routes.login);
+  void _resetAccountState() {
+    _identityRevision++;
+    _loadUserFuture = null;
+    currentUser.value = null;
+    currentDriverName.value = '';
+    currentEmail.value = '';
+    driverLicenseNumber.value = '';
+    idCardNumber.value = '';
+    isLoading.value = false;
+    isChatExpanded.value = false;
+    _consumedShellArgsSignature = null;
+    exitSidebarContent();
   }
 
   void _showErrorSnackBar(String message) {
@@ -233,13 +187,7 @@ class UserDashboardController extends GetxController {
     );
   }
 
-  Future<void> loadCredentials() async {
-    final prefs = await SharedPreferences.getInstance();
-    driverLicenseNumber.value = prefs.getString('driverLicenseNumber') ?? '';
-    idCardNumber.value = prefs.getString('idCardNumber') ?? '';
-    developer.log(
-        'Loaded credentials: driverLicense=${driverLicenseNumber.value}, idCard=${idCardNumber.value}');
-  }
+  Future<void> loadCredentials() => refreshUserData();
 
   void updateCurrentUser(String name, String email) {
     final resolvedName = _readableName(name, fallback: email);
@@ -253,13 +201,6 @@ class UserDashboardController extends GetxController {
     );
     developer.log(
         'UserDashboardController updated - Name: $resolvedName, Email: $email');
-    _saveUserToPrefs(resolvedName, email);
-  }
-
-  Future<void> _saveUserToPrefs(String name, String email) async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString('userName', name);
-    await prefs.setString('userEmail', email);
   }
 
   Profile get currentProfile =>
@@ -540,6 +481,9 @@ class UserDashboardController extends GetxController {
 
   @override
   void onClose() {
+    _identityRevision++;
+    _profileWorker?.dispose();
+    _sessionWorker?.dispose();
     ShellSession.rememberUser(activeNavRoute.value);
     super.onClose();
   }

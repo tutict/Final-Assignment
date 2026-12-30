@@ -30,19 +30,19 @@ public class AuditLoginLogKafkaListener {
     }
 
     @KafkaListener(topics = "${kafka.topics.audit-login-log.create:audit_login_log_create}", groupId = "${kafka.groups.audit-login-log:auditLoginLogGroup}", concurrency = "3")
-    public void onAuditLoginLogCreateReceived(@Header(value = KafkaHeaders.RECEIVED_KEY, required = false) byte[] rawKey,
+    public void onAuditLoginLogCreateReceived(@Header(value = KafkaHeaders.RECEIVED_KEY, required = false) String rawKey,
                                               @Payload String message,
                                               Acknowledgment ack) {
         log.log(Level.INFO, "Received Kafka message for create (payload omitted)");
-        processMessage(asKey(rawKey), message, "create", ack);
+        processMessage(rawKey, message, "create", ack);
     }
 
     @KafkaListener(topics = "${kafka.topics.audit-login-log.update:audit_login_log_update}", groupId = "${kafka.groups.audit-login-log:auditLoginLogGroup}", concurrency = "3")
-    public void onAuditLoginLogUpdateReceived(@Header(value = KafkaHeaders.RECEIVED_KEY, required = false) byte[] rawKey,
+    public void onAuditLoginLogUpdateReceived(@Header(value = KafkaHeaders.RECEIVED_KEY, required = false) String rawKey,
                                               @Payload String message,
                                               Acknowledgment ack) {
         log.log(Level.INFO, "Received Kafka message for update (payload omitted)");
-        processMessage(asKey(rawKey), message, "update", ack);
+        processMessage(rawKey, message, "update", ack);
     }
 
     private void processMessage(String idempotencyKey, String message, String action, Acknowledgment ack) {
@@ -79,10 +79,6 @@ public class AuditLoginLogKafkaListener {
         }
         log.log(Level.WARNING, "Unsupported action: {0}", action);
         return null;
-    }
-
-    private String asKey(byte[] rawKey) {
-        return rawKey == null ? null : new String(rawKey);
     }
 
     private boolean isBlank(String value) {

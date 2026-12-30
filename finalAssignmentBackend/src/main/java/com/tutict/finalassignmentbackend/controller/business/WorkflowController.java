@@ -99,14 +99,14 @@ public class WorkflowController {
     }
 
     private ResponseEntity<?> paymentEventInTransaction(Long paymentId, PaymentEvent event, String idempotencyKey) {
-        PaymentRecord record = paymentRecordService.findById(paymentId);
+        PaymentRecord record = paymentRecordService.loadForWorkflow(paymentId);
         if (record == null) {
             return ResponseEntity.notFound().build();
         }
         String eventName = event.name();
         reserveWorkflow(idempotencyKey, "PAYMENT_STATUS",
                 "/api/workflow/payments/" + paymentId + "/events/" + eventName, paymentId, eventName);
-        PaymentState currentState = resolvePaymentState(record.getPaymentStatus());
+        PaymentState currentState = paymentRecordService.loadLegacyWorkflowState(record);
         PaymentState newState = stateMachineService.processPaymentState(paymentId, currentState, event);
         if (newState == currentState) {
             LOG.log(Level.WARNING, "Payment {0} event {1} rejected at state {2}", new Object[]{paymentId, event, currentState});
@@ -131,7 +131,7 @@ public class WorkflowController {
 
     private ResponseEntity<?> appealEventInTransaction(Long appealId, AppealProcessEvent event,
                                                        String idempotencyKey, WorkflowAppealEventRequest payload) {
-        AppealRecord record = appealRecordService.getAppealById(appealId);
+        AppealRecord record = appealRecordService.loadForWorkflow(appealId);
         if (record == null) {
             return ResponseEntity.notFound().build();
         }
@@ -143,7 +143,8 @@ public class WorkflowController {
                 "/api/workflow/appeals/" + appealId + "/events/" + eventName, appealId,
                 eventFingerprint);
         AppealProcessState currentState = resolveAppealState(record.getProcessStatus());
-        AppealProcessState newState = stateMachineService.processAppealState(appealId, currentState, event);
+        String target = com.tutict.finalassignmentbackend.appeal.domain.policy.AppealEventTransitions.target(currentState.getCode(), event.name());
+        AppealProcessState newState = target == null ? currentState : AppealProcessState.fromCode(target);
         if (newState == currentState) {
             LOG.log(Level.WARNING, "Appeal {0} event {1} rejected at state {2}", new Object[]{appealId, event, currentState});
             ledgerHistoryReserve.markFailed(idempotencyKey, "workflow transition rejected");
@@ -173,11 +174,6 @@ public class WorkflowController {
     private ResponseEntity<ApiResponse<Void>> workflowConflict() {
         return ResponseEntity.status(HttpStatus.CONFLICT)
                 .body(ApiResponse.error("WORKFLOW_CONFLICT", "该记录已被处理，请刷新页面查看最新状态"));
-    }
-
-    private PaymentState resolvePaymentState(String code) {
-        PaymentState state = PaymentState.fromCode(code);
-        return state != null ? state : PaymentState.UNPAID;
     }
 
     private AppealProcessState resolveAppealState(String code) {

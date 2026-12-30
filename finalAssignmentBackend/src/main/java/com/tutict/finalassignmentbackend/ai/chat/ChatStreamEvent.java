@@ -45,6 +45,10 @@ public record ChatStreamEvent(
     }
 
     public static ChatStreamEvent error(String sessionKey, String messageId, String message) {
+        return error(sessionKey, messageId, message, "model_unavailable");
+    }
+
+    public static ChatStreamEvent error(String sessionKey, String messageId, String message, String reason) {
         String errorMessage = message == null || message.isBlank()
                 ? "AI stream failed"
                 : message;
@@ -53,7 +57,7 @@ public record ChatStreamEvent(
                 sessionKey,
                 messageId,
                 null,
-                Map.of("message", errorMessage, "isFallback", true, "reason", "model_unavailable"),
+                Map.of("message", errorMessage, "isFallback", "model_unavailable".equals(reason), "reason", reason),
                 Instant.now()
         );
     }

@@ -15,6 +15,9 @@ public interface SysRequestHistoryMapper extends BaseMapper<SysRequestHistory> {
     @Select("SELECT * FROM sys_request_history WHERE idempotency_key = #{idempotencyKey} LIMIT 1")
     SysRequestHistory selectByIdempotencyKey(@Param("idempotencyKey") String idempotencyKey);
 
+    @Select("SELECT * FROM sys_request_history WHERE idempotency_key = #{idempotencyKey} LIMIT 1 FOR UPDATE")
+    SysRequestHistory selectCurrentByIdempotencyKey(@Param("idempotencyKey") String idempotencyKey);
+
     @Select("""
             SELECT h.*
             FROM sys_request_history h

@@ -33,20 +33,20 @@ public class DriverInformationKafkaListener {
 
     // 监听 Kafka 消息
     @KafkaListener(topics = "${kafka.topics.driver-information.create:driver_information_create}", groupId = "${kafka.groups.driver-information:driverInformationGroup}", concurrency = "3")
-    public void onDriverInformationCreate(@Header(value = KafkaHeaders.RECEIVED_KEY, required = false) byte[] rawKey,
+    public void onDriverInformationCreate(@Header(value = KafkaHeaders.RECEIVED_KEY, required = false) String rawKey,
                                           @Payload String message,
                                       Acknowledgment ack) {
         log.log(Level.INFO, "Received Kafka message for DriverInformation create (payload omitted)");
-        processMessage(asKey(rawKey), message, "create", ack);
+        processMessage(rawKey, message, "create", ack);
     }
 
     // 监听 Kafka 消息
     @KafkaListener(topics = "${kafka.topics.driver-information.update:driver_information_update}", groupId = "${kafka.groups.driver-information:driverInformationGroup}", concurrency = "3")
-    public void onDriverInformationUpdate(@Header(value = KafkaHeaders.RECEIVED_KEY, required = false) byte[] rawKey,
+    public void onDriverInformationUpdate(@Header(value = KafkaHeaders.RECEIVED_KEY, required = false) String rawKey,
                                           @Payload String message,
                                       Acknowledgment ack) {
         log.log(Level.INFO, "Received Kafka message for DriverInformation update (payload omitted)");
-        processMessage(asKey(rawKey), message, "update", ack);
+        processMessage(rawKey, message, "update", ack);
     }
 
     // 统一处理消息并执行业务逻辑
@@ -84,10 +84,6 @@ public class DriverInformationKafkaListener {
         }
         log.log(Level.WARNING, "Unsupported driver action: {0}", action);
         return null;
-    }
-
-    private String asKey(byte[] rawKey) {
-        return rawKey == null ? null : new String(rawKey);
     }
 
     // 判空

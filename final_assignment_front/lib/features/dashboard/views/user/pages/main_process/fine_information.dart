@@ -2,12 +2,10 @@ import 'package:final_assignment_front/core/utils/app_logger.dart';
 import 'package:final_assignment_front/core/theme/app_colors.dart';
 import 'dart:async';
 import 'package:final_assignment_front/config/routes/app_routes.dart';
-import 'package:final_assignment_front/core/auth/auth_service.dart';
 import 'package:final_assignment_front/core/auth/user_profile_service.dart';
+import 'package:final_assignment_front/features/dashboard/controllers/fine_records_controller.dart';
 import 'package:final_assignment_front/core/realtime/business_event_listener.dart';
 import 'package:final_assignment_front/features/api/fine_information_controller_api.dart';
-import 'package:final_assignment_front/features/api/driver_information_controller_api.dart';
-import 'package:final_assignment_front/features/api/user_management_controller_api.dart';
 import 'package:final_assignment_front/features/dashboard/controllers/user_dashboard_screen_controller.dart';
 import 'package:final_assignment_front/features/dashboard/views/shared/widgets/dashboard_page_template.dart';
 import 'package:final_assignment_front/features/dashboard/views/shared/widgets/payment_status_chip.dart';
@@ -19,11 +17,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:final_assignment_front/features/dashboard/views/shared/widgets/guide_controller.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import 'package:get/get.dart';
-import 'package:jwt_decoder/jwt_decoder.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import 'dart:developer' as developer;
 import 'package:final_assignment_front/shared/utils/navigation_helper.dart';
-import 'package:final_assignment_front/utils/services/auth_token_store.dart';
 
 class FineInformationPage extends StatefulWidget {
   const FineInformationPage({super.key});
@@ -38,12 +33,8 @@ class _FineInformationPageState extends State<FineInformationPage> {
       Future<List<FineInformation>>.value(const <FineInformation>[]);
   final UserDashboardController controller =
       Get.find<UserDashboardController>();
-  final DriverInformationControllerApi driverApi =
-      DriverInformationControllerApi();
-  final UserManagementControllerApi userApi = UserManagementControllerApi();
   bool _isLoading = true;
   String _errorMessage = '';
-  int? _currentDriverId;
   String? _currentDriverName;
   final Map<String, Widget> _qrCodes = {};
   StreamSubscription<PaymentStatusChange>? _paymentStatusSubscription;
@@ -98,6 +89,7 @@ class _FineInformationPageState extends State<FineInformationPage> {
     final listener = Get.find<BusinessEventListener>();
     try {
       await listener.startListening();
+      if (!mounted) return;
       _paymentStatusSubscription ??= listener.paymentStatusChanges.stream
           .listen(_handlePaymentStatusChange);
     } catch (e) {
@@ -110,170 +102,46 @@ class _FineInformationPageState extends State<FineInformationPage> {
       return;
     }
     try {
-      final currentFines = await _finesFuture;
-      final updatedFines = currentFines.map((fine) {
-        if (fine.fineId != change.fineId) {
-          return fine;
-        }
-        return fine.copyWith(
-          paymentStatus: change.newStatus,
-          status: change.newStatus,
-          updatedAt: change.updatedAt,
-        );
-      }).toList();
-      if (!mounted) {
-        return;
+      await _initializeFines();
+      if (!mounted) return;
+      if (change.settlementStatus != null) {
+        _showSnackBar('罚款状态已更新为 ${_paymentStatusLabel(change.settlementStatus)}');
       }
-      setState(() {
-        _finesFuture = Future.value(updatedFines);
-      });
-      _showSnackBar('支付状态已更新为 ${_paymentStatusLabel(change.newStatus)}');
     } catch (e) {
       AppLogger.debug('Payment status local update failed: $e');
     }
   }
 
   Future<void> _initializeFines() async {
+    if (!mounted) return;
     setState(() {
       _isLoading = true;
       _errorMessage = '';
+      _qrCodes.clear();
     });
     try {
-      final prefs = await SharedPreferences.getInstance();
-      String? jwtToken = await AuthTokenStore.instance.getJwtToken();
-      if (jwtToken != null && JwtDecoder.isExpired(jwtToken)) {
-        final refreshed = await Get.find<AuthService>().refreshJwtToken();
-        jwtToken = await AuthTokenStore.instance.getJwtToken();
-        if (!refreshed || jwtToken == null || JwtDecoder.isExpired(jwtToken)) {
-          throw Exception('登录已过期，请重新登录');
-        }
-      }
-      if (!Get.isRegistered<UserProfileService>()) {
-        throw Exception('UserProfileService is not registered');
-      }
-      final profile = await Get.find<UserProfileService>().getProfile();
-      _currentDriverId = profile.driverId;
-      _currentDriverName = prefs.getString('driverName');
-      if (_currentDriverName == null && jwtToken != null) {
-        _currentDriverName = await _fetchDriverName();
-        if (_currentDriverName != null) {
-          await prefs.setString('driverName', _currentDriverName!);
-        }
-        developer.log('Fetched and stored driver name: $_currentDriverName');
-      }
-      developer.log('Current Driver Name: $_currentDriverName');
-      if (jwtToken == null || _currentDriverName == null) {
-        throw Exception('未登录或未找到驾驶员信息');
-      }
-      await fineApi.initializeWithJwt();
-      await driverApi.initializeWithJwt();
-      await userApi.initializeWithJwt();
-      _finesFuture = _loadUserFines();
-      final fines = await _finesFuture;
-      developer.log('Loaded Fines: $fines');
+      final snapshot=await FineRecordsController(Get.find<UserProfileService>(),fineApi).load();
+      if(!mounted) return;
+      _currentDriverName=snapshot.driverName;
+      _finesFuture=Future.value(snapshot.records);
+      final fines=snapshot.records;
       for (var fine in fines) {
         if (canPay(_paymentStatusOf(fine))) await _generateQRCode(fine);
       }
     } catch (e) {
       developer.log('Initialization error: $e');
+      if (!mounted) return;
       setState(() {
         _isLoading = false;
         _errorMessage = '初始化失败: $e';
       });
     } finally {
-      setState(() => _isLoading = false);
-    }
-  }
-
-  Future<String?> _fetchDriverName() async {
-    try {
-      final jwtToken = await AuthTokenStore.instance.getJwtToken();
-      if (jwtToken == null || jwtToken.isEmpty) {
-        return null;
-      }
-      await userApi.initializeWithJwt();
-      final prefs = await SharedPreferences.getInstance();
-      final storedUsername = prefs.getString('userName');
-      Map<String, dynamic>? decoded;
-      try {
-        decoded = JwtDecoder.decode(jwtToken);
-      } catch (e, stackTrace) {
-        developer.log(
-          'JWT decode failed',
-          name: 'AuthError',
-          error: e,
-          stackTrace: stackTrace,
-        );
-        if (Get.isRegistered<AuthService>()) {
-          await Get.find<AuthService>().clearTokens();
-        } else {
-          await AuthTokenStore.instance.clearAll();
-        }
-        NavigationHelper.offAllNamed(Routes.login);
-        return null;
-      }
-      final username = storedUsername?.isNotEmpty == true
-          ? storedUsername!
-          : decoded['sub']?.toString();
-      if (username == null || username.isEmpty) {
-        throw Exception('无法确定当前用户名');
-      }
-
-      if (!Get.isRegistered<UserProfileService>()) {
-        throw Exception('UserProfileService is not registered');
-      }
-      final profile = await Get.find<UserProfileService>().getProfile();
-      final driverId = profile.driverId;
-      _currentDriverId = driverId;
-      if (driverId == null) {
-        setState(() {
-          _errorMessage = '您的账户尚未关联司机档案，请联系管理员';
-        });
-        return null;
-      }
-
-      await driverApi.initializeWithJwt();
-      final driverInfo = await driverApi.getDriver(driverId: driverId);
-      if (driverInfo != null && driverInfo.name != null) {
-        final driverName = driverInfo.name!;
-        developer.log('Driver name from API: $driverName');
-        return driverName;
-      } else {
-        developer.log('No driver info found for driverId: $driverId');
-        return null;
-      }
-    } catch (e) {
-      developer.log('Error fetching driver name: $e');
-      return null;
-    }
-  }
-
-  Future<List<FineInformation>> _loadUserFines() async {
-    try {
-      final driverId = _currentDriverId;
-      if (driverId == null) {
-        throw Exception('Driver profile is not linked');
-      }
-      final fines = await fineApi.listFinesByDriver(
-        driverId: driverId,
-        page: 1,
-        size: 50,
-      );
-      developer.log('Loaded fines for driver $driverId: $fines');
-      return fines;
-    } catch (e) {
-      developer.log('Error loading fines: $e');
-      setState(() {
-        _isLoading = false;
-        _errorMessage = '加载罚款信息失败: $e';
-      });
-      return [];
-    } finally {
-      setState(() => _isLoading = false);
+      if (mounted) setState(() => _isLoading = false);
     }
   }
 
   Future<void> _generateQRCode(FineInformation fine) async {
+    if (!mounted) return;
     try {
       // 使用支付宝支付链接（如果需要调整为支付宝格式，请提供具体 URL 模板）
       final paymentUrl =
@@ -310,26 +178,7 @@ class _FineInformationPageState extends State<FineInformationPage> {
   }
 
   Future<void> _refreshFines() async {
-    setState(() {
-      _isLoading = true;
-      _errorMessage = '';
-      _qrCodes.clear();
-    });
-    try {
-      _finesFuture = _loadUserFines();
-      final fines = await _finesFuture;
-      developer.log('Refreshed Fines: $fines');
-      for (var fine in fines) {
-        if (canPay(_paymentStatusOf(fine))) await _generateQRCode(fine);
-      }
-    } catch (e) {
-      developer.log('Error refreshing fines: $e');
-      setState(() {
-        _errorMessage = '刷新罚款信息失败: $e';
-      });
-    } finally {
-      setState(() => _isLoading = false);
-    }
+    await _initializeFines();
   }
 
   void _showFineDetailsDialog(FineInformation fine) {

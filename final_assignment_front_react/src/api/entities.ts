@@ -21,11 +21,18 @@ export function unwrapList<T = Record<string, unknown>>(payload: unknown): T[] {
   return [];
 }
 
-interface PageBody {
-  content: unknown[];
+export interface PageBody<T = unknown> {
+  content: T[];
   total: number;
   page: number;
   size: number;
+}
+
+export async function getPage<T>(basePath: string, params: Params): Promise<PageBody<T>> {
+  const response = await api.get<unknown>(basePath, { params });
+  const page = readPage(response.data);
+  if (!page) throw new Error('分页响应格式不正确，请重试');
+  return page as PageBody<T>;
 }
 
 function readPage(payload: unknown): PageBody | null {

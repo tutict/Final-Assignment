@@ -51,7 +51,7 @@ class AppealPolicyTest {
         assertThat(policy.isMissingAppeal(null)).isTrue();
         assertThat(policy.isMissingAppeal(existing)).isFalse();
         assertThat(policy.resolveProcessStatus(null, "Unprocessed")).isEqualTo("Unprocessed");
-        assertThat(policy.resolveProcessStatus(AppealProcessState.APPROVED, "Unprocessed"))
+        assertThat(policy.resolveProcessStatus(AppealProcessState.APPROVED, "Under_Review"))
                 .isEqualTo(AppealProcessState.APPROVED.getCode());
     }
 
@@ -61,12 +61,9 @@ class AppealPolicyTest {
 
         assertThat(policy.allowedTargets("Unprocessed")).containsExactlyInAnyOrder(
                 AppealProcessState.UNDER_REVIEW,
-                AppealProcessState.APPROVED,
-                AppealProcessState.REJECTED,
                 AppealProcessState.WITHDRAWN
         );
         assertThat(policy.allowedTargets("Under_Review")).containsExactlyInAnyOrder(
-                AppealProcessState.UNPROCESSED,
                 AppealProcessState.APPROVED,
                 AppealProcessState.REJECTED,
                 AppealProcessState.WITHDRAWN
@@ -75,6 +72,11 @@ class AppealPolicyTest {
                 .isEqualTo(AppealTransitionPolicy.TransitionDecision.APPLY);
         assertThat(policy.decide("Unprocessed", null))
                 .isEqualTo(AppealTransitionPolicy.TransitionDecision.NO_OP);
+        // Unified workflow contract: review is required before approval; rejection can be reopened.
+        assertThat(policy.decide("Unprocessed", AppealProcessState.APPROVED))
+                .isEqualTo(AppealTransitionPolicy.TransitionDecision.INVALID);
+        assertThat(policy.decide("Rejected", AppealProcessState.UNDER_REVIEW))
+                .isEqualTo(AppealTransitionPolicy.TransitionDecision.APPLY);
     }
 
     @Test

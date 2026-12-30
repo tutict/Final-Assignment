@@ -41,7 +41,7 @@ public class AiChatService {
             return Flux.just(ChatStreamEvent.error(
                     null,
                     UUID.randomUUID().toString(),
-                    "message is required"
+                    "message is required", "invalid_request"
             ));
         }
 

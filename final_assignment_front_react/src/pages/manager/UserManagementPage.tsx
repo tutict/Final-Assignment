@@ -94,7 +94,7 @@ const FORM_FIELDS: EntityField[] = [
   { name: 'department', type: 'String', label: '部门' },
   { name: 'position', type: 'String', label: '岗位' },
   { name: 'employeeNumber', type: 'String', label: '工号' },
-  { name: 'accountExpiryDate', type: 'DateTime', label: '账号有效期' },
+  { name: 'accountExpiryDate', type: 'Date', label: '账号有效期' },
   { name: 'remarks', type: 'String', label: '备注' },
 ];
 

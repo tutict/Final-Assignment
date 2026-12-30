@@ -75,7 +75,7 @@ class WorkflowTransactionIntegrationTest extends BaseIntegrationTest {
         AppealRecord record = new AppealRecord();
         record.setAppealId(42L);
         record.setProcessStatus("Under_Review");
-        when(appeals.getAppealById(42L)).thenReturn(record);
+        when(appeals.loadForWorkflow(42L)).thenReturn(record);
         when(machines.processAppealState(42L, AppealProcessState.UNDER_REVIEW, AppealProcessEvent.REJECT))
                 .thenReturn(AppealProcessState.REJECTED);
         when(appeals.updateProcessStatus(eq(42L), eq(AppealProcessState.REJECTED), anyString())).thenReturn(record);
@@ -92,7 +92,8 @@ class WorkflowTransactionIntegrationTest extends BaseIntegrationTest {
         PaymentRecord record = new PaymentRecord();
         record.setPaymentId(42L);
         record.setPaymentStatus("Unpaid");
-        when(payments.findById(42L)).thenReturn(record);
+        when(payments.loadForWorkflow(42L)).thenReturn(record);
+        when(payments.loadLegacyWorkflowState(record)).thenReturn(PaymentState.UNPAID);
         when(machines.processPaymentState(42L, PaymentState.UNPAID, PaymentEvent.COMPLETE_PAYMENT)).thenReturn(PaymentState.PAID);
         when(payments.updatePaymentStatus(42L, PaymentState.PAID)).thenAnswer(invocation -> {
             jdbc.update("UPDATE sys_request_history SET business_status='CHANGED' WHERE idempotency_key=?", businessKey);
@@ -132,7 +133,7 @@ class WorkflowTransactionIntegrationTest extends BaseIntegrationTest {
         AppealRecord record = new AppealRecord();
         record.setAppealId(42L);
         record.setProcessStatus("Unprocessed");
-        when(appeals.getAppealById(42L)).thenReturn(record);
+        when(appeals.loadForWorkflow(42L)).thenReturn(record);
         when(machines.processAppealState(42L, AppealProcessState.UNPROCESSED, AppealProcessEvent.START_REVIEW))
                 .thenReturn(AppealProcessState.UNDER_REVIEW);
         when(appeals.updateProcessStatus(42L, AppealProcessState.UNDER_REVIEW, null)).thenAnswer(call -> {
@@ -155,7 +156,7 @@ class WorkflowTransactionIntegrationTest extends BaseIntegrationTest {
         histories.updateById(history);
         AppealRecord record = new AppealRecord();
         record.setProcessStatus("Under_Review");
-        when(appeals.getAppealById(42L)).thenReturn(record);
+        when(appeals.loadForWorkflow(42L)).thenReturn(record);
         assertThatThrownBy(() -> controller.triggerAppealEvent(42L, AppealProcessEvent.START_REVIEW, key, null))
                 .isInstanceOf(IdempotencyReplayException.class);
         verify(machines, never()).processAppealState(anyLong(), any(), any());

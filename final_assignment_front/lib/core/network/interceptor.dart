@@ -4,7 +4,7 @@ import 'dart:developer' as developer;
 
 import 'package:final_assignment_front/core/auth/auth_service.dart';
 import 'package:final_assignment_front/core/config/app_config.dart';
-import 'package:final_assignment_front/features/model/operation_log.dart';
+import 'package:final_assignment_front/core/audit/operation_log.dart';
 import 'package:get/get.dart';
 import 'package:http/http.dart' as http;
 import 'package:uuid/uuid.dart';
@@ -48,7 +48,7 @@ class DeviceInfoService {
 
         final ipAddress = service.contains('ipify')
             ? (jsonDecode(response.body) as Map<String, dynamic>)['ip']
-                ?.toString()
+                  ?.toString()
             : response.body.trim();
         if (ipAddress != null && ipAddress.isNotEmpty) {
           _cachedPublicIp = ipAddress;
@@ -77,7 +77,7 @@ class LogEventWriter {
     required this._authService,
     required this._deviceInfoService,
     http.Client? client,
-  })  : _client = client ?? client_factory.createHttpClient();
+  }) : _client = client ?? client_factory.createHttpClient();
 
   final AuthService _authService;
   final DeviceInfoService _deviceInfoService;
@@ -99,6 +99,7 @@ class LogEventWriter {
       ipAddress: ipAddress,
     );
   }
+
   Future<void> writeOperationEvent({
     required String content,
     String result = 'Success',
@@ -113,7 +114,10 @@ class LogEventWriter {
     int? executionTime,
     String? remarks,
     String? ipAddress,
+    int? expectedRevision,
   }) async {
+    final revision = expectedRevision ?? _authService.sessionRevision;
+    if (revision != _authService.sessionRevision) return;
     try {
       final token = await _authService.getValidJwtToken();
       if (token == null || token.isEmpty) return;
@@ -137,6 +141,7 @@ class LogEventWriter {
         executionTime: executionTime,
         remarks: remarks,
       );
+      if (revision != _authService.sessionRevision) return;
       final idempotencyKey = _uuid.v4();
       final uri = Uri.parse('${AppConfig.apiBaseUrl}/api/logs/operation');
 
@@ -153,7 +158,10 @@ class LogEventWriter {
           .timeout(const Duration(seconds: 10));
 
       if (response.statusCode == 401) {
-        await _authService.handleUnauthorized(source: uri.path);
+        await _authService.handleUnauthorized(
+          source: uri.path,
+          expectedRevision: revision,
+        );
       } else if (response.statusCode >= 400) {
         developer.log(
           'Failed to write operation log: ${response.statusCode} ${response.body}',
@@ -174,7 +182,10 @@ class LogEventWriter {
     required int elapsedMilliseconds,
     int? statusCode,
     Object? error,
+    int? expectedRevision,
   }) async {
+    final revision = expectedRevision ?? _authService.sessionRevision;
+    if (revision != _authService.sessionRevision) return;
     final failed = error != null || (statusCode != null && statusCode >= 400);
     final statusText = statusCode == null ? 'unknown' : statusCode.toString();
     final content = 'API $method ${uri.path} completed with $statusText';
@@ -182,19 +193,19 @@ class LogEventWriter {
     final ipAddress = await _deviceInfoService.getPublicIp();
 
     await writeOperationEvent(
-        type: 'API',
-        module: 'Network',
-        function: method,
-        content: content,
-        result: failed ? 'Failed' : 'Success',
-        requestMethod: method,
-        requestUrl: uri.toString(),
-        requestParams: uri.query.isEmpty ? null : uri.query,
-        errorMessage: errorMessage,
-        executionTime: elapsedMilliseconds,
-        ipAddress: ipAddress,
-      )
-;
+      type: 'API',
+      module: 'Network',
+      function: method,
+      content: content,
+      result: failed ? 'Failed' : 'Success',
+      requestMethod: method,
+      requestUrl: uri.toString(),
+      requestParams: uri.query.isEmpty ? null : uri.query,
+      errorMessage: errorMessage,
+      executionTime: elapsedMilliseconds,
+      ipAddress: ipAddress,
+      expectedRevision: revision,
+    );
   }
 
   void close() {
@@ -209,7 +220,8 @@ class ApiRequestLoggingInterceptor extends GetxService {
     LogEventWriter? logWriter,
   }) {
     this.deviceInfoService = deviceInfoService ?? DeviceInfoService();
-    this.logWriter = logWriter ??
+    this.logWriter =
+        logWriter ??
         LogEventWriter(
           authService: authService,
           deviceInfoService: this.deviceInfoService,
@@ -229,6 +241,7 @@ class ApiRequestLoggingInterceptor extends GetxService {
     required String method,
     required int statusCode,
     required int elapsedMilliseconds,
+    int? expectedRevision,
   }) async {
     if (!_shouldLog(uri)) return;
     await logWriter.writeApiRequest(
@@ -236,6 +249,7 @@ class ApiRequestLoggingInterceptor extends GetxService {
       method: method,
       statusCode: statusCode,
       elapsedMilliseconds: elapsedMilliseconds,
+      expectedRevision: expectedRevision,
     );
   }
 
@@ -244,6 +258,7 @@ class ApiRequestLoggingInterceptor extends GetxService {
     required String method,
     required Object error,
     required int elapsedMilliseconds,
+    int? expectedRevision,
   }) async {
     if (!_shouldLog(uri)) return;
     await logWriter.writeApiRequest(
@@ -251,6 +266,7 @@ class ApiRequestLoggingInterceptor extends GetxService {
       method: method,
       error: error,
       elapsedMilliseconds: elapsedMilliseconds,
+      expectedRevision: expectedRevision,
     );
   }
 
@@ -291,6 +307,7 @@ class _InterceptedHttpClient extends http.BaseClient {
 
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    final revision = _interceptor.authService.sessionRevision;
     final stopwatch = Stopwatch()..start();
     try {
       final response = await _inner.send(request);
@@ -301,6 +318,7 @@ class _InterceptedHttpClient extends http.BaseClient {
           method: request.method,
           statusCode: response.statusCode,
           elapsedMilliseconds: stopwatch.elapsedMilliseconds,
+          expectedRevision: revision,
         ),
       );
       return response;
@@ -312,6 +330,7 @@ class _InterceptedHttpClient extends http.BaseClient {
           method: request.method,
           error: error,
           elapsedMilliseconds: stopwatch.elapsedMilliseconds,
+          expectedRevision: revision,
         ),
       );
       rethrow;

@@ -7,6 +7,10 @@ public record PaymentStatusChangedEvent(
         Long paymentId,
         Long fineId,
         String newStatus,
-        LocalDateTime updatedAt
+        LocalDateTime updatedAt,
+        String settlementStatus
 ) {
+    public PaymentStatusChangedEvent(String payerUserId, Long paymentId, Long fineId, String newStatus, LocalDateTime updatedAt) {
+        this(payerUserId, paymentId, fineId, newStatus, updatedAt, null);
+    }
 }

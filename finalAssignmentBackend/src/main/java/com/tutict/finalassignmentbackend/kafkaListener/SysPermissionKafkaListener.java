@@ -30,19 +30,19 @@ public class SysPermissionKafkaListener {
     }
 
     @KafkaListener(topics = "${kafka.topics.sys-permission.create:sys_permission_create}", groupId = "${kafka.groups.sys-permission:sysPermissionGroup}", concurrency = "3")
-    public void onSysPermissionCreateReceived(@Header(value = KafkaHeaders.RECEIVED_KEY, required = false) byte[] rawKey,
+    public void onSysPermissionCreateReceived(@Header(value = KafkaHeaders.RECEIVED_KEY, required = false) String rawKey,
                                               @Payload String message,
                                               Acknowledgment ack) {
         log.log(Level.INFO, "Received Kafka message for sys permission create (payload omitted)");
-        processMessage(asKey(rawKey), message, "create", ack);
+        processMessage(rawKey, message, "create", ack);
     }
 
     @KafkaListener(topics = "${kafka.topics.sys-permission.update:sys_permission_update}", groupId = "${kafka.groups.sys-permission:sysPermissionGroup}", concurrency = "3")
-    public void onSysPermissionUpdateReceived(@Header(value = KafkaHeaders.RECEIVED_KEY, required = false) byte[] rawKey,
+    public void onSysPermissionUpdateReceived(@Header(value = KafkaHeaders.RECEIVED_KEY, required = false) String rawKey,
                                               @Payload String message,
                                               Acknowledgment ack) {
         log.log(Level.INFO, "Received Kafka message for sys permission update (payload omitted)");
-        processMessage(asKey(rawKey), message, "update", ack);
+        processMessage(rawKey, message, "update", ack);
     }
 
     private void processMessage(String idempotencyKey, String message, String action, Acknowledgment ack) {
@@ -79,10 +79,6 @@ public class SysPermissionKafkaListener {
         }
         log.log(Level.WARNING, "Unsupported SysPermission action: {0}", action);
         return null;
-    }
-
-    private String asKey(byte[] rawKey) {
-        return rawKey == null ? null : new String(rawKey);
     }
 
     private boolean isBlank(String value) {

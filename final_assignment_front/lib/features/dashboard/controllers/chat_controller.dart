@@ -3,6 +3,8 @@ import 'dart:convert';
 
 import 'package:final_assignment_front/config/routes/app_routes.dart';
 import 'package:final_assignment_front/core/auth/role_utils.dart';
+import 'package:final_assignment_front/core/auth/user_profile.dart';
+import 'package:final_assignment_front/core/auth/user_profile_service.dart';
 import 'package:final_assignment_front/core/utils/app_logger.dart';
 import 'package:final_assignment_front/features/ai/ai_chat_identity.dart';
 import 'package:final_assignment_front/features/ai/business_action_catalog.dart';
@@ -57,6 +59,26 @@ class ChatController extends GetxController {
   StreamSubscription<ChatStreamChunk>? _activeStreamSubscription;
   String? _sessionKey;
   bool _contextLimitHintShown = false;
+  int _streamRevision = 0;
+  Completer<void>? _activeStreamDone;
+  Worker? _sessionWorker;
+  Worker? _profileWorker;
+
+  @override
+  void onInit() {
+    super.onInit();
+    if (Get.isRegistered<UserProfileService>()) {
+      final profiles = Get.find<UserProfileService>();
+      _sessionWorker = ever(profiles.sessionRevision, (_) {
+        clearMessages();
+        setUserRole('USER');
+      });
+      _profileWorker = ever<UserProfile?>(profiles.profile, (profile) {
+        setUserRole(RoleUtils.preferredRole(profile?.roles));
+      });
+      setUserRole(RoleUtils.preferredRole(profiles.profile.value?.roles));
+    }
+  }
 
   bool get isAdminRole => RoleUtils.isAdminRole(userRole.value);
 
@@ -115,10 +137,12 @@ class ChatController extends GetxController {
     ));
 
     final cancelToken = CancelToken();
+    final revision = ++_streamRevision;
+    bool isCurrent() => revision == _streamRevision && !cancelToken.isCanceled && !isClosed;
     _activeCancelToken = cancelToken;
     isStreaming.value = true;
 
-    final draft = _AiMessageDraft(messages.length - 1, localActions);
+    final draft = _AiMessageDraft(messages.length - 1, localActions, revision);
     final chunkBuffer = StringBuffer();
     final processedChunks = <String>{};
     Timer? debounceTimer;
@@ -127,9 +151,12 @@ class ChatController extends GetxController {
     var receivedFallback = false;
     var receivedAiContent = false;
     var timedOut = false;
+    StreamSubscription<ChatStreamChunk>? localSubscription;
+    final streamDone = Completer<void>();
+    _activeStreamDone = streamDone;
 
     Future<void> processChunk(ChatStreamChunk streamChunk) async {
-      if (cancelToken.isCanceled) return;
+      if (!isCurrent()) return;
 
       if (_sessionKey == null && streamChunk.sessionKey != null) {
         _sessionKey = streamChunk.sessionKey;
@@ -209,7 +236,9 @@ class ChatController extends GetxController {
         cleanChunk,
         draft,
         debounceTimer,
+        isCurrent,
       );
+      if (!isCurrent()) return;
       if (!enableWordStreaming.value) {
         debounceTimer = Timer(const Duration(milliseconds: 100), () {
           _updateAiMessage(draft);
@@ -218,7 +247,6 @@ class ChatController extends GetxController {
     }
 
     try {
-      final streamDone = Completer<void>();
       late final StreamSubscription<ChatStreamChunk> subscription;
       subscription = chatApi
           .streamChatChunks(
@@ -263,6 +291,7 @@ class ChatController extends GetxController {
         cancelOnError: true,
       );
       _activeStreamSubscription = subscription;
+      localSubscription = subscription;
       uiTimeoutTimer = Timer(_streamUiTimeout, () {
         if (streamDone.isCompleted || cancelToken.isCanceled) return;
         timedOut = true;
@@ -278,7 +307,7 @@ class ChatController extends GetxController {
       });
 
       await streamDone.future;
-      if (cancelToken.isCanceled || receivedFallback) return;
+      if (!isCurrent() || receivedFallback) return;
 
       debounceTimer?.cancel();
       if (chunkBuffer.isNotEmpty) {
@@ -288,9 +317,11 @@ class ChatController extends GetxController {
             cleanChunk,
             draft,
             null,
+            isCurrent,
           );
         }
       }
+      if (!isCurrent()) return;
 
       if (!receivedAiContent) {
         _removeThinkingMessages();
@@ -321,6 +352,7 @@ class ChatController extends GetxController {
         actions: draft.actions,
       );
     } catch (error, stackTrace) {
+      if (revision != _streamRevision || isClosed) return;
       if (cancelToken.isCanceled && !timedOut) {
         AppLogger.debug('AI stream canceled by user.');
         return;
@@ -340,11 +372,14 @@ class ChatController extends GetxController {
     } finally {
       uiTimeoutTimer?.cancel();
       debounceTimer?.cancel();
-      await _activeStreamSubscription?.cancel();
-      _activeStreamSubscription = null;
-      _activeCancelToken = null;
-      isStreaming.value = false;
-      loadingState.value = ChatLoadingState.idle;
+      await localSubscription?.cancel();
+      if (revision == _streamRevision) {
+        _activeStreamSubscription = null;
+        _activeCancelToken = null;
+        _activeStreamDone = null;
+        isStreaming.value = false;
+        loadingState.value = ChatLoadingState.idle;
+      }
     }
   }
 
@@ -352,7 +387,9 @@ class ChatController extends GetxController {
     String text,
     _AiMessageDraft draft,
     Timer? debounceTimer,
+    bool Function() isCurrent,
   ) async {
+    if (!isCurrent()) return;
     final parts = _splitThinkAndFormal(text);
     final thinkPart = parts[0];
     final formalPart = parts[1];
@@ -365,12 +402,14 @@ class ChatController extends GetxController {
     }
 
     for (final word in _splitChineseWords(thinkPart)) {
+      if (!isCurrent()) return;
       draft.thinkBuffer.write(word);
       _updateAiMessage(draft);
       await Future<void>.delayed(
           Duration(milliseconds: wordStreamDelayMs.value));
     }
     for (final word in _splitChineseWords(formalPart)) {
+      if (!isCurrent()) return;
       draft.formalBuffer.write(word);
       _updateAiMessage(draft);
       await Future<void>.delayed(
@@ -379,6 +418,7 @@ class ChatController extends GetxController {
   }
 
   void _updateAiMessage(_AiMessageDraft draft) {
+    if (draft.revision != _streamRevision || isClosed) return;
     final index = draft.messageIndex;
     if (index < 0 || index >= messages.length) return;
     // 逐 token 清洗无法匹配被拆到不同分片里的 "**"，因此对累计文本再整体清洗一次。
@@ -415,6 +455,7 @@ class ChatController extends GetxController {
 
   /// 动作先于正文到达时，把按钮补到已经渲染的助手消息上。
   void _syncDraftActions(_AiMessageDraft draft) {
+    if (draft.revision != _streamRevision || isClosed) return;
     final index = draft.messageIndex;
     if (index < 0 || index >= messages.length) return;
     final current = messages[index];
@@ -480,10 +521,13 @@ class ChatController extends GetxController {
   }
 
   void _cancelActiveStream() {
+    _streamRevision++;
     _activeCancelToken?.cancel();
     unawaited(_activeStreamSubscription?.cancel() ?? Future<void>.value());
     _activeStreamSubscription = null;
     _activeCancelToken = null;
+    if (!(_activeStreamDone?.isCompleted ?? true)) _activeStreamDone!.complete();
+    _activeStreamDone = null;
     _removeThinkingMessages();
     isStreaming.value = false;
     loadingState.value = ChatLoadingState.idle;
@@ -557,6 +601,7 @@ class ChatController extends GetxController {
   }
 
   void clearMessages() {
+    _cancelActiveStream();
     messages.clear();
     searchResults.clear();
     textController.clear();
@@ -565,7 +610,6 @@ class ChatController extends GetxController {
   }
 
   void startNewConversation() {
-    _cancelActiveStream();
     clearMessages();
   }
 
@@ -593,6 +637,8 @@ class ChatController extends GetxController {
 
   @override
   void onClose() {
+    _sessionWorker?.dispose();
+    _profileWorker?.dispose();
     _cancelActiveStream();
     textController.dispose();
     super.onClose();
@@ -601,7 +647,8 @@ class ChatController extends GetxController {
 
 /// 一次流式回答的草稿状态：记录正文、思考过程与已收集到的业务动作。
 class _AiMessageDraft {
-  _AiMessageDraft(this.messageIndex, this.fallbackActions);
+  _AiMessageDraft(this.messageIndex, this.fallbackActions, this.revision);
+  final int revision;
 
   int messageIndex;
 

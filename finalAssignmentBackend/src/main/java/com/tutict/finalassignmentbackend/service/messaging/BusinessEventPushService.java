@@ -22,6 +22,7 @@ public class BusinessEventPushService {
 
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     public void onAppealStatusChanged(AppealStatusChangedEvent event) {
+        if (event.applicantUserId() == null || event.applicantUserId().isBlank()) return;
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("type", "APPEAL_STATUS_CHANGED");
         payload.put("appealId", event.appealId());
@@ -32,11 +33,13 @@ public class BusinessEventPushService {
 
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     public void onPaymentStatusChanged(PaymentStatusChangedEvent event) {
+        if (event.payerUserId() == null || event.payerUserId().isBlank()) return;
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("type", "PAYMENT_STATUS_CHANGED");
         payload.put("paymentId", event.paymentId());
         payload.put("fineId", event.fineId());
         payload.put("newStatus", event.newStatus());
+        payload.put("settlementStatus", event.settlementStatus());
         payload.put("updatedAt", formatTime(event.updatedAt()));
         netWorkHandler.pushToUser(event.payerUserId(), withoutNullValues(payload));
     }

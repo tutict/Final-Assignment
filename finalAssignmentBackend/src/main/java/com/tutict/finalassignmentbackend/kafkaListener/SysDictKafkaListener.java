@@ -30,19 +30,19 @@ public class SysDictKafkaListener {
     }
 
     @KafkaListener(topics = "${kafka.topics.sys-dict.create:sys_dict_create}", groupId = "${kafka.groups.sys-dict:sysDictGroup}", concurrency = "3")
-    public void onSysDictCreate(@Header(value = KafkaHeaders.RECEIVED_KEY, required = false) byte[] rawKey,
+    public void onSysDictCreate(@Header(value = KafkaHeaders.RECEIVED_KEY, required = false) String rawKey,
                                 @Payload String message,
                                 Acknowledgment ack) {
         log.log(Level.INFO, "Received Kafka message for SysDict create (payload omitted)");
-        processMessage(asKey(rawKey), message, "create", ack);
+        processMessage(rawKey, message, "create", ack);
     }
 
     @KafkaListener(topics = "${kafka.topics.sys-dict.update:sys_dict_update}", groupId = "${kafka.groups.sys-dict:sysDictGroup}", concurrency = "3")
-    public void onSysDictUpdate(@Header(value = KafkaHeaders.RECEIVED_KEY, required = false) byte[] rawKey,
+    public void onSysDictUpdate(@Header(value = KafkaHeaders.RECEIVED_KEY, required = false) String rawKey,
                                 @Payload String message,
                                 Acknowledgment ack) {
         log.log(Level.INFO, "Received Kafka message for SysDict update (payload omitted)");
-        processMessage(asKey(rawKey), message, "update", ack);
+        processMessage(rawKey, message, "update", ack);
     }
 
     private void processMessage(String idempotencyKey, String message, String action, Acknowledgment ack) {
@@ -79,10 +79,6 @@ public class SysDictKafkaListener {
         }
         log.log(Level.WARNING, "Unsupported SysDict action: {0}", action);
         return null;
-    }
-
-    private String asKey(byte[] rawKey) {
-        return rawKey == null ? null : new String(rawKey);
     }
 
     private boolean isBlank(String value) {

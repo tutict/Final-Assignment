@@ -13,7 +13,7 @@ interface LoginForm {
   confirmPassword: string;
 }
 
-const MIN_PASSWORD_LENGTH = 5;
+const MIN_PASSWORD_LENGTH = 8;
 
 export default function LoginPage() {
   const { login, register, isAuthenticated, userRole, loading } = useAuth();
@@ -63,7 +63,11 @@ export default function LoginPage() {
         return;
       }
       if (form.password.length < MIN_PASSWORD_LENGTH) {
-        setError('密码长度至少 5 位');
+        setError('密码长度至少 8 位');
+        return;
+      }
+      if(form.password.length>100||new TextEncoder().encode(form.password).length>72) {
+        setError('密码最多100个字符，UTF-8编码不能超过72字节');
         return;
       }
       if (form.password !== form.confirmPassword) {

@@ -1,7 +1,6 @@
 package com.tutict.finalassignmentbackend.appeal.cache;
 
 import com.tutict.finalassignmentbackend.appeal.infrastructure.cache.AppealRecordCacheService;
-import com.tutict.finalassignmentbackend.appeal.infrastructure.transaction.AfterCommitExecutor;
 import org.springframework.stereotype.Service;
 
 import java.util.Collection;
@@ -23,19 +22,16 @@ public class AppealCachePolicy {
     public static final String CACHE_NAME = AppealRecordCacheService.CACHE_NAME;
 
     private final AppealRecordCacheService cacheService;
-    private final AfterCommitExecutor afterCommitExecutor;
     private final ThreadLocal<Boolean> skipNextCachePut = ThreadLocal.withInitial(() -> false);
 
     public AppealCachePolicy(
-            AppealRecordCacheService cacheService,
-            AfterCommitExecutor afterCommitExecutor
+            AppealRecordCacheService cacheService
     ) {
         this.cacheService = cacheService;
-        this.afterCommitExecutor = afterCommitExecutor;
     }
 
     public void onWrite() {
-        afterCommitExecutor.execute(cacheService::evictAll);
+        cacheService.evictAll();
     }
 
     public void markFallbackRead() {

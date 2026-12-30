@@ -3,33 +3,41 @@ import 'dart:convert';
 import 'package:final_assignment_front/core/auth/role_utils.dart';
 import 'package:final_assignment_front/core/auth/user_profile.dart';
 import 'package:final_assignment_front/core/utils/app_logger.dart';
-import 'package:final_assignment_front/config/routes/app_routes.dart';
-import 'package:final_assignment_front/features/api/auth_controller_api.dart';
-import 'package:final_assignment_front/shared/utils/navigation_helper.dart';
-import 'package:final_assignment_front/utils/services/api_client.dart';
-import 'package:final_assignment_front/utils/services/auth_token_store.dart';
+import 'current_profile_gateway.dart';
 import 'package:get/get.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class UserProfileService extends GetxService {
-  UserProfileService({ApiClient? apiClient})
-      : _authApi = AuthControllerApi(apiClient ?? ApiClient());
+  UserProfileService({this.gateway});
 
   static const _profileCacheVersion = '3';
 
-  final AuthControllerApi _authApi;
+  final CurrentProfileGateway? gateway;
   UserProfile? _cachedProfile;
+  final profile = Rxn<UserProfile>();
+  // Changes only at login/logout, not when ordinary profile metadata is refreshed.
+  final sessionRevision = 0.obs;
+  int _revision = 0;
+  bool _allowStoredProfile = true;
+  bool _sessionCleared = false;
+  Future<void> _storageWrite = Future<void>.value();
 
   Future<UserProfile> getProfile() async {
     if (_cachedProfile != null) return _cachedProfile!;
+    if (_sessionCleared) throw StateError('No active profile session');
+    final revision = _revision;
 
-    final storedProfile = await _loadFromStorage(requireFreshCache: true);
+    final storedProfile = _allowStoredProfile
+        ? await _loadFromStorage(requireFreshCache: true)
+        : null;
+    if (revision != _revision) return getProfile();
     if (storedProfile != null) {
       _cachedProfile = storedProfile;
+      profile.value = storedProfile;
       return storedProfile;
     }
 
-    return _fetchFromServer();
+    return _fetchFromServer(revision);
   }
 
   Future<String?> get driverId async =>
@@ -38,9 +46,45 @@ class UserProfileService extends GetxService {
   Future<String> get authUserId async =>
       (await getProfile()).authUserId.toString();
 
-  void invalidate() => _cachedProfile = null;
+  void invalidate() {
+    _revision++;
+    _allowStoredProfile = false;
+    _cachedProfile = null;
+  }
+
+  void clearSession() {
+    invalidate();
+    _sessionCleared = true;
+    sessionRevision.value++;
+    profile.value = null;
+  }
+
+  Future<void> clearStoredProfile() => _serializeStorage(() async {
+    final prefs = await SharedPreferences.getInstance();
+    for (final key in _profileKeys) {
+      await prefs.remove(key);
+    }
+  });
+
+  Future<void> _serializeStorage(Future<void> Function() write) {
+    final next = _storageWrite.then((_) => write());
+    // Each caller receives its failure; a failed write must not block a later session.
+    _storageWrite = next.then<void>((_) {}, onError: (Object _, StackTrace _) {});
+    return next;
+  }
+
+  static const _profileKeys = [
+    'user_profile_cache_version', 'auth_user_id', 'authUserId', 'userId',
+    'username', 'userName', 'roles', 'userRole', 'displayName', 'email',
+    'userEmail', 'phoneNumber', 'driver_id', 'driverId', 'driverName',
+    'driverLicenseNumber', 'idCardNumber',
+  ];
 
   Future<void> persistFromLoginResponse(Map<String, dynamic> result) async {
+    final revision = ++_revision;
+    _allowStoredProfile = false;
+    _sessionCleared = false;
+    sessionRevision.value++;
     final data = _unwrapPayload(result);
 
     final userData = data['user'];
@@ -48,11 +92,13 @@ class UserProfileService extends GetxService {
         data['userId'] ??
         (userData is Map ? userData['authUserId'] ?? userData['userId'] : null);
     if (authUserId == null) {
-      invalidate();
+      _cachedProfile = null;
+      profile.value = null;
+      await clearStoredProfile();
       return;
     }
 
-    final profile = _normalizeProfile(UserProfile.fromJson({
+    final acceptedProfile = _normalizeProfile(UserProfile.fromJson({
       'authUserId': authUserId,
       'username':
           data['username'] ?? (userData is Map ? userData['username'] : null),
@@ -65,24 +111,31 @@ class UserProfileService extends GetxService {
       'driverName': data['driverName'],
     }));
 
-    _cachedProfile = profile;
-    await _persist(profile);
+    _cachedProfile = acceptedProfile;
+    profile.value = acceptedProfile;
+    await _persist(acceptedProfile, revision);
   }
 
-  Future<UserProfile> _fetchFromServer() async {
-    final data = await _authApi.getCurrentProfile();
+  Future<UserProfile> _fetchFromServer(int revision) async {
+    Map<String, dynamic>? data;
+    try {
+      data = await (gateway ?? Get.find<CurrentProfileGateway>()).getCurrentProfile();
+    } catch (_) {
+      if (revision != _revision) return getProfile();
+      rethrow;
+    }
+    if (revision != _revision) return getProfile();
 
     if (data == null) {
       AppLogger.error('Profile endpoint not found - may be using Cloud auth');
-      await AuthTokenStore.instance.clearAll();
-      invalidate();
-      NavigationHelper.offAllNamed(Routes.login);
       throw StateError('Profile endpoint not found');
     }
 
-    _cachedProfile = _normalizeProfile(UserProfile.fromJson(data));
-    await _persist(_cachedProfile!);
-    return _cachedProfile!;
+    final fetchedProfile = _normalizeProfile(UserProfile.fromJson(data));
+    _cachedProfile = fetchedProfile;
+    profile.value = fetchedProfile;
+    await _persist(fetchedProfile, revision);
+    return revision == _revision ? fetchedProfile : getProfile();
   }
 
   Future<UserProfile?> _loadFromStorage(
@@ -173,10 +226,14 @@ class UserProfileService extends GetxService {
     );
   }
 
-  Future<void> _persist(UserProfile profile) async {
+  Future<void> _persist(UserProfile profile, int revision) => _serializeStorage(() async {
+    if (revision != _revision) return;
     final prefs = await SharedPreferences.getInstance();
+    if (revision != _revision) return;
     final authUserId = profile.authUserId.toString();
-    await prefs.setString('user_profile_cache_version', _profileCacheVersion);
+    await prefs.remove('user_profile_cache_version');
+    await prefs.remove('driverLicenseNumber');
+    await prefs.remove('idCardNumber');
     await prefs.setString('auth_user_id', authUserId);
     await prefs.setString('authUserId', authUserId);
     await prefs.setString('userId', authUserId);
@@ -215,7 +272,8 @@ class UserProfileService extends GetxService {
     } else {
       await prefs.remove('driverName');
     }
-  }
+    await prefs.setString('user_profile_cache_version', _profileCacheVersion);
+  });
 
   Map<String, dynamic> _unwrapPayload(Map<String, dynamic> body) {
     final payload = body['success'] == true && body['data'] is Map

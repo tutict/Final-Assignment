@@ -27,10 +27,22 @@ import org.junit.jupiter.api.TestMethodOrder;
 @DisplayName("支付业务流集成测试")
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
 class PaymentIntegrationTest extends BaseIntegrationTest {
+    @org.springframework.beans.factory.annotation.Autowired
+    com.tutict.finalassignmentbackend.mapper.payment.PaymentRecordMapper paymentMapper;
+    @org.springframework.beans.factory.annotation.Autowired org.springframework.jdbc.core.JdbcTemplate jdbc;
 
     private String adminToken;
     private Long fineId;
     private Long offenseId;
+
+    @Test void observedDeletionCannotDeleteReassignedPayment() {
+        Long paymentId = createTestPayment(fineId);
+        var observed = paymentMapper.selectById(paymentId);
+        Long otherFine = createPrerequisiteFine(offenseId);
+        jdbc.update("UPDATE payment_record SET fine_id=?, version=version+1 WHERE payment_id=?", otherFine, paymentId);
+        assertThat(paymentMapper.deleteObservedPayment(observed)).isZero();
+        assertThat(paymentMapper.selectById(paymentId).getFineId()).isEqualTo(otherFine);
+    }
 
     @BeforeEach
     void setUp() {

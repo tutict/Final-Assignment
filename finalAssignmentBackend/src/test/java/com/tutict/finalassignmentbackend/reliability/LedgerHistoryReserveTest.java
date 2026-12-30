@@ -73,7 +73,7 @@ class LedgerHistoryReserveTest {
         @Override
         public Object invoke(Object proxy, Method method, Object[] args) {
             return switch (method.getName()) {
-                case "selectByIdempotencyKey" -> {
+                case "selectByIdempotencyKey", "selectCurrentByIdempotencyKey" -> {
                     synchronized (lock) {
                         yield copy(saved);
                     }

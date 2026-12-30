@@ -1,7 +1,7 @@
 import 'package:final_assignment_front/features/model/payment_record.dart';
 import 'package:final_assignment_front/utils/services/api_client.dart';
 
-final ApiClient defaultApiClient = ApiClient();
+ApiClient get defaultApiClient => ApiClient.defaultClient;
 
 class PaymentRecordControllerApi with BaseApiClient {
   @override
