@@ -874,6 +874,9 @@ service finalAssignmentGoApi {
 	@handler listAppeals
 	get /api/appeals returns (ApiResponse)
 
+	@handler pageAppeals
+	get /api/appeals/page returns (ApiResponse)
+
 	@handler getMyAppeals
 	get /api/appeals/my returns (ApiResponse)
 

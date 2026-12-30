@@ -116,6 +116,7 @@ func AppealRouteSpecs() []RouteSpec {
 	return []RouteSpec{
 		appealRoute(http.MethodPost, "/api/appeals", "createAppeal", "@PostMapping"),
 		appealRoute(http.MethodGet, "/api/appeals", "listAppeals", "@GetMapping"),
+		appealRoute(http.MethodGet, "/api/appeals/page", "pageAppeals", `@GetMapping("/page")`),
 		appealRoute(http.MethodGet, "/api/appeals/my", "getMyAppeals", `@GetMapping("/my")`),
 		appealRoute(http.MethodGet, "/api/appeals/search/number/prefix", "searchByNumberPrefix", `@GetMapping("/search/number/prefix")`),
 		appealRoute(http.MethodGet, "/api/appeals/search/number/fuzzy", "searchByNumberFuzzy", `@GetMapping("/search/number/fuzzy")`),
