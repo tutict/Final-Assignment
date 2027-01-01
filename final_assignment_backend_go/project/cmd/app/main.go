@@ -352,13 +352,15 @@ func registerAccountEventBusRoute(router *gin.Engine, accounts *repo.AuthAccount
 			c.AbortWithStatus(status)
 			return
 		}
+		// Subscribe before the client can observe HTTP 101, so events emitted
+		// during the upgrade remain buffered. Failed upgrades cancel as well.
+		events, cancel := realtime.Default.Subscribe(accountID)
+		defer cancel()
 		conn, err := upgrader.Upgrade(c.Writer, c.Request, nil)
 		if err != nil {
 			return
 		}
 		defer conn.Close()
-		events, cancel := realtime.Default.Subscribe(accountID)
-		defer cancel()
 		conn.SetReadLimit(16384)
 
 		done := make(chan struct{})
