@@ -69,7 +69,6 @@ public class PaymentRecordController {
             if (authentication != null && authentication.isAuthenticated()) {
                 request.setCreatedBy(authentication.getName());
             }
-            paymentRecordService.checkAndInsertIdempotency(idempotencyKey, request, "create");
             PaymentRecord saved = paymentRecordService.createPaymentRecord(request, idempotencyKey);
             return ResponseEntity.status(HttpStatus.CREATED).body(saved);
         } catch (IdempotencyReplayException ex) {
@@ -98,13 +97,7 @@ public class PaymentRecordController {
         boolean useKey = hasKey(idempotencyKey);
         try {
             request.setPaymentId(paymentId);
-            if (useKey) {
-                paymentRecordService.checkAndInsertIdempotency(idempotencyKey, request, "update");
-            }
-            PaymentRecord updated = paymentRecordService.updatePaymentRecord(request);
-            if (useKey && updated.getPaymentId() != null) {
-                paymentRecordService.markHistorySuccess(idempotencyKey, updated.getPaymentId());
-            }
+            PaymentRecord updated = paymentRecordService.updatePaymentRecord(request, idempotencyKey);
             return ResponseEntity.ok(updated);
         } catch (PaymentOptimisticLockException ex) {
             if (useKey && !IdempotencyOutcome.isControl(ex)) {
@@ -274,6 +267,7 @@ public class PaymentRecordController {
     }
 
     private HttpStatus resolveStatus(Exception ex) {
+        if (ex instanceof org.springframework.security.access.AccessDeniedException) return HttpStatus.FORBIDDEN;
         if (ex instanceof IdempotencyReplayException) {
             return HttpStatus.ALREADY_REPORTED;
         }

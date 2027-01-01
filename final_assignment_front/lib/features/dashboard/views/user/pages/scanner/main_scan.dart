@@ -1,3 +1,4 @@
+import 'package:final_assignment_front/features/dashboard/controllers/fine_payment_code.dart';
 import 'package:final_assignment_front/features/dashboard/controllers/user_dashboard_screen_controller.dart';
 import 'package:final_assignment_front/features/dashboard/views/shared/widgets/dashboard_chrome.dart';
 import 'package:final_assignment_front/features/dashboard/views/shared/widgets/dashboard_page_template.dart';
@@ -33,9 +34,6 @@ class _MainScanState extends State<MainScan> {
 
   Future<void> _generateCode() async {
     if (_isGenerating) return;
-    final qrData = widget.fine != null
-        ? 'Fine ID: ${widget.fine!.fineId}\nAmount: ${widget.fine!.fineAmount}\nPayee: ${widget.fine!.payee}'
-        : '交通违法处理二维码';
     final scheme = dashboardController.currentBodyTheme.value.colorScheme;
 
     setState(() {
@@ -43,6 +41,7 @@ class _MainScanState extends State<MainScan> {
     });
 
     try {
+      final qrData = widget.fine == null ? '交通违法处理二维码' : buildFinePaymentCode(widget.fine!);
       final qrWidget = QrImageView(
         data: qrData,
         version: QrVersions.auto,
@@ -66,7 +65,7 @@ class _MainScanState extends State<MainScan> {
 
       AppDialog.showCustomDialog(
         context: context,
-        title: widget.fine != null ? '罚款二维码' : '二维码',
+        title: widget.fine != null ? '缴费信息二维码' : '二维码',
         content: SizedBox(width: 280, height: 280, child: qrWidget),
         actions: [
           TextButton(
@@ -151,6 +150,8 @@ class _MainScanState extends State<MainScan> {
           ),
           _buildDetailRow(theme, '罚款编号', fine.fineId?.toString() ?? '--'),
           _buildDetailRow(theme, '罚款金额', '${fine.fineAmount ?? 0} 元'),
+          _buildDetailRow(theme, '已缴金额', fine.paidAmount == null ? '未提供' : '${fine.paidAmount!.toStringAsFixed(2)} 元'),
+          _buildDetailRow(theme, '待缴金额', fine.unpaidAmount == null ? '未提供' : '${fine.unpaidAmount!.toStringAsFixed(2)} 元'),
           _buildDetailRow(theme, '缴纳对象', fine.payee ?? '--'),
           _buildDetailRow(theme, '缴纳状态', fine.paymentStatus ?? '--'),
         ],

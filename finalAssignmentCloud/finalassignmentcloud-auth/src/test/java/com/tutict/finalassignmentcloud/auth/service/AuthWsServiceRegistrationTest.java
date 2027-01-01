@@ -52,11 +52,15 @@ class AuthWsServiceRegistrationTest {
         registrationIdempotency = mock(RegistrationIdempotencyService.class);
         PasswordEncoder passwordEncoder = mock(PasswordEncoder.class);
         when(passwordEncoder.encode(anyString())).thenReturn("encoded-hash");
+        DriverClient driverClient = mock(DriverClient.class);
+        com.tutict.finalassignmentcloud.entity.DriverInformation driver = new com.tutict.finalassignmentcloud.entity.DriverInformation();
+        driver.setDriverId(1L);
+        when(driverClient.findOrCreateLinkedDriver(any())).thenReturn(driver);
         service = new AuthWsService(mock(TokenProvider.class),
                 mock(AuditLogClient.class),
                 userClient,
                 roleClient,
-                mock(DriverClient.class),
+                driverClient,
                 passwordEncoder,
                 mock(RefreshTokenService.class),
                 mock(TokenBlacklistService.class),
@@ -68,7 +72,7 @@ class AuthWsServiceRegistrationTest {
         doThrow(new IdempotencyReplayException("already processed"))
                 .when(registrationIdempotency).reserve(anyString(), anyString(), anyString());
 
-        assertEquals("CREATED", service.registerUser(request("alice", "s3cret", "key-1")));
+        assertEquals("CREATED", service.registerUser(request("alice", "s3cret-2027", "key-1")));
         verify(userClient, never()).createUser(any());
     }
 
@@ -77,7 +81,7 @@ class AuthWsServiceRegistrationTest {
         when(userClient.getAuthenticationView("alice")).thenReturn(authenticationView("alice"));
 
         assertThrows(UsernameAlreadyExistsException.class,
-                () -> service.registerUser(request("alice", "s3cret", "key-1")));
+                () -> service.registerUser(request("alice", "s3cret-2027", "key-1")));
     }
 
     @Test
@@ -86,14 +90,14 @@ class AuthWsServiceRegistrationTest {
                 .when(registrationIdempotency).reserve(anyString(), anyString(), anyString());
 
         assertThrows(IdempotencyConflictException.class,
-                () -> service.registerUser(request("alice", "s3cret", "key-1")));
+                () -> service.registerUser(request("alice", "s3cret-2027", "key-1")));
     }
 
     @Test
     void successfulRegistrationMarksTheLedgerAsSucceeded() {
         stubSuccessfulCreation();
 
-        assertEquals("CREATED", service.registerUser(request("alice", "s3cret", "key-1")));
+        assertEquals("CREATED", service.registerUser(request("alice", "s3cret-2027", "key-1")));
         verify(registrationIdempotency).markSuccess("key-1", 7L);
     }
 
@@ -101,7 +105,7 @@ class AuthWsServiceRegistrationTest {
     void registrationWithoutIdempotencyKeySkipsTheLedger() {
         stubSuccessfulCreation();
 
-        assertEquals("CREATED", service.registerUser(request("alice", "s3cret", null)));
+        assertEquals("CREATED", service.registerUser(request("alice", "s3cret-2027", null)));
         verify(registrationIdempotency, never()).reserve(anyString(), anyString(), anyString());
     }
 
@@ -112,7 +116,7 @@ class AuthWsServiceRegistrationTest {
         when(roleClient.getByCode("USER")).thenReturn(null);
         when(roleClient.create(any())).thenThrow(new RuntimeException("role service down"));
 
-        assertThrows(RuntimeException.class, () -> service.registerUser(request("alice", "s3cret", "key-1")));
+        assertThrows(RuntimeException.class, () -> service.registerUser(request("alice", "s3cret-2027", "key-1")));
 
         verify(userClient, never()).createUser(any());
     }
@@ -124,7 +128,7 @@ class AuthWsServiceRegistrationTest {
                 ArgumentCaptor.forClass(InternalUserCreateRequest.class);
         ArgumentCaptor<SysUser> updateCaptor = ArgumentCaptor.forClass(SysUser.class);
 
-        assertEquals("CREATED", service.registerUser(request("alice", "s3cret", "key-1")));
+        assertEquals("CREATED", service.registerUser(request("alice", "s3cret-2027", "key-1")));
 
         verify(userClient).createUser(createCaptor.capture());
         assertEquals("Inactive", createCaptor.getValue().getStatus());
@@ -148,7 +152,7 @@ class AuthWsServiceRegistrationTest {
         when(roleClient.getByCode("USER")).thenReturn(role);
         when(userClient.addUserRole(eq(7L), any())).thenThrow(new RuntimeException("user service down"));
 
-        assertThrows(RuntimeException.class, () -> service.registerUser(request("alice", "s3cret", "key-1")));
+        assertThrows(RuntimeException.class, () -> service.registerUser(request("alice", "s3cret-2027", "key-1")));
 
         verify(userClient).updateUser(eq(7L), argThat(user -> user != null && "Inactive".equals(user.getStatus())));
         verify(registrationIdempotency, never()).markSuccess(anyString(), anyLong());
@@ -159,7 +163,7 @@ class AuthWsServiceRegistrationTest {
         stubSuccessfulCreation();
         when(userClient.updateUser(eq(7L), any())).thenThrow(new RuntimeException("user service down"));
 
-        assertThrows(RuntimeException.class, () -> service.registerUser(request("alice", "s3cret", "key-1")));
+        assertThrows(RuntimeException.class, () -> service.registerUser(request("alice", "s3cret-2027", "key-1")));
 
         verify(registrationIdempotency, never()).markSuccess(anyString(), anyLong());
     }

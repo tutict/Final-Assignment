@@ -114,7 +114,7 @@ class WorkflowEventLedgerTest {
         var appeals = org.mockito.Mockito.mock(com.tutict.finalassignmentcloud.traffic.service.AppealRecordService.class);
         var record = new com.tutict.finalassignmentcloud.entity.AppealRecord();
         record.setProcessStatus("Under_Review");
-        org.mockito.Mockito.when(appeals.getAppealById(4L)).thenReturn(record);
+        org.mockito.Mockito.when(appeals.findCurrentById(4L)).thenReturn(record);
         org.mockito.Mockito.when(machine.processAppealState(org.mockito.ArgumentMatchers.anyLong(),
                 org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
                 .thenReturn(com.tutict.finalassignmentcloud.traffic.config.statemachine.states.AppealProcessState.REJECTED);

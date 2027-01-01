@@ -98,14 +98,15 @@ public class OffenseRecordService {
 
     public OffenseRecord updateProcessStatus(Long offenseId, OffenseProcessState newState) {
         requirePositive(offenseId, "Offense ID");
-        OffenseRecord existing = offenseRecordMapper.selectById(offenseId);
+        OffenseRecord existing = findCurrentById(offenseId);
         if (existing == null) {
             throw new IllegalStateException("OffenseRecord not found for id=" + offenseId);
         }
         // 仅允许状态机计算出的状态覆盖数据库的 process_status 字段
         existing.setProcessStatus(newState != null ? newState.getCode() : existing.getProcessStatus());
         existing.setUpdatedAt(LocalDateTime.now());
-        offenseRecordMapper.updateById(existing);
+        offenseRecordMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<OffenseRecord>()
+                .eq("offense_id", offenseId).set("process_status", existing.getProcessStatus()).set("updated_at", existing.getUpdatedAt()));
         syncToIndexAfterCommit(existing);
         return existing;
     }
@@ -117,12 +118,16 @@ public class OffenseRecordService {
         int rows = offenseRecordMapper.deleteById(offenseId);
         if (rows == 0) {
             throw new IllegalStateException("No OffenseRecord deleted for id=" + offenseId);
-        }        AfterCommit.execute(new TransactionSynchronization() {
+        }        AfterCommit.executeBestEffort(new TransactionSynchronization() {
             @Override
             public void afterCommit() {
                 offenseInformationSearchRepository.deleteById(offenseId);
             }
         });
+    }
+
+    public OffenseRecord findCurrentById(Long id) {
+        return offenseRecordMapper.selectOne(new QueryWrapper<OffenseRecord>().eq("offense_id", id).last("FOR UPDATE"));
     }
 
     @Transactional(readOnly = true)
@@ -370,7 +375,7 @@ public class OffenseRecordService {
     private void syncToIndexAfterCommit(OffenseRecord offenseRecord) {
         if (offenseRecord == null) {
             return;
-        }        AfterCommit.execute(new TransactionSynchronization() {
+        }        AfterCommit.executeBestEffort(new TransactionSynchronization() {
             @Override
             public void afterCommit() {
                 OffenseRecordDocument doc = OffenseRecordDocument.fromEntity(offenseRecord);
@@ -384,7 +389,7 @@ public class OffenseRecordService {
     private void syncBatchToIndexAfterCommit(List<OffenseRecord> records) {
         if (records == null || records.isEmpty()) {
             return;
-        }        AfterCommit.execute(new TransactionSynchronization() {
+        }        AfterCommit.executeBestEffort(new TransactionSynchronization() {
             @Override
             public void afterCommit() {
                 List<OffenseRecordDocument> documents = records.stream()

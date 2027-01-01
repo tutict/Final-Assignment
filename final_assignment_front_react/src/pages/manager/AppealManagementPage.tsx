@@ -30,6 +30,7 @@ type AppealRow = Record<string, unknown> & {
   processStatus?: string;
   processResult?: string;
   appellantContact?: string;
+  rejectionReason?: string;
 };
 
 export default function AppealManagementPage() {
@@ -53,7 +54,7 @@ export default function AppealManagementPage() {
 
   const handleOpenDetail = (row: Record<string, unknown>) => {
     if ((row as AppealRow)?.__fetchError) return;
-    setRejectReason('');
+    setRejectReason((row as AppealRow).rejectionReason ?? '');
     setActionError('');
     open(row);
   };
@@ -158,6 +159,7 @@ export default function AppealManagementPage() {
               <span>驳回原因</span>
               <textarea
                 value={rejectReason}
+                readOnly={!canReject(activeAppealRow.processStatus)}
                 onChange={(event) => setRejectReason(event.target.value)}
                 maxLength={500}
                 rows={3}

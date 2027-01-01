@@ -43,6 +43,8 @@ public class ConsultationFeedbackService {
             """;
 
     private final JdbcTemplate jdbcTemplate;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.tutict.finalassignmentcloud.traffic.mapper.SysRequestHistoryMapper historyMapper;
 
     public ConsultationFeedbackService(JdbcTemplate jdbcTemplate) {
         this.jdbcTemplate = jdbcTemplate;
@@ -80,16 +82,11 @@ public class ConsultationFeedbackService {
                 rs.getString("status"), rs.getTimestamp("created_at")), username);
     }
 
+    @org.springframework.transaction.annotation.Transactional
     public SavedFeedback create(String username, boolean staff, Map<String, Object> body, String idempotencyKey) {
         String key = blankToNull(idempotencyKey);
         if (key != null && key.codePointCount(0, key.length()) > MAX_KEY) {
             throw new IllegalArgumentException("幂等键过长");
-        }
-        if (key != null) {
-            Map<String, Object> existing = findByKey(key);
-            if (existing != null) {
-                return new SavedFeedback(replay(existing, username), false);
-            }
         }
         String content = requiredContent(firstText(body, "content", "feedback"));
         String type = firstText(body, "feedbackType", "type");
@@ -98,6 +95,21 @@ public class ConsultationFeedbackService {
         }
         String contact = firstText(body, "contact");
         String status = normalizeStatus(firstText(body, "status"), staff, "Pending");
+        String ledgerKey = key == null ? null : com.tutict.finalassignmentcloud.reliability.LedgerFingerprint
+                .fingerprint("feedback:" + key).replace("sha256:", "");
+        if (ledgerKey != null) {
+            try {
+                com.tutict.finalassignmentcloud.reliability.HistoryReserve.reserve(historyMapper, ledgerKey,
+                        "FEEDBACK_CREATE", com.tutict.finalassignmentcloud.reliability.CommandFingerprint.of(
+                                username, type, content, contact, status));
+            } catch (com.tutict.finalassignmentcloud.reliability.IdempotencyReplayException ex) {
+                var existing = findByKey(key);
+                if (existing == null) throw new IllegalStateException("Feedback replay has no business record");
+                return new SavedFeedback(existing, false);
+            }
+            if (findByKey(key) != null)
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "历史幂等键缺少不可变请求记录");
+        }
         Timestamp createdAt = Timestamp.valueOf(LocalDateTime.now());
         KeyHolder keys = new GeneratedKeyHolder();
         final String storedType = type;
@@ -133,6 +145,9 @@ public class ConsultationFeedbackService {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "幂等键已被使用");
         }
         Number id = keys.getKey();
+        if (id == null) throw new IllegalStateException("Feedback insert returned no id");
+        if (ledgerKey != null && !com.tutict.finalassignmentcloud.reliability.HistoryReserve.markSuccess(
+                historyMapper, ledgerKey, id.longValue())) throw new IllegalStateException("Feedback ledger success marker lost");
         return new SavedFeedback(toResponse(id == null ? 0L : id.longValue(), username, type, content, contact, status, createdAt), true);
     }
 

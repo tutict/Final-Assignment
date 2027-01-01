@@ -84,13 +84,7 @@ public class AppealManagementController {
                 }
                 request.setDriverId(profile.getDriverId());
             }
-            if (useIdempotency) {
-                appealRecordService.checkAndInsertIdempotency(idempotencyKey, request, "create");
-            }
-            AppealRecord saved = appealRecordService.createAppeal(request);
-            if (useIdempotency && saved.getAppealId() != null) {
-                appealRecordService.markHistorySuccess(idempotencyKey, saved.getAppealId());
-            }
+            AppealRecord saved = appealRecordService.createAppeal(request, idempotencyKey);
             return ResponseEntity.status(HttpStatus.CREATED).body(enrich(saved));
         } catch (com.tutict.finalassignmentcloud.reliability.IdempotencyReplayException ex) {
             return ResponseEntity.status(HttpStatus.ALREADY_REPORTED).build();
@@ -116,13 +110,7 @@ public class AppealManagementController {
         boolean useIdempotency = hasKey(idempotencyKey);
         try {
             request.setAppealId(appealId);
-            if (useIdempotency) {
-                appealRecordService.checkAndInsertIdempotency(idempotencyKey, request, "update");
-            }
-            AppealRecord updated = appealRecordService.updateAppeal(request);
-            if (useIdempotency && updated.getAppealId() != null) {
-                appealRecordService.markHistorySuccess(idempotencyKey, updated.getAppealId());
-            }
+            AppealRecord updated = appealRecordService.updateAppeal(request, idempotencyKey);
             return ResponseEntity.ok(enrich(updated));
         } catch (com.tutict.finalassignmentcloud.reliability.IdempotencyReplayException ex) {
             return ResponseEntity.status(HttpStatus.ALREADY_REPORTED).build();
@@ -155,6 +143,18 @@ public class AppealManagementController {
             LOG.log(Level.WARNING, "Delete appeal failed", ex);
             return ResponseEntity.status(resolveStatus(ex)).build();
         }
+    }
+
+    @GetMapping("/page")
+    @Operation(summary = "分页查询申诉并返回真实总数")
+    public ResponseEntity<?> pageAppeals(@RequestParam(defaultValue = "1") int page,
+                                        @RequestParam(defaultValue = "20") int size,
+                                        @RequestParam(required = false) Long offenseId,
+                                        @RequestParam(required = false) String processStatus,
+                                        @RequestParam(required = false) String search) {
+        var result = appealRecordService.pageAppeals(page, size, offenseId, null, processStatus, search);
+        result.setRecords(enrich(result.getRecords()));
+        return ResponseEntity.ok(Map.of("content", result.getRecords(), "total", result.getTotal(), "page", page, "size", size));
     }
 
     @GetMapping("/my")
@@ -492,6 +492,7 @@ public class AppealManagementController {
     }
 
     private HttpStatus resolveStatus(Exception ex) {
+        if (ex instanceof org.springframework.security.access.AccessDeniedException) return HttpStatus.FORBIDDEN;
         if (ex instanceof IdempotencyReplayException) {
             return HttpStatus.ALREADY_REPORTED;
         }

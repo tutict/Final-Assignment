@@ -3,7 +3,6 @@ package com.tutict.finalassignmentcloud.gateway.realtime;
 import com.tutict.finalassignmentcloud.common.realtime.WsTicketStore;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.Ordered;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -38,8 +37,15 @@ public class WsTicketHandshakeFilter implements WebFilter, Ordered {
     private final WsTicketStore ticketStore;
     private final List<String> allowedOrigins;
 
-    public WsTicketHandshakeFilter(WsTicketStore ticketStore,
-                                   @Value("${app.websocket.allowed-origins:}") List<String> allowedOrigins) {
+    @org.springframework.beans.factory.annotation.Autowired
+    public WsTicketHandshakeFilter(WsTicketStore ticketStore, org.springframework.core.env.Environment environment) {
+        this(ticketStore, org.springframework.boot.context.properties.bind.Binder.get(environment)
+                .bind("app.websocket.allowed-origins",
+                        org.springframework.boot.context.properties.bind.Bindable.listOf(String.class))
+                .orElse(List.of()));
+    }
+
+    public WsTicketHandshakeFilter(WsTicketStore ticketStore, List<String> allowedOrigins) {
         this.ticketStore = ticketStore;
         this.allowedOrigins = allowedOrigins == null ? List.of() : allowedOrigins.stream()
                 .filter(origin -> origin != null && !origin.isBlank())

@@ -21,4 +21,17 @@ public final class AfterCommit {
         }
         TransactionSynchronizationManager.registerSynchronization(synchronization);
     }
+
+    /** Index and notification delivery is best effort; committed SQL remains authoritative. */
+    public static void executeBestEffort(TransactionSynchronization effect) {
+        execute(new TransactionSynchronization() {
+            @Override public void afterCommit() {
+                try { effect.afterCommit(); }
+                catch (RuntimeException ex) {
+                    java.util.logging.Logger.getLogger(AfterCommit.class.getName())
+                            .log(java.util.logging.Level.WARNING, "After-commit effect failed; durable write is committed", ex);
+                }
+            }
+        });
+    }
 }

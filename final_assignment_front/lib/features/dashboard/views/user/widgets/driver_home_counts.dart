@@ -1,15 +1,22 @@
 import 'package:final_assignment_front/core/auth/user_profile_service.dart';
+import 'package:final_assignment_front/core/auth/user_profile.dart';
 import 'package:final_assignment_front/features/api/appeal_management_controller_api.dart';
 import 'package:final_assignment_front/features/api/fine_information_controller_api.dart';
 import 'package:final_assignment_front/features/api/progress_item_controller_api.dart';
 import 'package:final_assignment_front/features/model/progress_item.dart';
+import 'package:final_assignment_front/features/dashboard/controllers/fine_records_controller.dart';
+import 'package:final_assignment_front/utils/helpers/app_helpers.dart';
+import 'package:final_assignment_front/utils/workflow_permissions.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:get/get.dart';
 
 class DriverHomeCounts extends StatefulWidget {
-  const DriverHomeCounts({super.key, required this.onOpen});
+  const DriverHomeCounts({super.key, required this.onOpen, this.fineApi, this.appealApi, this.progressApi});
 
   final void Function(String route) onOpen;
+  final FineInformationControllerApi? fineApi;
+  final AppealManagementControllerApi? appealApi;
+  final ProgressControllerApi? progressApi;
 
   @override
   State<DriverHomeCounts> createState() => _DriverHomeCountsState();
@@ -37,40 +44,46 @@ class _DriverHomeCountsState extends State<DriverHomeCounts> {
     var unpaid = '-';
     var appeals = '-';
     var messages = '-';
-    final profile = await Get.find<UserProfileService>().getProfile();
+    late final UserProfile profile;
+    try {
+      profile = await Get.find<UserProfileService>().getProfile();
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _unpaid = '-';
+        _appeals = '-';
+        _messages = '-';
+        _error = '首页资料暂时无法加载，请重试。';
+      });
+      return;
+    }
     try {
       final driverId = profile.driverId;
       if (driverId == null) {
         throw StateError('missing driver id');
       }
-      final api = FineInformationControllerApi();
+      final api = widget.fineApi ?? FineInformationControllerApi();
       await api.initializeWithJwt();
-      final fines = await api.listFinesByDriver(driverId: driverId);
-      unpaid = fines.where((fine) {
-        final raw = fine.paymentStatus ?? '';
-        final status = raw.toUpperCase();
-        return !(status.contains('PAID') ||
-            status.contains('SUCCESS') ||
-            raw.contains('已缴') ||
-            raw.contains('已支付'));
-      }).length.toString();
+      final fines = (await FineRecordsController(Get.find<UserProfileService>(), api).load()).records;
+      unpaid = fines.where((fine) => canPay(fine.paymentStatus ?? fine.status)).length.toString();
     } catch (_) {
       failed = true;
     }
     try {
-      final api = AppealManagementControllerApi();
+      final api = widget.appealApi ?? AppealManagementControllerApi();
       await api.initializeWithJwt();
-      final rows = await api.listMyAppeals();
-      const closed = {'APPROVED', 'REJECTED', 'CLOSED', 'COMPLETED', 'ARCHIVED'};
+      final rows = await api.listMyAppealsPaged();
       appeals = rows.where((row) {
-        final status = (row.processStatus ?? row.acceptanceStatus ?? '').toUpperCase();
-        return status.isEmpty || !closed.contains(status);
+        final status = AppealProcessStatus.fromCode(row.processStatus ?? row.acceptanceStatus);
+        return status != AppealProcessStatus.approved &&
+            status != AppealProcessStatus.rejected && status != AppealProcessStatus.withdrawn;
       }).length.toString();
     } catch (_) {
       failed = true;
     }
     try {
-      final api = ProgressControllerApi();
+      final api = widget.progressApi ?? ProgressControllerApi();
       await api.initializeWithJwt();
       final rows = await api.listProgressItemsByUsername(username: profile.username);
       messages = rows.where((row) => ProgressItem.isOpenStatus(row.status)).length.toString();

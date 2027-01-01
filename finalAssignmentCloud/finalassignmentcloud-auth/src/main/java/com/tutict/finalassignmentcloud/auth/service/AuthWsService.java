@@ -230,6 +230,7 @@ public class AuthWsService {
     @WsAction(service = "AuthWsService", action = "registerUser")
     public String registerUser(RegisterRequest registerRequest) {
         validateRegisterRequest(registerRequest);
+        com.tutict.finalassignmentcloud.config.security.PasswordRules.requireNew(registerRequest.getPassword());
         logger.info(() -> String.format("Attempting to register user: %s", registerRequest.getUsername()));
 
         String idempotencyKey = registerRequest.getIdempotencyKey();
@@ -280,6 +281,9 @@ public class AuthWsService {
 
         try {
             assignRole(savedUser, role);
+            DriverInformation driver = driverClient.findOrCreateLinkedDriver(savedUser);
+            if (driver == null || driver.getDriverId() == null)
+                throw new DependencyUnavailableException("Driver registration did not return a linked record", null);
             updateUserStatus(savedUser.getUserId(), "Active");
         } catch (RuntimeException ex) {
             deactivateOrphanUser(savedUser.getUserId(), registerRequest.getUsername(), ex);

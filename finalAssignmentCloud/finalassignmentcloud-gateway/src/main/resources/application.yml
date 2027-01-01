@@ -54,6 +54,9 @@ spring:
               uri: lb://finalassignmentcloud-auth
               predicates:
                 - Path=/api/auth/**,/api/ws-ticket
+              metadata:
+                # Registration spans account, role and driver services; keep a bounded route budget.
+                response-timeout: ${AUTH_HTTP_RESPONSE_TIMEOUT_MS:10000}
             - id: user-service
               uri: lb://finalassignmentcloud-user
               predicates:

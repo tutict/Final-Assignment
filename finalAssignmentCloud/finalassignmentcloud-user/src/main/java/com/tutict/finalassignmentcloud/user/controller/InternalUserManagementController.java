@@ -57,7 +57,7 @@ public class InternalUserManagementController {
     @Operation(summary = "创建用户（内部调用，密码为已编码哈希）")
     public ResponseEntity<InternalUserProfile> create(@RequestBody InternalUserCreateRequest request) {
         try {
-            SysUser saved = sysUserService.createSysUser(request.toEntity());
+            SysUser saved = sysUserService.createInternalUser(request.toEntity());
             return ResponseEntity.status(HttpStatus.CREATED).body(InternalUserProfile.fromEntity(saved));
         } catch (Exception ex) {
             LOG.log(Level.WARNING, "Internal create user failed: " + request.getUsername(), ex);

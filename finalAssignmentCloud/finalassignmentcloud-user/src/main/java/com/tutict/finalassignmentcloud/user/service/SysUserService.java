@@ -68,19 +68,34 @@ public class SysUserService {
     }
 
     private String userFingerprint(SysUser user, String action) {
-        return action + "|" + user.getUserId() + "|" + user.getUsername() + "|" + user.getRealName()
-                + "|" + user.getIdCardNumber() + "|" + user.getContactNumber() + "|" + user.getEmail()
-                + "|" + user.getStatus();
+        return com.tutict.finalassignmentcloud.reliability.CommandFingerprint.of(action, user.getUserId(),
+                user.getUsername(), user.getPassword(), user.getRealName(), user.getIdCardNumber(),
+                user.getContactNumber(), user.getEmail(), user.getGender(), user.getStatus(),
+                user.getDepartment(), user.getPosition(), user.getEmployeeNumber(), user.getAccountExpiryDate(),
+                user.getRemarks());
     }
 
     @Transactional
     @CacheEvict(cacheNames = CACHE_NAME, allEntries = true)
     public SysUser createSysUser(SysUser sysUser) {
         validateSysUser(sysUser);
-        encodePasswordIfNecessary(sysUser);
+        com.tutict.finalassignmentcloud.config.security.PasswordRules.requireNew(sysUser.getPassword());
+        sysUser.setPassword(passwordEncoder.encode(sysUser.getPassword()));
+        sysUser.setSalt(null);
         sysUserMapper.insert(sysUser);
         syncToIndexAfterCommit(sysUser);
         return sysUser;
+    }
+
+    @Transactional
+    @CacheEvict(cacheNames = CACHE_NAME, allEntries = true)
+    public SysUser createInternalUser(SysUser user) {
+        validateSysUser(user);
+        if (!BCRYPT_PATTERN.matcher(user.getPassword()).matches())
+            throw new IllegalArgumentException("Internal credential must be BCrypt encoded");
+        sysUserMapper.insert(user);
+        syncToIndexAfterCommit(user);
+        return user;
     }
 
     @Transactional
@@ -94,10 +109,22 @@ public class SysUserService {
         if (existing == null) {
             throw new IllegalStateException("SysUser not found for id=" + sysUser.getUserId());
         }
+        if (sysUser.getPassword() != null && !sysUser.getPassword().isBlank()) {
+            com.tutict.finalassignmentcloud.config.security.PasswordRules.requireNew(sysUser.getPassword());
+            sysUser.setPassword(passwordEncoder.encode(sysUser.getPassword()));
+            sysUser.setSalt(null);
+            sysUser.setPasswordUpdateTime(LocalDateTime.now());
+        }
         mergeForUpdate(existing, sysUser);
         validateSysUser(existing);
-        encodePasswordIfNecessary(existing);
-        int rows = sysUserMapper.updateById(existing);
+        var update = new com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<SysUser>().eq("user_id", existing.getUserId());
+        writeUserPatch(update, sysUser);
+        update.set("updated_at", LocalDateTime.now());
+        if (sysUser.getPassword() != null && !sysUser.getPassword().isBlank()) {
+            existing.setSalt(null); existing.setPasswordUpdateTime(sysUser.getPasswordUpdateTime());
+            update.set("salt", null).set("password_update_time", existing.getPasswordUpdateTime());
+        }
+        int rows = sysUserMapper.update(null, update);
         if (rows == 0) {
             throw new IllegalStateException("SysUser not found for id=" + sysUser.getUserId());
         }
@@ -128,7 +155,16 @@ public class SysUserService {
             }
         }
         existing.setUpdatedAt(LocalDateTime.now());
-        sysUserMapper.updateById(existing);
+        var update = new com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<SysUser>()
+                .eq("user_id", existing.getUserId()).set("updated_at", existing.getUpdatedAt());
+        if (patch != null) {
+            if (!isBlank(patch.getRealName())) update.set("real_name", existing.getRealName());
+            if (!isBlank(patch.getEmail())) update.set("email", existing.getEmail());
+            if (isUsableContactNumber(patch.getContactNumber())) update.set("contact_number", existing.getContactNumber());
+            if (!isBlank(patch.getGender())) update.set("gender", existing.getGender());
+            if (patch.getRemarks() != null && !patch.getRemarks().isBlank()) update.set("remarks", existing.getRemarks());
+        }
+        if (sysUserMapper.update(null, update) != 1) throw new IllegalStateException("User no longer exists");
         syncToIndexAfterCommit(existing);
         return existing;
     }
@@ -136,16 +172,18 @@ public class SysUserService {
     @Transactional
     @CacheEvict(cacheNames = CACHE_NAME, allEntries = true)
     public void updateOwnPassword(String username, String rawPassword) {
-        String password = normalizePassword(rawPassword);
-        if (password.length() < 8) {
-            throw new IllegalArgumentException("密码至少 8 位");
-        }
+        com.tutict.finalassignmentcloud.config.security.PasswordRules.requireNew(rawPassword);
+        String password = rawPassword;
         SysUser existing = requireByUsername(username);
         existing.setPassword(passwordEncoder.encode(password));
         existing.setSalt(null);
         existing.setPasswordUpdateTime(LocalDateTime.now());
         existing.setUpdatedAt(LocalDateTime.now());
-        sysUserMapper.updateById(existing);
+        var update = new com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<SysUser>()
+                .eq("user_id", existing.getUserId()).set("password", existing.getPassword())
+                .set("salt", null).set("password_update_time", existing.getPasswordUpdateTime())
+                .set("updated_at", existing.getUpdatedAt());
+        if (sysUserMapper.update(null, update) != 1) throw new IllegalStateException("User no longer exists");
         syncToIndexAfterCommit(existing);
     }
 
@@ -159,14 +197,6 @@ public class SysUserService {
 
     private boolean isUsableContactNumber(String value) {
         return !isBlank(value) && !value.contains("*");
-    }
-
-    private String normalizePassword(String rawPassword) {
-        String password = rawPassword == null ? "" : rawPassword.trim();
-        if (password.length() >= 2 && password.charAt(0) == '"' && password.charAt(password.length() - 1) == '"') {
-            password = password.substring(1, password.length() - 1);
-        }
-        return password;
     }
 
     @Transactional
@@ -535,6 +565,22 @@ public class SysUserService {
         }
     }
 
+    private void writeUserPatch(com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<SysUser> update, SysUser patch) {
+        if (patch.getUsername() != null && !patch.getUsername().isBlank()) update.set("username", patch.getUsername());
+        if (patch.getPassword() != null && !patch.getPassword().isBlank()) update.set("password", patch.getPassword());
+        if (patch.getRealName() != null) update.set("real_name", patch.getRealName());
+        if (patch.getIdCardNumber() != null) update.set("id_card_number", patch.getIdCardNumber());
+        if (patch.getGender() != null) update.set("gender", patch.getGender());
+        if (patch.getContactNumber() != null) update.set("contact_number", patch.getContactNumber());
+        if (patch.getEmail() != null) update.set("email", patch.getEmail());
+        if (patch.getDepartment() != null) update.set("department", patch.getDepartment());
+        if (patch.getPosition() != null) update.set("position", patch.getPosition());
+        if (patch.getEmployeeNumber() != null) update.set("employee_number", patch.getEmployeeNumber());
+        if (patch.getStatus() != null && !patch.getStatus().isBlank()) update.set("status", patch.getStatus());
+        if (patch.getAccountExpiryDate() != null) update.set("account_expiry_date", patch.getAccountExpiryDate());
+        if (patch.getRemarks() != null) update.set("remarks", patch.getRemarks());
+    }
+
     private void mergeForUpdate(SysUser existing, SysUser request) {
         if (!isBlank(request.getUsername())) {
             existing.setUsername(request.getUsername());
@@ -578,16 +624,6 @@ public class SysUserService {
         }
         if (request.getRemarks() != null) {
             existing.setRemarks(request.getRemarks());
-        }
-    }
-
-    private void encodePasswordIfNecessary(SysUser sysUser) {
-        if (sysUser == null || isBlank(sysUser.getPassword())) {
-            return;
-        }
-        if (!BCRYPT_PATTERN.matcher(sysUser.getPassword()).matches()) {
-            sysUser.setPassword(passwordEncoder.encode(sysUser.getPassword()));
-            sysUser.setSalt(null);
         }
     }
 

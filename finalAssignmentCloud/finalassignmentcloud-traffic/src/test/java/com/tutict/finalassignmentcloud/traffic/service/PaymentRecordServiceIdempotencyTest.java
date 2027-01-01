@@ -106,6 +106,8 @@ class PaymentRecordServiceIdempotencyTest {
     }
 
     private static String fingerprint() {
-        return LedgerFingerprint.fingerprint("10|100.00|CASH|Alice|PENDING");
+        return com.tutict.finalassignmentcloud.reliability.CommandFingerprint.of(null, 10L, null, null,
+                new BigDecimal("1E+2"), "Cash", null, "Alice", null, null, null, null, null, null, null,
+                "Pending", null, null, null, null, null);
     }
 }

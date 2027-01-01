@@ -58,6 +58,12 @@ public class PaymentRecordService {
     private final BusinessEventPublisher businessEventPublisher;
     private final Counter kafkaPublishFailed;
 
+    @Autowired private com.tutict.finalassignmentcloud.traffic.mapper.FineRecordMapper fineRecordMapper;
+    @Autowired private com.tutict.finalassignmentcloud.traffic.mapper.DriverInformationMapper driverInformationMapper;
+    @Autowired private com.tutict.finalassignmentcloud.traffic.client.UserClient userClient;
+    @Autowired(required = false) private org.springframework.cache.CacheManager cacheManager;
+    @Autowired private com.tutict.finalassignmentcloud.traffic.repository.FineRecordSearchRepository fineSearchRepository;
+
     @Autowired
     public PaymentRecordService(PaymentRecordMapper paymentRecordMapper,
                                 SysRequestHistoryMapper sysRequestHistoryMapper,
@@ -84,7 +90,7 @@ public class PaymentRecordService {
     public void checkAndInsertIdempotency(String idempotencyKey, PaymentRecord paymentRecord, String action) {
         Objects.requireNonNull(paymentRecord, "PaymentRecord must not be null");
         HistoryReserve.reserve(sysRequestHistoryMapper, idempotencyKey,
-                "PAYMENT_" + action.toUpperCase(java.util.Locale.ROOT), fingerprint(paymentRecord));
+                "PAYMENT_" + action.toUpperCase(java.util.Locale.ROOT), fingerprint(paymentRecord, action));
     }
 
     @Transactional
@@ -97,7 +103,17 @@ public class PaymentRecordService {
     @CacheEvict(cacheNames = CACHE_NAME, allEntries = true)
     public PaymentRecord createPaymentRecord(PaymentRecord paymentRecord, String idempotencyKey) {
         validatePaymentRecord(paymentRecord);
+        lockFines(paymentRecord.getFineId());
+        bindFineOwner(paymentRecord);
+        paymentRecord.setPaymentId(null); paymentRecord.setVersion(0); paymentRecord.setDeletedAt(null);
+        paymentRecord.setCreatedAt(LocalDateTime.now()); paymentRecord.setUpdatedAt(LocalDateTime.now());
+        if (idempotencyKey != null && !idempotencyKey.isBlank())
+            checkAndInsertIdempotency(idempotencyKey, paymentRecord, "create");
+        if (paymentRecord.getPaymentTime() == null) paymentRecord.setPaymentTime(LocalDateTime.now());
+        if (paymentRecord.getPaymentNumber() == null || paymentRecord.getPaymentNumber().isBlank())
+            paymentRecord.setPaymentNumber("PAY" + java.util.UUID.randomUUID().toString().replace("-", ""));
         paymentRecordMapper.insert(paymentRecord);
+        settleFine(paymentRecord.getFineId());
         // The marker must be SUCCESS before the event leaves the transaction: the local
         // consumer of payment_record_create skips keys that are already applied.
         if (idempotencyKey != null && !idempotencyKey.isBlank()) {
@@ -111,35 +127,131 @@ public class PaymentRecordService {
 
     @Transactional
     @CacheEvict(cacheNames = CACHE_NAME, allEntries = true)
-    public PaymentRecord updatePaymentRecord(PaymentRecord paymentRecord) {
-        validatePaymentRecord(paymentRecord);
-        requirePositive(paymentRecord.getPaymentId(), "Payment ID");
-        updateOrConflict(paymentRecord);
-        syncToIndexAfterCommit(paymentRecord);
-        publishPaymentStatusChanged(paymentRecord);
-        return paymentRecord;
+    public PaymentRecord updatePaymentRecord(PaymentRecord patch) { return updatePaymentRecord(patch, null); }
+
+    @Transactional
+    @CacheEvict(cacheNames = CACHE_NAME, allEntries = true)
+    public PaymentRecord updatePaymentRecord(PaymentRecord patch, String key) {
+        requirePositive(patch.getPaymentId(), "Payment ID");
+        PaymentRecord snapshot = paymentRecordMapper.selectById(patch.getPaymentId());
+        if (snapshot == null) throw new IllegalStateException("Payment not found");
+        lockFines(snapshot.getFineId(), patch.getFineId());
+        PaymentRecord current = findCurrentById(patch.getPaymentId());
+        if (current == null || !Objects.equals(snapshot.getFineId(), current.getFineId()))
+            throw new PaymentOptimisticLockException("Payment association changed concurrently");
+        if (key != null && !key.isBlank()) checkAndInsertIdempotency(key, patch, "update");
+        Integer expected = patch.getVersion();
+        if (expected != null && !Objects.equals(expected, current.getVersion()))
+            throw new PaymentOptimisticLockException("Payment version changed");
+        var update = new com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<PaymentRecord>()
+                .eq("payment_id", current.getPaymentId());
+        if (patch.getFineId() != null) { current.setFineId(patch.getFineId()); update.set("fine_id", patch.getFineId()); }
+        if (patch.getDriverId() != null) { current.setDriverId(patch.getDriverId()); update.set("driver_id", patch.getDriverId()); }
+        if (patch.getPaymentNumber() != null) { current.setPaymentNumber(patch.getPaymentNumber()); update.set("payment_number", patch.getPaymentNumber()); }
+        if (patch.getPaymentAmount() != null) { current.setPaymentAmount(patch.getPaymentAmount()); update.set("payment_amount", patch.getPaymentAmount()); }
+        if (patch.getPaymentMethod() != null) { current.setPaymentMethod(patch.getPaymentMethod()); update.set("payment_method", patch.getPaymentMethod()); }
+        if (patch.getPaymentTime() != null) { current.setPaymentTime(patch.getPaymentTime()); update.set("payment_time", patch.getPaymentTime()); }
+        if (patch.getPaymentChannel() != null) { current.setPaymentChannel(patch.getPaymentChannel()); update.set("payment_channel", patch.getPaymentChannel()); }
+        if (patch.getPayerName() != null) { current.setPayerName(patch.getPayerName()); update.set("payer_name", patch.getPayerName()); }
+        if (patch.getPayerIdCard() != null) { current.setPayerIdCard(patch.getPayerIdCard()); update.set("payer_id_card", patch.getPayerIdCard()); }
+        if (patch.getPayerContact() != null) { current.setPayerContact(patch.getPayerContact()); update.set("payer_contact", patch.getPayerContact()); }
+        if (patch.getBankName() != null) { current.setBankName(patch.getBankName()); update.set("bank_name", patch.getBankName()); }
+        if (patch.getBankAccount() != null) { current.setBankAccount(patch.getBankAccount()); update.set("bank_account", patch.getBankAccount()); }
+        if (patch.getTransactionId() != null) { current.setTransactionId(patch.getTransactionId()); update.set("transaction_id", patch.getTransactionId()); }
+        if (patch.getReceiptNumber() != null) { current.setReceiptNumber(patch.getReceiptNumber()); update.set("receipt_number", patch.getReceiptNumber()); }
+        if (patch.getReceiptUrl() != null) { current.setReceiptUrl(patch.getReceiptUrl()); update.set("receipt_url", patch.getReceiptUrl()); }
+        if (patch.getPaymentStatus() != null) { current.setPaymentStatus(patch.getPaymentStatus()); update.set("payment_status", patch.getPaymentStatus()); }
+        if (patch.getRefundAmount() != null) { current.setRefundAmount(patch.getRefundAmount()); update.set("refund_amount", patch.getRefundAmount()); }
+        if (patch.getRefundTime() != null) { current.setRefundTime(patch.getRefundTime()); update.set("refund_time", patch.getRefundTime()); }
+        if (patch.getRemarks() != null) { current.setRemarks(patch.getRemarks()); update.set("remarks", patch.getRemarks()); }
+        validatePaymentRecord(current);
+        if (!Objects.equals(snapshot.getFineId(), current.getFineId()) && patch.getDriverId() == null) current.setDriverId(null);
+        bindFineOwner(current);
+        update.set("driver_id", current.getDriverId()).set("payment_status", current.getPaymentStatus())
+                .set("payment_method", current.getPaymentMethod()).set("updated_at", LocalDateTime.now());
+        Integer version = current.getVersion();
+        if (version == null) update.isNull("version"); else update.eq("version", version);
+        current.setVersion(version == null ? 1 : version + 1); update.set("version", current.getVersion());
+        if (paymentRecordMapper.update(null, update) != 1) throw new PaymentOptimisticLockException("Payment changed concurrently");
+        settleFine(snapshot.getFineId());
+        if (!Objects.equals(snapshot.getFineId(), current.getFineId())) settleFine(current.getFineId());
+        if (key != null && !key.isBlank()) markHistorySuccess(key, current.getPaymentId());
+        syncToIndexAfterCommit(current); publishPaymentStatusChanged(current);
+        return current;
     }
 
+    public PaymentRecord findWorkflowCurrent(Long id) {
+        PaymentRecord snapshot = paymentRecordMapper.selectById(id);
+        if (snapshot == null) return null;
+        lockFines(snapshot.getFineId());
+        PaymentRecord current = findCurrentById(id);
+        if (current == null || !Objects.equals(snapshot.getFineId(), current.getFineId()))
+            throw new PaymentOptimisticLockException("Payment association changed concurrently");
+        return current;
+    }
+
+    public PaymentRecord findCurrentById(Long id) {
+        return paymentRecordMapper.selectOne(new QueryWrapper<PaymentRecord>().eq("payment_id", id).last("FOR UPDATE"));
+    }
+
+    @Transactional
+    @CacheEvict(cacheNames = CACHE_NAME, allEntries = true)
     public PaymentRecord updatePaymentStatus(Long paymentId, PaymentState newState) {
-        requirePositive(paymentId, "Payment ID");
-        PaymentRecord existing = paymentRecordMapper.selectById(paymentId);
-        if (existing == null) {
-            throw new IllegalStateException("PaymentRecord not found for id=" + paymentId);
+        PaymentRecord patch = new PaymentRecord(); patch.setPaymentId(paymentId);
+        patch.setPaymentStatus(switch (newState) {
+            case PAID, PARTIAL -> "Success"; case UNPAID, OVERDUE -> "Pending";
+            default -> throw new IllegalArgumentException("Settlement state cannot be written to a payment attempt");
+        });
+        return updatePaymentRecord(patch);
+    }
+
+    private void lockFines(Long... ids) {
+        java.util.stream.Stream.of(ids).filter(Objects::nonNull).distinct().sorted().forEach(id -> {
+            var fine = fineRecordMapper.selectOne(
+                    new QueryWrapper<com.tutict.finalassignmentcloud.entity.FineRecord>().eq("fine_id", id).last("FOR UPDATE"));
+            if (fine == null) throw new IllegalArgumentException("Fine not found: " + id);
+        });
+    }
+
+    private void bindFineOwner(PaymentRecord payment) {
+        var fine = fineRecordMapper.selectOne(new QueryWrapper<com.tutict.finalassignmentcloud.entity.FineRecord>().eq("fine_id", payment.getFineId()).last("FOR UPDATE"));
+        if (fine == null || fine.getDriverId() == null) throw new IllegalArgumentException("Fine has no driver");
+        if (payment.getDriverId() != null && !Objects.equals(payment.getDriverId(), fine.getDriverId()))
+            throw new org.springframework.security.access.AccessDeniedException("Fine does not belong to driver");
+        payment.setDriverId(fine.getDriverId());
+    }
+
+    private void settleFine(Long id) {
+        var fine = fineRecordMapper.selectOne(new QueryWrapper<com.tutict.finalassignmentcloud.entity.FineRecord>().eq("fine_id", id).last("FOR UPDATE"));
+        if (fine == null) throw new IllegalStateException("Fine no longer exists");
+        java.math.BigDecimal paid = java.math.BigDecimal.ZERO;
+        for (PaymentRecord payment : paymentRecordMapper.selectList(new QueryWrapper<PaymentRecord>().eq("fine_id", id).last("FOR UPDATE"))) {
+            if ("Success".equals(payment.getPaymentStatus()) || "Refunded".equals(payment.getPaymentStatus())) {
+                java.math.BigDecimal gross = payment.getPaymentAmount();
+                java.math.BigDecimal refund = payment.getRefundAmount() == null ? java.math.BigDecimal.ZERO : payment.getRefundAmount();
+                if ("Refunded".equals(payment.getPaymentStatus()) && refund.signum() == 0) refund = gross;
+                paid = paid.add(gross.subtract(refund));
+            }
         }
-        // 工作流只允许更新状态枚举值，其他字段由业务接口维护
-        String previousStatus = existing.getPaymentStatus();
-        existing.setPaymentStatus(newState != null ? newState.getCode() : existing.getPaymentStatus());
-        existing.setUpdatedAt(LocalDateTime.now());
-        updateOrConflict(existing);
-        syncToIndexAfterCommit(existing);
-        if (!Objects.equals(previousStatus, existing.getPaymentStatus())) {
-            publishPaymentStatusChanged(existing);
-        }
-        return existing;
+        java.math.BigDecimal total = fine.getTotalAmount();
+        if (total == null) throw new IllegalStateException("Fine total amount is missing");
+        if (paid.signum() < 0 || paid.compareTo(total) > 0) throw new IllegalArgumentException("Paid net exceeds fine total");
+        fine.setPaidAmount(paid); fine.setUnpaidAmount(total.subtract(paid));
+        fine.setPaymentStatus(paid.signum() == 0 ? "Unpaid" : paid.compareTo(total) == 0 ? "Paid" : "Partial");
+        var update = new com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<com.tutict.finalassignmentcloud.entity.FineRecord>()
+                .eq("fine_id", id).set("paid_amount", paid).set("unpaid_amount", fine.getUnpaidAmount())
+                .set("payment_status", fine.getPaymentStatus()).set("updated_at", LocalDateTime.now());
+        if (fineRecordMapper.update(null, update) != 1) throw new IllegalStateException("Fine no longer exists");
+        AfterCommit.executeBestEffort(new TransactionSynchronization() {
+            @Override public void afterCommit() {
+                var cache = cacheManager == null ? null : cacheManager.getCache("fineRecordCache"); if (cache != null) cache.clear();
+                fineSearchRepository.save(com.tutict.finalassignmentcloud.entity.elastic.FineRecordDocument.fromEntity(fine));
+            }
+        });
     }
 
     private void publishPaymentStatusChanged(PaymentRecord record) {
-        AfterCommit.execute(new TransactionSynchronization() {
+        AfterCommit.executeBestEffort(new TransactionSynchronization() {
             @Override
             public void afterCommit() {
                 sendPaymentStatusChanged(record);
@@ -148,7 +260,16 @@ public class PaymentRecordService {
     }
 
     private void sendPaymentStatusChanged(PaymentRecord record) {
-        String target = record.getCreatedBy();
+        String target = null;
+        if (record.getDriverId() != null) {
+            var driver = driverInformationMapper.selectById(record.getDriverId());
+            if (driver != null && driver.getAuthUserId() != null) {
+                try {
+                    var owner = userClient.getById(driver.getAuthUserId());
+                    target = owner == null ? null : owner.getUsername();
+                } catch (feign.FeignException ex) { log.log(Level.WARNING, "Payment owner notification lookup failed", ex); return; }
+            }
+        }
         if (!StringUtils.hasText(target)) {
             // 没有归属用户时广播会泄露支付状态给所有在线会话。
             log.warning(() -> String.format(
@@ -166,26 +287,21 @@ public class PaymentRecordService {
         businessEventPublisher.publish(target, event);
     }
 
-    private void updateOrConflict(PaymentRecord paymentRecord) {
-        int rows = paymentRecordMapper.updateById(paymentRecord);
-        if (rows > 0) {
-            return;
-        }
-        PaymentRecord existing = paymentRecordMapper.selectById(paymentRecord.getPaymentId());
-        if (existing == null) {
-            throw new IllegalStateException("No PaymentRecord updated for id=" + paymentRecord.getPaymentId());
-        }
-        throw new PaymentOptimisticLockException("Payment record was updated concurrently; refresh and retry");
-    }
-
     @Transactional
     @CacheEvict(cacheNames = CACHE_NAME, allEntries = true)
     public void deletePaymentRecord(Long paymentId) {
         requirePositive(paymentId, "Payment ID");
+        PaymentRecord snapshot = paymentRecordMapper.selectById(paymentId);
+        if (snapshot == null) throw new IllegalStateException("Payment not found");
+        lockFines(snapshot.getFineId());
+        PaymentRecord current = findCurrentById(paymentId);
+        if (current == null || !Objects.equals(snapshot.getFineId(), current.getFineId()))
+            throw new PaymentOptimisticLockException("Payment association changed concurrently");
         int rows = paymentRecordMapper.deleteById(paymentId);
+        settleFine(snapshot.getFineId());
         if (rows == 0) {
             throw new IllegalStateException("No PaymentRecord deleted for id=" + paymentId);
-        }        AfterCommit.execute(new TransactionSynchronization() {
+        }        AfterCommit.executeBestEffort(new TransactionSynchronization() {
             @Override
             public void afterCommit() {
                 paymentRecordSearchRepository.deleteById(paymentId);
@@ -394,7 +510,7 @@ public class PaymentRecordService {
     public void markHistorySuccess(String idempotencyKey, Long paymentId) {
         Long businessId = paymentId;
         if (!HistoryReserve.markSuccess(sysRequestHistoryMapper, idempotencyKey, businessId)) {
-            log.log(Level.WARNING, "Idempotency key {0} is not pending, success marking skipped", idempotencyKey);
+            throw new IllegalStateException("Payment ledger success marker lost");
         }
     }
 
@@ -409,7 +525,7 @@ public class PaymentRecordService {
     private void syncToIndexAfterCommit(PaymentRecord paymentRecord) {
         if (paymentRecord == null) {
             return;
-        }        AfterCommit.execute(new TransactionSynchronization() {
+        }        AfterCommit.executeBestEffort(new TransactionSynchronization() {
             @Override
             public void afterCommit() {
                 PaymentRecordDocument doc = PaymentRecordDocument.fromEntity(paymentRecord);
@@ -428,20 +544,38 @@ public class PaymentRecordService {
         return records;
     }
 
-    private static String fingerprint(PaymentRecord record) {
-        String canonical = String.valueOf(record.getFineId()) + "|" + record.getPaymentAmount() + "|"
-                + record.getPaymentMethod() + "|" + record.getPayerName() + "|" + record.getPaymentStatus();
-        try {
-            java.security.MessageDigest digest = java.security.MessageDigest.getInstance("SHA-256");
-            byte[] hash = digest.digest(canonical.getBytes(java.nio.charset.StandardCharsets.UTF_8));
-            return "sha256:" + java.util.HexFormat.of().formatHex(hash);
-        } catch (java.security.NoSuchAlgorithmException ex) {
-            throw new IllegalStateException(ex);
-        }
+    private static String fingerprint(PaymentRecord p, String action) {
+        boolean patch = "update".equalsIgnoreCase(action);
+        return com.tutict.finalassignmentcloud.reliability.CommandFingerprint.of(p.getPaymentId(), p.getFineId(),
+                p.getDriverId(), p.getPaymentNumber(), p.getPaymentAmount() == null ? null : p.getPaymentAmount().stripTrailingZeros(),
+                patch && p.getPaymentMethod() == null ? null : normalizeMethod(p.getPaymentMethod()),
+                p.getPaymentChannel(), p.getPayerName(), p.getPayerIdCard(), p.getPayerContact(), p.getBankName(),
+                p.getBankAccount(), p.getTransactionId(), p.getReceiptNumber(), p.getReceiptUrl(),
+                patch && p.getPaymentStatus() == null ? null : normalizeStatus(p.getPaymentStatus()),
+                p.getRefundAmount() == null ? null : p.getRefundAmount().stripTrailingZeros(), p.getRefundTime(),
+                p.getRemarks(), p.getPaymentTime(), patch ? p.getVersion() : null);
+    }
+
+    private static String normalizeMethod(String method) {
+        if (method == null || method.isBlank()) return "Other";
+        return switch (method) {
+            case "现金" -> "Cash"; case "银行卡" -> "BankCard"; case "银行转账" -> "BankTransfer"; case "支付宝" -> "Alipay";
+            case "微信" -> "WeChat"; case "其他" -> "Other"; default -> java.util.stream.Stream.of("Cash", "BankCard", "Alipay", "WeChat", "BankTransfer", "Other")
+                    .filter(v -> v.equalsIgnoreCase(method)).findFirst()
+                    .orElseThrow(() -> new IllegalArgumentException("Invalid payment method"));
+        };
+    }
+
+    private static String normalizeStatus(String status) {
+        if (status == null || status.isBlank()) return "Pending";
+        return switch (status) { case "Paid", "已支付", "支付成功" -> "Success"; case "Unpaid", "未支付" -> "Pending"; case "Partial", "部分支付" -> "Success";
+            default -> java.util.stream.Stream.of("Pending", "Success", "Failed", "Refunded", "Cancelled")
+                    .filter(v -> v.equalsIgnoreCase(status)).findFirst()
+                    .orElseThrow(() -> new IllegalArgumentException("Invalid payment attempt status")); };
     }
 
     private void publishPaymentEvent(String idempotencyKey, PaymentRecord paymentRecord) {
-        AfterCommit.execute(new TransactionSynchronization() {
+        AfterCommit.executeBestEffort(new TransactionSynchronization() {
             @Override
             public void afterCommit() {
                 sendKafkaMessage("payment_record_create", idempotencyKey, paymentRecord);
@@ -455,11 +589,18 @@ public class PaymentRecordService {
 
     private void validatePaymentRecord(PaymentRecord paymentRecord) {
         Objects.requireNonNull(paymentRecord, "PaymentRecord must not be null");
+        java.math.BigDecimal amount = paymentRecord.getPaymentAmount();
+        java.math.BigDecimal refund = paymentRecord.getRefundAmount();
+        if (amount == null || amount.signum() <= 0 || amount.stripTrailingZeros().scale() > 2)
+            throw new IllegalArgumentException("Payment amount must be positive with at most 2 decimal places");
+        if (refund != null && (refund.signum() < 0 || refund.compareTo(amount) > 0 || refund.stripTrailingZeros().scale() > 2))
+            throw new IllegalArgumentException("Refund must be between zero and payment amount");
+        paymentRecord.setPaymentStatus(normalizeStatus(paymentRecord.getPaymentStatus()));
+        paymentRecord.setPaymentMethod(normalizeMethod(paymentRecord.getPaymentMethod()));
+        if (!java.util.Set.of("Pending", "Success", "Failed", "Refunded", "Cancelled").contains(paymentRecord.getPaymentStatus()))
+            throw new IllegalArgumentException("Invalid payment attempt status");
         if (paymentRecord.getFineId() == null) {
             throw new IllegalArgumentException("Fine ID must not be null");
-        }
-        if (paymentRecord.getPaymentTime() == null) {
-            paymentRecord.setPaymentTime(LocalDateTime.now());
         }
         if (paymentRecord.getPaymentStatus() == null || paymentRecord.getPaymentStatus().isBlank()) {
             paymentRecord.setPaymentStatus("Pending");
@@ -499,7 +640,7 @@ public class PaymentRecordService {
     private void syncBatchToIndexAfterCommit(List<PaymentRecord> records) {
         if (records == null || records.isEmpty()) {
             return;
-        }        AfterCommit.execute(new TransactionSynchronization() {
+        }        AfterCommit.executeBestEffort(new TransactionSynchronization() {
             @Override
             public void afterCommit() {
                 List<PaymentRecordDocument> documents = records.stream()

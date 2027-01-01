@@ -4,6 +4,7 @@ import 'dart:async';
 import 'package:final_assignment_front/config/routes/app_routes.dart';
 import 'package:final_assignment_front/core/auth/user_profile_service.dart';
 import 'package:final_assignment_front/features/dashboard/controllers/fine_records_controller.dart';
+import 'package:final_assignment_front/features/dashboard/controllers/fine_payment_code.dart';
 import 'package:final_assignment_front/core/realtime/business_event_listener.dart';
 import 'package:final_assignment_front/features/api/fine_information_controller_api.dart';
 import 'package:final_assignment_front/features/dashboard/controllers/user_dashboard_screen_controller.dart';
@@ -143,13 +144,10 @@ class _FineInformationPageState extends State<FineInformationPage> {
   Future<void> _generateQRCode(FineInformation fine) async {
     if (!mounted) return;
     try {
-      // 使用支付宝支付链接（如果需要调整为支付宝格式，请提供具体 URL 模板）
-      final paymentUrl =
-          'weixin://pay?amount=${fine.fineAmount}&payee=${fine.payee}&receipt=${fine.receiptNumber}';
-      // 示例支付宝支付链接（待确认）：'alipays://platformapi/startapp?appId=xxx&amount=${fine.fineAmount}&payee=${fine.payee}&receipt=${fine.receiptNumber}';
+      final paymentCode = buildFinePaymentCode(fine);
 
       final qrWidget = QrImageView(
-        data: paymentUrl,
+        data: paymentCode,
         version: QrVersions.auto,
         size: 200.0,
         backgroundColor: const Color(0xFFFFFFFF),
@@ -203,8 +201,12 @@ class _FineInformationPageState extends State<FineInformationPage> {
             children: [
               _buildDetailRow(
                   '罚款金额',
-                  '\$${fine.fineAmount?.toStringAsFixed(2) ?? "0.00"}',
+                  '¥${fine.fineAmount?.toStringAsFixed(2) ?? "0.00"}',
                   themeData),
+              _buildDetailRow('已缴金额',
+                  fine.paidAmount == null ? '未提供' : '¥${fine.paidAmount!.toStringAsFixed(2)}', themeData),
+              _buildDetailRow('待缴金额',
+                  fine.unpaidAmount == null ? '未提供' : '¥${fine.unpaidAmount!.toStringAsFixed(2)}', themeData),
               _buildDetailRow('缴款人', fine.payee ?? '未知', themeData),
               _buildDetailRow('银行账号', fine.accountNumber ?? '未知', themeData),
               _buildDetailRow('银行名称', fine.bank ?? '未知', themeData),
@@ -222,7 +224,7 @@ class _FineInformationPageState extends State<FineInformationPage> {
                 const SizedBox(height: 16),
                 Center(
                   child: Text(
-                    '请使用支付宝扫描以下二维码支付', // 更新为支付宝提示
+                    '缴费信息二维码',
                     style: themeData.textTheme.bodyMedium?.copyWith(
                       color: themeData.colorScheme.onSurface,
                       fontWeight: FontWeight.w800,

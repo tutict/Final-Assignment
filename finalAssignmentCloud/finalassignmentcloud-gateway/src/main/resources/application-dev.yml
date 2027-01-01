@@ -37,6 +37,9 @@ spring:
               uri: http://127.0.0.1:${CLOUD_AUTH_PORT:8081}
               predicates:
                 - Path=/api/auth/**,/api/ws-ticket
+              metadata:
+                # Registration spans account, role and driver services; keep a bounded route budget.
+                response-timeout: ${AUTH_HTTP_RESPONSE_TIMEOUT_MS:10000}
             - id: user-service
               uri: http://127.0.0.1:${CLOUD_USER_PORT:18082}
               predicates:

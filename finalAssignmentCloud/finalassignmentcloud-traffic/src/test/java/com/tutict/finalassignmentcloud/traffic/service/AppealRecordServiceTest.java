@@ -38,29 +38,38 @@ class AppealRecordServiceTest {
     @Mock
     private BusinessEventPublisher businessEventPublisher;
 
+    @Mock private com.tutict.finalassignmentcloud.traffic.mapper.DriverInformationMapper driverInformationMapper;
+    @Mock private com.tutict.finalassignmentcloud.traffic.client.UserClient userClient;
+
     @InjectMocks
     private AppealRecordService appealRecordService;
+
+    @org.junit.jupiter.api.BeforeEach
+    void injectOwnerDependencies() {
+        org.springframework.test.util.ReflectionTestUtils.setField(appealRecordService, "driverInformationMapper", driverInformationMapper);
+        org.springframework.test.util.ReflectionTestUtils.setField(appealRecordService, "userClient", userClient);
+    }
 
     @Test
     void rejectedWorkflowPersistsTrimmedRejectionReason() {
         AppealRecord existing = appeal(1L, "Under_Review");
-        when(appealRecordMapper.selectById(1L)).thenReturn(existing);
-        when(appealRecordMapper.updateById(any(AppealRecord.class))).thenReturn(1);
+        when(appealRecordMapper.selectOne(any())).thenReturn(existing);
+        when(appealRecordMapper.update(org.mockito.ArgumentMatchers.isNull(), any())).thenReturn(1);
 
         AppealRecord updated = appealRecordService.updateProcessStatus(
                 1L, AppealProcessState.REJECTED, "  证据不足  ");
 
         assertEquals("Rejected", updated.getProcessStatus());
         assertEquals("证据不足", updated.getRejectionReason());
-        verify(appealRecordMapper).updateById(updated);
+        verify(appealRecordMapper).update(org.mockito.ArgumentMatchers.isNull(), any());
     }
 
     @Test
     void nonRejectedWorkflowKeepsExistingRejectionReason() {
         AppealRecord existing = appeal(2L, "Under_Review");
         existing.setRejectionReason("历史原因");
-        when(appealRecordMapper.selectById(2L)).thenReturn(existing);
-        when(appealRecordMapper.updateById(any(AppealRecord.class))).thenReturn(1);
+        when(appealRecordMapper.selectOne(any())).thenReturn(existing);
+        when(appealRecordMapper.update(org.mockito.ArgumentMatchers.isNull(), any())).thenReturn(1);
 
         AppealRecord updated = appealRecordService.updateProcessStatus(
                 2L, AppealProcessState.APPROVED, "不应写入");
@@ -73,8 +82,8 @@ class AppealRecordServiceTest {
     void blankReasonOnRejectKeepsExistingRejectionReason() {
         AppealRecord existing = appeal(3L, "Under_Review");
         existing.setRejectionReason("历史原因");
-        when(appealRecordMapper.selectById(3L)).thenReturn(existing);
-        when(appealRecordMapper.updateById(any(AppealRecord.class))).thenReturn(1);
+        when(appealRecordMapper.selectOne(any())).thenReturn(existing);
+        when(appealRecordMapper.update(org.mockito.ArgumentMatchers.isNull(), any())).thenReturn(1);
 
         AppealRecord updated = appealRecordService.updateProcessStatus(
                 3L, AppealProcessState.REJECTED, "   ");
@@ -86,8 +95,16 @@ class AppealRecordServiceTest {
     @Test
     void workflowNotificationWaitsForCommit() {
         AppealRecord existing = appeal(4L, "Under_Review");
-        existing.setCreatedBy("alice");
-        when(appealRecordMapper.selectById(4L)).thenReturn(existing);
+        existing.setCreatedBy("admin"); existing.setDriverId(10L);
+        com.tutict.finalassignmentcloud.entity.DriverInformation driver = new com.tutict.finalassignmentcloud.entity.DriverInformation();
+        driver.setAuthUserId(20L);
+        org.mockito.Mockito.lenient().when(driverInformationMapper.selectById(10L)).thenReturn(driver);
+        com.tutict.finalassignmentcloud.entity.SysUser owner = new com.tutict.finalassignmentcloud.entity.SysUser();
+        owner.setUserId(20L); owner.setUsername("alice");
+        org.mockito.Mockito.lenient().when(userClient.getById(20L)).thenReturn(
+                com.tutict.finalassignmentcloud.dto.internal.InternalUserProfile.fromEntity(owner));
+        when(appealRecordMapper.selectOne(any())).thenReturn(existing);
+        when(appealRecordMapper.update(org.mockito.ArgumentMatchers.isNull(), any())).thenReturn(1);
         new TransactionTemplate(new TestTransactionManager()).execute(status -> {
             appealRecordService.updateProcessStatus(4L, AppealProcessState.APPROVED, null);
             verifyNoInteractions(businessEventPublisher);
@@ -101,8 +118,16 @@ class AppealRecordServiceTest {
     @Test
     void rollbackDoesNotPublishWorkflowNotification() {
         AppealRecord existing = appeal(5L, "Under_Review");
-        existing.setCreatedBy("alice");
-        when(appealRecordMapper.selectById(5L)).thenReturn(existing);
+        existing.setCreatedBy("admin"); existing.setDriverId(10L);
+        com.tutict.finalassignmentcloud.entity.DriverInformation driver = new com.tutict.finalassignmentcloud.entity.DriverInformation();
+        driver.setAuthUserId(20L);
+        org.mockito.Mockito.lenient().when(driverInformationMapper.selectById(10L)).thenReturn(driver);
+        com.tutict.finalassignmentcloud.entity.SysUser owner = new com.tutict.finalassignmentcloud.entity.SysUser();
+        owner.setUserId(20L); owner.setUsername("alice");
+        org.mockito.Mockito.lenient().when(userClient.getById(20L)).thenReturn(
+                com.tutict.finalassignmentcloud.dto.internal.InternalUserProfile.fromEntity(owner));
+        when(appealRecordMapper.selectOne(any())).thenReturn(existing);
+        when(appealRecordMapper.update(org.mockito.ArgumentMatchers.isNull(), any())).thenReturn(1);
         new TransactionTemplate(new TestTransactionManager()).execute(status -> {
             appealRecordService.updateProcessStatus(5L, AppealProcessState.APPROVED, null);
             status.setRollbackOnly();

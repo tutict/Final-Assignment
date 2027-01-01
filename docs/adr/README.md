@@ -10,3 +10,4 @@
 | ADR-006 | [Go持久账号身份](ADR-006-go-account-identity.md) | Accepted | 2026-12-31 | Signed account identity, scope and personal event isolation |
 | ADR-007 | [独立历史数据治理](ADR-007-independent-data-governance.md) | Accepted for preparation | 2027-01-01 | Specified remote target, provenance classification and recoverable data governance |
 | ADR-008 | [Quarkus业务用例与双前端协议边界](ADR-008-quarkus-business-frontend-boundaries.md) | Accepted | 2027-01-01 | Quarkus business commands and Flutter/React alignment |
+| ADR-009 | [Cloud业务权威与双前端协议边界](ADR-009-cloud-business-frontend-boundaries.md) | Accepted | 2027-01-01 | Cloud service ownership, commands and Flutter/React alignment |

@@ -10,9 +10,7 @@ import org.springframework.context.annotation.FullyQualifiedAnnotationBeanNameGe
 @EnableFeignClients
 @EnableDiscoveryClient
 @MapperScan({
-        "com.tutict.finalassignmentcloud.system.mapper",
-        "com.tutict.finalassignmentcloud.mapper.appeal",
-        "com.tutict.finalassignmentcloud.mapper.offense"
+        "com.tutict.finalassignmentcloud.system.mapper"
 })
 @MapperScan(
         basePackages = "com.tutict.finalassignmentcloud.mapper.system",

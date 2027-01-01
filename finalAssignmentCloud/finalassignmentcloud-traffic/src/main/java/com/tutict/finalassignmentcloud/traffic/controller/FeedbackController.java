@@ -43,7 +43,7 @@ public class FeedbackController {
         if (saved.created()) {
             return ResponseEntity.status(HttpStatus.CREATED).body(saved.body());
         }
-        return ResponseEntity.ok(saved.body());
+        return ResponseEntity.status(HttpStatus.ALREADY_REPORTED).body(saved.body());
     }
 
     @PutMapping("/{feedbackId}")

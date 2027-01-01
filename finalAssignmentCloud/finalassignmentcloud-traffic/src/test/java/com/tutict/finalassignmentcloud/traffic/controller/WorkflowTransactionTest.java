@@ -78,12 +78,12 @@ class WorkflowTransactionTest {
             OffenseRecord offense = new OffenseRecord();
             offense.setProcessStatus(OffenseProcessState.UNPROCESSED.getCode());
             PaymentRecord payment = new PaymentRecord();
-            payment.setPaymentStatus(PaymentState.UNPAID.getCode());
+            payment.setPaymentStatus("Pending");
             AppealRecord appeal = new AppealRecord();
             appeal.setProcessStatus(AppealProcessState.UNPROCESSED.getCode());
-            when(offenses.findById(1L)).thenReturn(offense);
-            when(payments.findById(1L)).thenReturn(payment);
-            when(appeals.getAppealById(1L)).thenReturn(appeal);
+            when(offenses.findCurrentById(1L)).thenReturn(offense);
+            when(payments.findWorkflowCurrent(1L)).thenReturn(payment);
+            when(appeals.findCurrentById(1L)).thenReturn(appeal);
             when(machine.processOffenseState(anyLong(), any(), any())).thenReturn(OffenseProcessState.PROCESSING);
             when(machine.processPaymentState(anyLong(), any(), any())).thenReturn(PaymentState.PAID);
             when(machine.processAppealState(anyLong(), any(), any())).thenReturn(AppealProcessState.UNDER_REVIEW);
@@ -95,12 +95,12 @@ class WorkflowTransactionTest {
             doAnswer(call -> { tx.ledger = "PROCESSING"; return null; }).when(ledger)
                     .reserve(anyString(), anyString(), anyString(), anyLong(), anyString(), nullable(String.class));
             doAnswer(call -> { tx.ledger = "FAILED"; return null; }).when(ledger).markFailed(anyString(), anyString());
-            WorkflowController target = new WorkflowController(machine, offenses, payments, appeals, ledger,
+            WorkflowCommandService target = new WorkflowCommandService(machine, offenses, payments, appeals, ledger,
                     mock(TrafficReliabilityMetrics.class));
             ProxyFactory proxy = new ProxyFactory(target);
             proxy.setProxyTargetClass(true);
             proxy.addAdvice(new TransactionInterceptor(tx, new AnnotationTransactionAttributeSource()));
-            controller = (WorkflowController) proxy.getProxy();
+            controller = new WorkflowController((WorkflowCommandService) proxy.getProxy());
         }
 
         void update() {

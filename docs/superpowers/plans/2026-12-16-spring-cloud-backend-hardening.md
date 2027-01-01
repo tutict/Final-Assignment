@@ -1,5 +1,36 @@
 # Spring Cloud Backend Hardening Implementation Plan
 
+## Current publication stage — 2027-01-01 commit, push and CI
+
+The latest user instruction explicitly authorizes committing the completed Cloud/Flutter/React delivery, normally pushing main, and correcting necessary CI failures until the new commit's full CI matrix passes. This supersedes earlier no-commit/no-push limits for this publication stage. Deployment, original business database changes, force-push, unrelated Go changes and private QA artifacts remain outside scope.
+
+Mode remains Lightweight: one owner, bounded publication and CI configuration work. The high-risk product changes retain their completed independent four-axis review and final-byte verification; unchanged product checks are reused. The publication contract is to verify the accepted source manifest, stage only delivery paths and necessary CI fixes, preserve unrelated work, confirm the remote SHA, and observe all eight CI jobs passing for that exact SHA. Major/Blocker findings or repeated unsuccessful fixes require reassessment; queued or historical runs cannot satisfy completion.
+
+The Cloud CI seed must apply `database/migrations/20270101_cloud_appeal_reason.sql` to both isolated CI databases after the baseline schema, matching the locally verified 500-character rejection-reason contract. This changes CI setup only; deployment still requires the database owner's migration.
+
+Publication status and GitHub run evidence are recorded in the existing local checkpoint and ignored `artifacts/cloud-alignment-20270101/` evidence. The completed implementation stage below remains historical evidence.
+
+## Completed implementation stage — 2027-01-01 architecture and dual frontend alignment
+
+This section owns the current user-authorized stage; older completed stages below are historical. Mode: Lightweight, high product risk, one implementation owner with independent read-only auth and traffic reviews. Native Goal: none. Preserve pre-existing Go changes, private artifacts and the existing plan history. Local implementation and isolated verification are authorized; no new commit/push/deployment or original business database mutation is inferred.
+
+Target: gateway keeps the public routes; user owns account writes; traffic owns driver, appeal, payment and workflow commands; system owns settings/history/backup. Commands read authoritative SQL state. Shared mechanisms own idempotency/CAS and after-commit scheduling. Flutter and React retain their current frameworks and public contracts (ADR-001/002/003). This instruction opens Cloud alignment previously deferred by ADR-003 section 7 (`doc-outdated`); duplicate system appeal authority and split traffic ledger/write are `code-drifted`.
+
+Contracts: raw historical login passwords, new passwords 8–100 code points and UTF-8 <=72 bytes; narrow profile/driver writes preserve account links and points; real appeal totals and owner scope; uniform workflow transitions and <=500-character optional rejection reason; paid net amount = successful gross minus refunds; only owner receives after-commit events. Distributed outbox, mixed-writer historical data governance, live AI quality and production capacity remain separate stages.
+
+- [x] C0: falsifying baseline and service/route/caller inventory; record structural option comparison in ADR-009.
+- [x] C1: account/password/driver command boundaries and frontend contract regression.
+- [x] C2: appeal SQL pagination, create/update ownership, ledger transaction and workflow authority; remove unused competing system implementation where proven safe.
+- [x] C3: payment settlement/feedback immutable idempotency and related event boundaries.
+- [x] C4: final full Cloud reactor tests/build, structure checks, affected Flutter/React checks and actual gateway/frontend runtime verification with synthetic data.
+- [x] C5: independent four-axis final review, evidence report and honest Stop.
+
+Each reproducible behavior change gets an observed failing check before its fix. Final checks run on final bytes; required unavailable checks stay unmet. Major/Blocker findings, repeated failed corrections, scope drift or context pressure trigger reassessment. Review axes: Spec, Standards, Implementation Quality, Verification & Evidence. All must pass for Completed.
+
+Observed final evidence: full reactor375 passed; later changed traffic83 and gateway21 passed with packaging, unchanged other-module results reused (379 unique tests total, zero fail/error/skip). Flutter157/full analyze/no issues/release build and React125/full tests/typecheck/Web build passed. Actual gateway55 appeals50+5, owner55/other0,500Chinese rejection reason, ISO calendar dates, net100−30=70 then refund40→60/40. Actual HTTP rollback500→409/ledger0; actual WS owner1/other0. Final browser reload retained both sessions; React saved rejection reason readonly and second page5/total55; Flutter open appeals53 and fine60/40. Product source frozen; independent final evidence review closed C5. Records: artifacts/cloud-alignment-20270101/ and the public report below. Original Go changes and older plan history preserved.
+
+Final closure: cloud_delivery_review independently passed Spec, Standards, Implementation Quality and Verification & Evidence after reading final source and attributed browser evidence. The final homepage profile-failure case is included in Flutter157. Stop reason: Completed for the authorized local architecture/frontend stage. Required gaps: none. Deployment migration, durable distributed delivery, historical mixed writers, live AI/capacity and actual payment-channel integration remain explicitly separate. Best next action: review the public report/ADR009 and local diff; no monitor or publication action is pending.
+
 Date: 2026-12-16. **Mode:** Lightweight (one owner, single Java/Spring Cloud repo, high product risk → deep risk-matched verification). Mode record is in `artifacts/spring-cloud-hardening-2026-12-16/progress.md`.
 
 **Goal:** fix S01–S08 in `finalAssignmentCloud` with direct RED→GREEN evidence, keeping API contracts, dependency versions and unrelated working-tree changes untouched.
@@ -167,6 +198,8 @@ Cleanupcomplete:tasktest4containers/2volumes/networkremoved,remaining0/0; actual
 
 The latest user explicitly approved "commit the new configuration, then handle remote exposure". This authorizes committing the verified rotation-stage source/config/docs, normal publication to the existing hardening branch and necessary remote security-state checks/settings for this repository. Earlier no-push/source-uncommitted statements are historical snapshots. Preserve unrelated Go changes and ignored credentials. Do not merge main, deploy, rewrite shared history or overwrite unknown remote work under this bounded delivery.
 
-- [ ] Task 25: verify final rotation source against its retained checks, stage only the26-file configuration/launcher/docs scope with no private credential, and create the local configuration commit.
-- [ ] Task 26: verify remote repository/branch identity and ancestry, publish both prepared local commits by normal fast-forward to the existing branch, and read back the exact remote head and current credential-file contents without printing values.
-- [ ] Task 27: enable available repository secret-scanning controls, inspect current GitGuardian incident access/state and distinguish removal from the current branch, revoked local credential and historical occurrences. If authenticated incident access or history/support cleanup is unavailable, retain the precise remaining gap instead of claiming global closure.
+- [x] Task 25: configuration commit `e76f06be02dc6e9ec1d34d63b0cf2bc083afbdf4`,26files/146insertions/25deletions, no private credential/unrelated Go content. Verified697Cloud source/configuration files against final296-test copy, monolith config against19-case copy,12helper boundaries and2runner checks. Index/product clean after commit.
+- [x] Task 26: verified repository identity/admin access and fetched remote `bb02905`; it was an ancestor of localHEAD. Normal push published `06c02db1` and `e76f06be` to existing `codex/spring-boot-backend-hardening`; exact readback `e76f06be02dc6e9ec1d34d63b0cf2bc083afbdf4`,ahead2/behind0. Six key published files matched local text with0actual generated credentials; remote tree had0.secrets paths. No forced push/main merge/deployment.
+- [x] Task 27: GitHub Secret Scanning/PushProtectionenabled/readback. Generic/validityflagsremaineddisabledafterAPI200,noclaim enabled. UserauthenticatedGitGuardian; exactoriginalincident43528946locatedattwoMockito testinputs(ServiceHardeningTest162,ControllerHardeningTest78),8focusedtestsPASS,classifiedIgnored/testcredentialwithActivityevidence. This corrects earlierDockerfixtureattribution; independentlyverifiedlocalMySQLrotationisseparate. Newincident43576176fromthreee76f06beshellrequired-variableerrormessageswasverifiednon-secret,classifiedIgnored/falsepositivewithActivityevidence. Otherworkspacealertsuntouched,noforcehistoryrewrite/globalcleanclaim.
+
+Remote delivery andauthenticatedclassificationevidence recordedinmanagedCodexSecuritytargetcollection (`hardening/remote-credential-remediation-delivery.md`, `hardening/gitguardian-original-incident-validation.md`,8-testlog). Thisstatusupdatefollowspublishedconfigcommitandisnotitselfpublished. Authorizedscopedtaskcomplete; unrelatedhistoricalalertsandrepositoriesareseparatefuturework. Existinghistorypreservedbecauseoriginalreportedvaluesweretestfixtures; noclaimofphysicalhistoricalpurge.

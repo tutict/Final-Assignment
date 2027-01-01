@@ -66,8 +66,14 @@ public class DriverInformationService {
     @WsAction(service = "DriverInformationService", action = "checkAndInsertIdempotency")
     public void checkAndInsertIdempotency(String idempotencyKey, DriverInformation driverInformation, String action) {
         HistoryReserve.reserve(sysRequestHistoryMapper, idempotencyKey, "DRIVER_" + action.toUpperCase(),
-                LedgerFingerprint.fingerprint(action + "|" + driverInformation.getName() + "|" + driverInformation.getIdCardNumber()
-                        + "|" + driverInformation.getContactNumber() + "|" + driverInformation.getDriverLicenseNumber()));
+                com.tutict.finalassignmentcloud.reliability.CommandFingerprint.of(action, driverInformation.getDriverId(),
+                        driverInformation.getAuthUserId(), driverInformation.getName(), driverInformation.getIdCardNumber(),
+                        driverInformation.getContactNumber(), driverInformation.getEmail(), driverInformation.getAddress(),
+                        driverInformation.getDriverLicenseNumber(), driverInformation.getLicenseType(),
+                        driverInformation.getBirthdate(), driverInformation.getFirstLicenseDate(),
+                        driverInformation.getIssueDate(), driverInformation.getExpiryDate(),
+                        driverInformation.getCurrentPoints(), driverInformation.getTotalDeductedPoints(),
+                        driverInformation.getGender(), driverInformation.getIssuingAuthority(), driverInformation.getStatus(), driverInformation.getRemarks()));
     }
 
     @Transactional
@@ -83,23 +89,63 @@ public class DriverInformationService {
     @Transactional
     @CacheEvict(cacheNames = CACHE_NAME, allEntries = true)
     @WsAction(service = "DriverInformationService", action = "updateDriver")
-    public DriverInformation updateDriver(DriverInformation driverInformation) {
-        validateDriverId(driverInformation);
-        DriverInformation existing = driverInformationMapper.selectById(driverInformation.getDriverId());
-        if (existing == null) {
-            throw new IllegalStateException("Driver not found: " + driverInformation.getDriverId());
-        }
+    @jakarta.annotation.security.RolesAllowed({"SUPER_ADMIN", "ADMIN", "TRAFFIC_POLICE"})
+    public DriverInformation updateDriver(DriverInformation patch) {
+        return updateDriverCommand(patch, false, null, null);
+    }
 
-        if (driverInformation.getAuthUserId() == null) {
-            driverInformation.setAuthUserId(existing.getAuthUserId());
-        }
-        driverInformation.setUpdatedAt(LocalDateTime.now());
-        driverInformationMapper.updateById(driverInformation);
+    @Transactional
+    @CacheEvict(cacheNames = CACHE_NAME, allEntries = true)
+    public DriverInformation updateDriverCommand(DriverInformation patch, boolean own, Long ownerId, String key) {
+        validateDriverId(patch);
+        DriverInformation current = driverInformationMapper.selectOne(
+                new QueryWrapper<DriverInformation>().eq("driver_id", patch.getDriverId()).last("FOR UPDATE"));
+        if (current == null) throw new IllegalStateException("Driver not found");
+        if (own && !Objects.equals(ownerId, current.getAuthUserId()))
+            throw new org.springframework.security.access.AccessDeniedException("Forbidden");
+        DriverInformation effective = own ? ownPatch(patch) : patch;
+        effective.setDriverId(current.getDriverId());
+        if (key != null && !key.isBlank()) checkAndInsertIdempotency(key, effective, "update");
+        var update = new com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<DriverInformation>()
+                .eq("driver_id", current.getDriverId());
+        mergeDriver(current, effective, update);
+        current.setUpdatedAt(LocalDateTime.now());
+        update.set("updated_at", current.getUpdatedAt());
+        if (driverInformationMapper.update(null, update) != 1) throw new IllegalStateException("Driver no longer exists");
+        syncLinkedUserProfile(current, effective);
+        syncToIndexAfterCommit(current);
+        if (key != null && !key.isBlank()) markHistorySuccess(key, current.getDriverId());
+        return current;
+    }
 
-        DriverInformation updated = driverInformationMapper.selectById(driverInformation.getDriverId());
-        syncLinkedUserProfile(updated);
-        syncToIndexAfterCommit(updated);
-        return updated;
+    private DriverInformation ownPatch(DriverInformation patch) {
+        DriverInformation allowed = new DriverInformation();
+        allowed.setName(patch.getName()); allowed.setContactNumber(patch.getContactNumber());
+        allowed.setEmail(patch.getEmail()); allowed.setAddress(patch.getAddress()); allowed.setRemarks(patch.getRemarks());
+        return allowed;
+    }
+
+    private void mergeDriver(DriverInformation current, DriverInformation patch,
+                            com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<DriverInformation> update) {
+        if (patch.getName() != null) { current.setName(patch.getName()); update.set("name", patch.getName()); }
+        if (patch.getIdCardNumber() != null) { current.setIdCardNumber(patch.getIdCardNumber()); update.set("id_card_number", patch.getIdCardNumber()); }
+        if (patch.getGender() != null) { current.setGender(patch.getGender()); update.set("gender", patch.getGender()); }
+        if (patch.getBirthdate() != null) { current.setBirthdate(patch.getBirthdate()); update.set("birthdate", patch.getBirthdate()); }
+        if (patch.getContactNumber() != null) { current.setContactNumber(patch.getContactNumber()); update.set("contact_number", patch.getContactNumber()); }
+        if (patch.getEmail() != null) { current.setEmail(patch.getEmail()); update.set("email", patch.getEmail()); }
+        if (patch.getAddress() != null) { current.setAddress(patch.getAddress()); update.set("address", patch.getAddress()); }
+        if (patch.getDriverLicenseNumber() != null) { current.setDriverLicenseNumber(patch.getDriverLicenseNumber()); update.set("driver_license_number", patch.getDriverLicenseNumber()); }
+        if (patch.getLicenseType() != null) { current.setLicenseType(patch.getLicenseType()); update.set("license_type", patch.getLicenseType()); }
+        if (patch.getFirstLicenseDate() != null) { current.setFirstLicenseDate(patch.getFirstLicenseDate()); update.set("first_license_date", patch.getFirstLicenseDate()); }
+        if (patch.getIssueDate() != null) { current.setIssueDate(patch.getIssueDate()); update.set("issue_date", patch.getIssueDate()); }
+        if (patch.getExpiryDate() != null) { current.setExpiryDate(patch.getExpiryDate()); update.set("expiry_date", patch.getExpiryDate()); }
+        if (patch.getIssuingAuthority() != null) { current.setIssuingAuthority(patch.getIssuingAuthority()); update.set("issuing_authority", patch.getIssuingAuthority()); }
+        if (patch.getCurrentPoints() != null) { current.setCurrentPoints(patch.getCurrentPoints()); update.set("current_points", patch.getCurrentPoints()); }
+        if (patch.getTotalDeductedPoints() != null) { current.setTotalDeductedPoints(patch.getTotalDeductedPoints()); update.set("total_deducted_points", patch.getTotalDeductedPoints()); }
+        if (patch.getStatus() != null) { current.setStatus(patch.getStatus()); update.set("status", patch.getStatus()); }
+        if (patch.getRemarks() != null) { current.setRemarks(patch.getRemarks()); update.set("remarks", patch.getRemarks()); }
+        if (patch.getAuthUserId() != null && !Objects.equals(patch.getAuthUserId(), current.getAuthUserId()))
+            throw new IllegalArgumentException("Account association cannot be changed by profile editing");
     }
 
     @Transactional
@@ -111,7 +157,7 @@ public class DriverInformationService {
         if (rows == 0) {
             throw new IllegalStateException("Driver not found: " + driverId);
         }
-        AfterCommit.execute(new TransactionSynchronization() {
+        AfterCommit.executeBestEffort(new TransactionSynchronization() {
             @Override
             public void afterCommit() {
                 driverInformationSearchRepository.deleteById(driverId);
@@ -139,23 +185,8 @@ public class DriverInformationService {
             return null;
         }
 
-        DriverInformation byAuthUser = findByAuthUserId(user.getUserId());
-        if (byAuthUser != null) {
-            return byAuthUser;
-        }
-
-        DriverInformation byIdCard = findFirstByColumn("id_card_number", user.getIdCardNumber());
-        if (byIdCard != null) {
-            return linkLegacyDriver(byIdCard, user);
-        }
-
-        DriverInformation byContactNumber = findFirstByColumn("contact_number", user.getContactNumber());
-        if (byContactNumber != null) {
-            return linkLegacyDriver(byContactNumber, user);
-        }
-
-        DriverInformation byEmail = findFirstByColumn("email", user.getEmail());
-        return byEmail != null ? linkLegacyDriver(byEmail, user) : null;
+        // Self-reported contact details cannot establish ownership of historical records.
+        return findByAuthUserId(user.getUserId());
     }
 
     @Transactional
@@ -184,7 +215,8 @@ public class DriverInformationService {
         try {
             driverInformationMapper.insert(driver);
         } catch (DuplicateKeyException ex) {
-            DriverInformation concurrent = findByAuthUserId(user.getUserId());
+            DriverInformation concurrent = driverInformationMapper.selectOne(new QueryWrapper<DriverInformation>()
+                    .eq("auth_user_id", user.getUserId()).last("FOR UPDATE"));
             if (concurrent != null) {
                 return concurrent;
             }
@@ -271,7 +303,7 @@ public class DriverInformationService {
     public void markHistorySuccess(String idempotencyKey, Long driverId) {
         Long businessId = driverId;
         if (!HistoryReserve.markSuccess(sysRequestHistoryMapper, idempotencyKey, businessId)) {
-            log.log(Level.WARNING, "Idempotency key {0} is not pending, success marking skipped", idempotencyKey);
+            throw new IllegalStateException("Driver ledger success marker lost");
         }
     }
 
@@ -307,7 +339,7 @@ public class DriverInformationService {
     }
 
     private void syncToIndexAfterCommit(DriverInformation driverInformation) {
-        AfterCommit.execute(new TransactionSynchronization() {
+        AfterCommit.executeBestEffort(new TransactionSynchronization() {
             @Override
             public void afterCommit() {
                 DriverInformationDocument doc = DriverInformationDocument.fromEntity(driverInformation);
@@ -320,43 +352,6 @@ public class DriverInformationService {
 
     
 
-    private SysUser safeGetUser(Long userId) {
-        if (userId == null) {
-            return null;
-        }
-        try {
-            InternalUserProfile profile = userClient.getById(userId);
-            return profile == null ? null : profile.toEntity();
-        } catch (FeignException.NotFound ex) {
-            return null;
-        } catch (FeignException ex) {
-            log.log(Level.WARNING, "Failed to fetch user by id=" + userId, ex);
-            return null;
-        }
-    }
-
-    private void safeUpdateUser(SysUser user) {
-        if (user == null || user.getUserId() == null) {
-            return;
-        }
-        try {
-            userClient.update(user.getUserId(), InternalUserProfile.fromEntity(user));
-        } catch (FeignException ex) {
-            log.log(Level.WARNING, "Failed to update user id=" + user.getUserId(), ex);
-        }
-    }
-
-    private DriverInformation findFirstByColumn(String column, String value) {
-        if (!StringUtils.hasText(value)) {
-            return null;
-        }
-        QueryWrapper<DriverInformation> wrapper = new QueryWrapper<>();
-        wrapper.eq(column, value.trim())
-                .isNull("deleted_at")
-                .last("LIMIT 1");
-        return driverInformationMapper.selectOne(wrapper);
-    }
-
     private DriverInformation findByAuthUserId(Long authUserId) {
         if (authUserId == null || authUserId <= 0) {
             return null;
@@ -368,49 +363,18 @@ public class DriverInformationService {
         return driverInformationMapper.selectOne(wrapper);
     }
 
-    private DriverInformation linkLegacyDriver(DriverInformation driver, SysUser user) {
-        if (driver == null || user == null || user.getUserId() == null) {
-            return driver;
-        }
-        Long linkedUserId = driver.getAuthUserId();
-        if (linkedUserId == null) {
-            driver.setAuthUserId(user.getUserId());
-            driver.setUpdatedAt(LocalDateTime.now());
-            driverInformationMapper.updateById(driver);
-            syncToIndexAfterCommit(driver);
-            return driverInformationMapper.selectById(driver.getDriverId());
-        }
-        return Objects.equals(linkedUserId, user.getUserId()) ? driver : null;
-    }
-
-    private void syncLinkedUserProfile(DriverInformation driver) {
-        if (driver == null || driver.getAuthUserId() == null) {
-            return;
-        }
-        SysUser sysUser = safeGetUser(driver.getAuthUserId());
-        if (sysUser == null) {
-            return;
-        }
-        boolean changed = false;
-        if (StringUtils.hasText(driver.getName())) {
-            sysUser.setRealName(driver.getName().trim());
-            changed = true;
-        }
-        if (StringUtils.hasText(driver.getIdCardNumber())) {
-            sysUser.setIdCardNumber(driver.getIdCardNumber().trim());
-            changed = true;
-        }
-        if (StringUtils.hasText(driver.getContactNumber())) {
-            sysUser.setContactNumber(driver.getContactNumber().trim());
-            changed = true;
-        }
-        if (StringUtils.hasText(driver.getEmail())) {
-            sysUser.setEmail(driver.getEmail().trim());
-            changed = true;
-        }
-        if (changed) {
-            sysUser.setUpdatedAt(LocalDateTime.now());
-            safeUpdateUser(sysUser);
+    private void syncLinkedUserProfile(DriverInformation driver, DriverInformation patch) {
+        if (driver.getAuthUserId() == null) return;
+        SysUser userPatch = new SysUser(); userPatch.setUserId(driver.getAuthUserId());
+        userPatch.setRealName(patch.getName()); userPatch.setIdCardNumber(patch.getIdCardNumber());
+        userPatch.setContactNumber(patch.getContactNumber()); userPatch.setEmail(patch.getEmail());
+        if (userPatch.getRealName() == null && userPatch.getIdCardNumber() == null
+                && userPatch.getContactNumber() == null && userPatch.getEmail() == null) return;
+        try {
+            userClient.update(driver.getAuthUserId(), InternalUserProfile.fromEntity(userPatch));
+        } catch (FeignException ex) {
+            throw new com.tutict.finalassignmentcloud.exception.DependencyUnavailableException(
+                    "Linked user profile update failed", ex);
         }
     }
 

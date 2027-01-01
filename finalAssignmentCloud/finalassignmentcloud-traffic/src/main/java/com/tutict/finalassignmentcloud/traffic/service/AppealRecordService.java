@@ -47,6 +47,12 @@ public class AppealRecordService {
     private final AppealRecordSearchRepository appealRecordSearchRepository;
     private final BusinessEventPublisher businessEventPublisher;
 
+    @Autowired private com.tutict.finalassignmentcloud.traffic.mapper.OffenseRecordMapper offenseRecordMapper;
+    @Autowired private com.tutict.finalassignmentcloud.traffic.mapper.DriverInformationMapper driverInformationMapper;
+    @Autowired(required = false) private org.springframework.cache.CacheManager cacheManager;
+    @Autowired private com.tutict.finalassignmentcloud.traffic.client.UserClient userClient;
+    @Autowired private com.tutict.finalassignmentcloud.traffic.repository.OffenseInformationSearchRepository offenseIndex;
+
     @Autowired
     public AppealRecordService(AppealRecordMapper appealRecordMapper,
                                SysRequestHistoryMapper sysRequestHistoryMapper,
@@ -64,30 +70,146 @@ public class AppealRecordService {
     public void checkAndInsertIdempotency(String idempotencyKey, AppealRecord appealRecord, String action) {
         Objects.requireNonNull(appealRecord, "Appeal record cannot be null");
         HistoryReserve.reserve(sysRequestHistoryMapper, idempotencyKey, "APPEAL_" + action.toUpperCase(),
-                LedgerFingerprint.fingerprint(appealRecord.getOffenseId() + "|" + appealRecord.getDriverId() + "|"
-                        + appealRecord.getAppealReason() + "|" + appealRecord.getAcceptanceStatus()));
+                com.tutict.finalassignmentcloud.reliability.CommandFingerprint.of(action, appealRecord.getAppealId(),
+                        appealRecord.getOffenseId(), appealRecord.getDriverId(), appealRecord.getAppellantName(),
+                        appealRecord.getAppellantIdCard(), appealRecord.getAppellantContact(), appealRecord.getAppellantEmail(),
+                        appealRecord.getAppellantAddress(), appealRecord.getAppealType(), appealRecord.getAppealReason(),
+                        appealRecord.getEvidenceDescription(), appealRecord.getEvidenceUrls(), appealRecord.getRemarks(),
+                        "create".equalsIgnoreCase(action) ? appealRecord.getAppealNumber() : null,
+                        "create".equalsIgnoreCase(action) ? appealRecord.getAppealTime() : null));
     }
 
     @Transactional
     @CacheEvict(cacheNames = CACHE, allEntries = true)
     public AppealRecord createAppeal(AppealRecord appealRecord) {
-        validateAppeal(appealRecord);
-        appealRecordMapper.insert(appealRecord);
-        syncIndexAfterCommit(appealRecord);
+        return createAppeal(appealRecord, null);
+    }
 
+    @Transactional
+    @CacheEvict(cacheNames = CACHE, allEntries = true)
+    public AppealRecord createAppeal(AppealRecord appealRecord, String key) {
+        validateAppeal(appealRecord);
+        var offense = bindOffenseOwner(appealRecord);
+        appealRecord.setAppealId(null);
+        appealRecord.setAcceptanceStatus("Pending"); appealRecord.setProcessStatus("Unprocessed");
+        appealRecord.setAcceptanceHandler(null); appealRecord.setAcceptanceTime(null);
+        appealRecord.setRejectionReason(null); appealRecord.setProcessHandler(null);
+        appealRecord.setProcessTime(null); appealRecord.setProcessResult(null);
+        appealRecord.setDeletedAt(null); appealRecord.setCreatedAt(LocalDateTime.now());
+        appealRecord.setUpdatedAt(LocalDateTime.now());
+        if (hasKey(key)) checkAndInsertIdempotency(key, appealRecord, "create");
+        if ("Cancelled".equals(offense.getProcessStatus()) || "Appeal_Approved".equals(offense.getProcessStatus()))
+            throw new com.tutict.finalassignmentcloud.reliability.IdempotencyConflictException("Offense is closed for appeals");
+        if (appealRecord.getAppealNumber() == null || appealRecord.getAppealNumber().isBlank())
+            appealRecord.setAppealNumber("AP" + java.util.UUID.randomUUID().toString().replace("-", ""));
+        if (appealRecord.getAppealTime() == null) appealRecord.setAppealTime(LocalDateTime.now());
+        appealRecordMapper.insert(appealRecord);
+        if (hasKey(key)) markHistorySuccess(key, appealRecord.getAppealId());
+        syncLinkedOffenseStatus(appealRecord);
+        syncIndexAfterCommit(appealRecord);
         return appealRecord;
     }
 
     @Transactional
     @CacheEvict(cacheNames = CACHE, allEntries = true)
-    public AppealRecord updateAppeal(AppealRecord appealRecord) {
-        validateAppealId(appealRecord);
-        int rows = appealRecordMapper.updateById(appealRecord);
-        if (rows == 0) {
-            throw new IllegalStateException("Appeal not found: " + appealRecord.getAppealId());
+    public AppealRecord updateAppeal(AppealRecord patch) {
+        return updateAppeal(patch, null);
+    }
+
+    @Transactional
+    @CacheEvict(cacheNames = CACHE, allEntries = true)
+    public AppealRecord updateAppeal(AppealRecord patch, String key) {
+        validateAppealId(patch.getAppealId());
+        AppealRecord current = findCurrentById(patch.getAppealId());
+        if (current == null) throw new IllegalStateException("Appeal not found");
+        if (patch.getOffenseId() != null && !Objects.equals(patch.getOffenseId(), current.getOffenseId())
+                || patch.getDriverId() != null && !Objects.equals(patch.getDriverId(), current.getDriverId()))
+            throw new IllegalArgumentException("Appeal association cannot be changed");
+        if (patch.getProcessStatus() != null && !Objects.equals(patch.getProcessStatus(), current.getProcessStatus()))
+            throw new com.tutict.finalassignmentcloud.reliability.IdempotencyConflictException("Use workflow to change appeal state");
+        if (hasKey(key)) checkAndInsertIdempotency(key, patch, "update");
+        var update = new com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<AppealRecord>()
+                .eq("appeal_id", current.getAppealId());
+        if (patch.getAppellantName() != null) { current.setAppellantName(patch.getAppellantName()); update.set("appellant_name", patch.getAppellantName()); }
+        if (patch.getAppellantIdCard() != null) { current.setAppellantIdCard(patch.getAppellantIdCard()); update.set("appellant_id_card", patch.getAppellantIdCard()); }
+        if (patch.getAppellantContact() != null) { current.setAppellantContact(patch.getAppellantContact()); update.set("appellant_contact", patch.getAppellantContact()); }
+        if (patch.getAppellantEmail() != null) { current.setAppellantEmail(patch.getAppellantEmail()); update.set("appellant_email", patch.getAppellantEmail()); }
+        if (patch.getAppellantAddress() != null) { current.setAppellantAddress(patch.getAppellantAddress()); update.set("appellant_address", patch.getAppellantAddress()); }
+        if (patch.getAppealType() != null) { current.setAppealType(patch.getAppealType()); update.set("appeal_type", patch.getAppealType()); }
+        if (patch.getAppealReason() != null) { current.setAppealReason(patch.getAppealReason()); update.set("appeal_reason", patch.getAppealReason()); }
+        if (patch.getEvidenceDescription() != null) { current.setEvidenceDescription(patch.getEvidenceDescription()); update.set("evidence_description", patch.getEvidenceDescription()); }
+        if (patch.getEvidenceUrls() != null) { current.setEvidenceUrls(patch.getEvidenceUrls()); update.set("evidence_urls", patch.getEvidenceUrls()); }
+        if (patch.getRemarks() != null) { current.setRemarks(patch.getRemarks()); update.set("remarks", patch.getRemarks()); }
+        current.setUpdatedAt(LocalDateTime.now()); update.set("updated_at", current.getUpdatedAt());
+        if (appealRecordMapper.update(null, update) != 1) throw new IllegalStateException("Appeal no longer exists");
+        if (hasKey(key)) markHistorySuccess(key, current.getAppealId());
+        syncIndexAfterCommit(current);
+        return current;
+    }
+
+    public AppealRecord findCurrentById(Long id) {
+        return appealRecordMapper.selectOne(new QueryWrapper<AppealRecord>().eq("appeal_id", id).last("FOR UPDATE"));
+    }
+
+    private com.tutict.finalassignmentcloud.entity.OffenseRecord bindOffenseOwner(AppealRecord record) {
+        var offense = offenseRecordMapper.selectOne(new QueryWrapper<com.tutict.finalassignmentcloud.entity.OffenseRecord>()
+                .eq("offense_id", record.getOffenseId()).last("FOR UPDATE"));
+        if (offense == null || offense.getDriverId() == null) throw new IllegalArgumentException("Offense has no driver");
+        if (record.getDriverId() != null && !Objects.equals(record.getDriverId(), offense.getDriverId()))
+            throw new org.springframework.security.access.AccessDeniedException("Offense does not belong to driver");
+        record.setDriverId(offense.getDriverId());
+        return offense;
+    }
+
+    private boolean hasKey(String key) { return key != null && !key.isBlank(); }
+
+    public Page<AppealRecord> pageAppeals(int page, int size, Long offenseId, Long driverId, String status) {
+        return pageAppeals(page, size, offenseId, driverId, status, null);
+    }
+    public Page<AppealRecord> pageAppeals(int page, int size, Long offenseId, Long driverId, String status, String search) {
+        validatePagination(page, size);
+        if (size > 1000) throw new IllegalArgumentException("Page size exceeds 1000");
+        QueryWrapper<AppealRecord> query = new QueryWrapper<>();
+        if (offenseId != null) query.eq("offense_id", offenseId);
+        if (driverId != null) query.eq("driver_id", driverId);
+        if (status != null && !status.isBlank()) query.eq("process_status", status);
+        if (search != null && !search.isBlank()) query.and(q -> q.like("appeal_number", search.trim())
+                .or().like("appellant_name", search.trim()).or().like("appeal_reason", search.trim()));
+        query.orderByDesc("appeal_id");
+        return appealRecordMapper.selectPage(new Page<>(page, size), query);
+    }
+
+    private void syncLinkedOffenseStatus(AppealRecord appeal) {
+        if (appeal.getOffenseId() == null) return;
+        var offense = offenseRecordMapper.selectOne(new QueryWrapper<com.tutict.finalassignmentcloud.entity.OffenseRecord>()
+                .eq("offense_id", appeal.getOffenseId()).last("FOR UPDATE"));
+        if (offense == null) throw new IllegalStateException("Linked offense no longer exists");
+        String next = switch (appeal.getProcessStatus()) {
+            case "Approved" -> "Appeal_Approved";
+            case "Rejected" -> "Appeal_Rejected";
+            case "Withdrawn" -> "Processed";
+            default -> "Appealing";
+        };
+        String current = offense.getProcessStatus();
+        if (Objects.equals(current, next)) return;
+        if ("Cancelled".equals(current) || "Appeal_Approved".equals(current)
+                || (!"Appealing".equals(next) && !"Appealing".equals(current))) {
+            throw new com.tutict.finalassignmentcloud.reliability.IdempotencyConflictException("Linked offense state conflicts");
         }
-        syncIndexAfterCommit(appealRecord);
-        return appealRecord;
+        var update = new com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<com.tutict.finalassignmentcloud.entity.OffenseRecord>()
+                .eq("offense_id", appeal.getOffenseId()).set("process_status", next).set("updated_at", LocalDateTime.now());
+        if (current == null) update.isNull("process_status"); else update.eq("process_status", current);
+        if (offenseRecordMapper.update(null, update) != 1)
+            throw new com.tutict.finalassignmentcloud.reliability.IdempotencyConflictException("Linked offense changed");
+        offense.setProcessStatus(next); offense.setUpdatedAt(LocalDateTime.now());
+        AfterCommit.executeBestEffort(new TransactionSynchronization() {
+            @Override public void afterCommit() {
+                offenseIndex.save(com.tutict.finalassignmentcloud.entity.elastic.OffenseRecordDocument.fromEntity(offense));
+                if (cacheManager != null) {
+                    var cache = cacheManager.getCache("offenseRecordCache"); if (cache != null) cache.clear();
+                }
+            }
+        });
     }
 
     /**
@@ -97,9 +219,11 @@ public class AppealRecordService {
         return updateProcessStatus(appealId, newState, null);
     }
 
+    @Transactional
+    @CacheEvict(cacheNames = CACHE, allEntries = true)
     public AppealRecord updateProcessStatus(Long appealId, AppealProcessState newState, String rejectionReason) {
         validateAppealId(appealId);
-        AppealRecord existing = appealRecordMapper.selectById(appealId);
+        AppealRecord existing = findCurrentById(appealId);
         if (existing == null) {
             throw new IllegalStateException("Appeal not found: " + appealId);
         }
@@ -109,7 +233,15 @@ public class AppealRecordService {
         if (newState == AppealProcessState.REJECTED && StringUtils.hasText(rejectionReason)) {
             existing.setRejectionReason(rejectionReason.trim());
         }
-        appealRecordMapper.updateById(existing);
+        if (rejectionReason != null && rejectionReason.codePointCount(0, rejectionReason.length()) > 500)
+            throw new IllegalArgumentException("Rejection reason exceeds 500 characters");
+        var update = new com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<AppealRecord>()
+                .eq("appeal_id", appealId).set("process_status", existing.getProcessStatus())
+                .set("updated_at", existing.getUpdatedAt()).set("rejection_reason", existing.getRejectionReason());
+        if (previousStatus == null) update.isNull("process_status"); else update.eq("process_status", previousStatus);
+        if (appealRecordMapper.update(null, update) != 1)
+            throw new com.tutict.finalassignmentcloud.reliability.IdempotencyConflictException("Appeal changed concurrently");
+        syncLinkedOffenseStatus(existing);
         syncIndexAfterCommit(existing);
         if (!Objects.equals(previousStatus, existing.getProcessStatus())) {
             publishAppealStatusChanged(existing);
@@ -118,7 +250,7 @@ public class AppealRecordService {
     }
 
     private void publishAppealStatusChanged(AppealRecord record) {
-        AfterCommit.execute(new TransactionSynchronization() {
+        AfterCommit.executeBestEffort(new TransactionSynchronization() {
             @Override
             public void afterCommit() {
                 sendAppealStatusChanged(record);
@@ -127,7 +259,19 @@ public class AppealRecordService {
     }
 
     private void sendAppealStatusChanged(AppealRecord record) {
-        String target = record.getCreatedBy();
+        String target = null;
+        if (record.getDriverId() != null) {
+            var driver = driverInformationMapper.selectById(record.getDriverId());
+            if (driver != null && driver.getAuthUserId() != null) {
+                try {
+                    var owner = userClient.getById(driver.getAuthUserId());
+                    target = owner == null ? null : owner.getUsername();
+                } catch (feign.FeignException ex) {
+                    log.log(Level.WARNING, "Appeal owner notification lookup failed", ex);
+                    return;
+                }
+            }
+        }
         if (!StringUtils.hasText(target)) {
             // 没有归属用户时广播会把申诉状态泄露给所有在线会话。
             log.warning(() -> String.format(
@@ -152,7 +296,7 @@ public class AppealRecordService {
         if (rows == 0) {
             throw new IllegalStateException("Appeal not found: " + appealId);
         }
-        AfterCommit.execute(new TransactionSynchronization() {
+        AfterCommit.executeBestEffort(new TransactionSynchronization() {
             @Override
             public void afterCommit() {
                 appealRecordSearchRepository.deleteById(appealId);
@@ -163,42 +307,17 @@ public class AppealRecordService {
     @Cacheable(cacheNames = CACHE, key = "#appealId", unless = "#result == null")
     public AppealRecord getAppealById(Long appealId) {
         validateAppealId(appealId);
-        return appealRecordSearchRepository.findById(appealId)
-                .map(AppealRecordDocument::toEntity)
-                .orElseGet(() -> {
-                    AppealRecord entity = appealRecordMapper.selectById(appealId);
-                    if (entity != null) {
-                        appealRecordSearchRepository.save(AppealRecordDocument.fromEntity(entity));
-                    }
-                    return entity;
-                });
+        return appealRecordMapper.selectById(appealId);
     }
 
-    @Cacheable(cacheNames = CACHE, key = "'offense:' + #offenseId", unless = "#result.isEmpty()")
+    @Cacheable(cacheNames = CACHE, key = "'offense:' + #offenseId + ':' + #page + ':' + #size", unless = "#result.isEmpty()")
     public List<AppealRecord> findByOffenseId(Long offenseId, int page, int size) {
-        validatePagination(page, size);
-        List<AppealRecord> index = mapHits(appealRecordSearchRepository.findByOffenseId(offenseId, pageable(page, size)));
-        if (!index.isEmpty()) {
-            return index;
-        }
-        QueryWrapper<AppealRecord> wrapper = new QueryWrapper<>();
-        wrapper.eq("offense_id", offenseId)
-                .orderByDesc("appeal_time");
-        return fetchFromDatabase(wrapper, page, size);
+        return pageAppeals(page, size, offenseId, null, null).getRecords();
     }
 
     @Cacheable(cacheNames = CACHE, key = "'driver:' + #driverId + ':' + #page + ':' + #size", unless = "#result == null || #result.isEmpty()")
     public List<AppealRecord> findByDriverId(Long driverId, int page, int size) {
-        validateDriverId(driverId);
-        validatePagination(page, size);
-        List<AppealRecord> index = mapHits(appealRecordSearchRepository.findByDriverId(driverId, pageable(page, size)));
-        if (!index.isEmpty()) {
-            return index;
-        }
-        QueryWrapper<AppealRecord> wrapper = new QueryWrapper<>();
-        wrapper.eq("driver_id", driverId)
-                .orderByDesc("appeal_time");
-        return fetchFromDatabase(wrapper, page, size);
+        return pageAppeals(page, size, null, driverId, null).getRecords();
     }
 
     @Cacheable(cacheNames = CACHE, key = "'appealNumberPrefix:' + #appealNumber + ':' + #page + ':' + #size", unless = "#result == null || #result.isEmpty()")
@@ -367,7 +486,7 @@ public class AppealRecordService {
     public void markHistorySuccess(String idempotencyKey, Long appealId) {
         Long businessId = appealId;
         if (!HistoryReserve.markSuccess(sysRequestHistoryMapper, idempotencyKey, businessId)) {
-            log.log(Level.WARNING, "Idempotency key {0} is not pending, success marking skipped", idempotencyKey);
+            throw new IllegalStateException("Appeal ledger success marker lost");
         }
     }
 
@@ -379,7 +498,7 @@ public class AppealRecordService {
     }
 
     private void syncIndexAfterCommit(AppealRecord appealRecord) {
-        AfterCommit.execute(new TransactionSynchronization() {
+        AfterCommit.executeBestEffort(new TransactionSynchronization() {
             @Override
             public void afterCommit() {
                 AppealRecordDocument doc = AppealRecordDocument.fromEntity(appealRecord);
@@ -444,20 +563,20 @@ public class AppealRecordService {
         if (appealRecord.getOffenseId() == null) {
             throw new IllegalArgumentException("Offense ID is required");
         }
-        if (appealRecord.getAppealNumber() == null || appealRecord.getAppealNumber().isBlank()) {
-            appealRecord.setAppealNumber("AP" + java.util.UUID.randomUUID().toString().replace("-", ""));
-        }
         if (appealRecord.getAppealType() == null || appealRecord.getAppealType().isBlank()) {
             appealRecord.setAppealType("Other");
         }
+        appealRecord.setAppealType(switch (appealRecord.getAppealType()) {
+            case "其他" -> "Other"; case "信息错误" -> "Information_Error"; case "设备错误" -> "Equipment_Error";
+            case "判断错误" -> "Judgment_Error"; case "不可抗力" -> "Force_Majeure"; default -> appealRecord.getAppealType();
+        });
+        if (!java.util.Set.of("Other","Information_Error","Equipment_Error","Judgment_Error","Force_Majeure")
+                .contains(appealRecord.getAppealType())) throw new IllegalArgumentException("Invalid appeal type");
         if (appealRecord.getAcceptanceStatus() == null || appealRecord.getAcceptanceStatus().isBlank()) {
             appealRecord.setAcceptanceStatus("Pending");
         }
         if (appealRecord.getProcessStatus() == null || appealRecord.getProcessStatus().isBlank()) {
             appealRecord.setProcessStatus("Unprocessed");
-        }
-        if (appealRecord.getAppealTime() == null) {
-            appealRecord.setAppealTime(java.time.LocalDateTime.now());
         }
         if (appealRecord.getEvidenceUrls() != null && appealRecord.getEvidenceUrls().isBlank()) {
             appealRecord.setEvidenceUrls(null);

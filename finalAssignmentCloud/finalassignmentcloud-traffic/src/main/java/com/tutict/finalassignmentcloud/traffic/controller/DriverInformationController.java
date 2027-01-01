@@ -123,10 +123,8 @@ public class DriverInformationController {
         if (value.isBlank()) {
             return ResponseEntity.badRequest().build();
         }
-        DriverInformation existing = driverInformationService.getDriverById(driverId);
-        if (existing == null) {
-            return ResponseEntity.notFound().build();
-        }
+        DriverInformation existing = new DriverInformation();
+        existing.setDriverId(driverId);
         switch (field) {
             case "name" -> existing.setName(value);
             case "contactNumber" -> existing.setContactNumber(value);
@@ -137,13 +135,10 @@ public class DriverInformationController {
         }
         boolean useKey = hasKey(idempotencyKey);
         try {
-            if (useKey) {
-                driverInformationService.checkAndInsertIdempotency(idempotencyKey, existing, "update");
-            }
-            DriverInformation updated = driverInformationService.updateDriver(existing);
-            if (useKey && updated != null && updated.getDriverId() != null) {
-                driverInformationService.markHistorySuccess(idempotencyKey, updated.getDriverId());
-            }
+            boolean own = driverAccessService.isRegularUser(authentication, ELEVATED_ROLES);
+            if (own && "idCardNumber".equals(field)) return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
+            Long ownerId = own ? userProfileService.getCurrentUserProfile(authentication).getAuthUserId() : null;
+            driverInformationService.updateDriverCommand(existing, own, ownerId, idempotencyKey);
             return ResponseEntity.noContent().build();
         } catch (RuntimeException ex) {
             if (useKey && !IdempotencyOutcome.isControl(ex)) {
@@ -189,13 +184,9 @@ public class DriverInformationController {
                 return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
             }
             request.setDriverId(driverId);
-            if (useKey) {
-                driverInformationService.checkAndInsertIdempotency(idempotencyKey, request, "update");
-            }
-            DriverInformation updated = driverInformationService.updateDriver(request);
-            if (useKey && updated.getDriverId() != null) {
-                driverInformationService.markHistorySuccess(idempotencyKey, updated.getDriverId());
-            }
+            boolean own = driverAccessService.isRegularUser(authentication, ELEVATED_ROLES);
+            Long ownerId = own ? userProfileService.getCurrentUserProfile(authentication).getAuthUserId() : null;
+            DriverInformation updated = driverInformationService.updateDriverCommand(request, own, ownerId, idempotencyKey);
             return ResponseEntity.ok(enrich(updated));
         } catch (Exception ex) {
             if (useKey && !IdempotencyOutcome.isControl(ex)) {
@@ -294,7 +285,7 @@ public class DriverInformationController {
     }
 
     @PostMapping("/internal/linked")
-    @RolesAllowed({"SUPER_ADMIN", "ADMIN", "TRAFFIC_POLICE", "USER", "INTERNAL"})
+    @RolesAllowed({"INTERNAL"})
     @Operation(summary = "Find or create linked driver profile")
     public ResponseEntity<DriverInformation> findOrCreateLinkedDriver(@RequestBody SysUser user,
                                                                       Authentication authentication) {

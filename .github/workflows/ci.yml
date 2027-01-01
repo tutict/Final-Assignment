@@ -103,6 +103,8 @@ jobs:
           mysql -h 127.0.0.1 -uroot -proot -e "CREATE DATABASE IF NOT EXISTS traffic_test CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
           mysql -h 127.0.0.1 -uroot -proot traffic < database/traffic.sql
           mysql -h 127.0.0.1 -uroot -proot traffic_test < database/traffic.sql
+          mysql -h 127.0.0.1 -uroot -proot traffic < database/migrations/20270101_cloud_appeal_reason.sql
+          mysql -h 127.0.0.1 -uroot -proot traffic_test < database/migrations/20270101_cloud_appeal_reason.sql
       - name: Compile all modules
         working-directory: finalAssignmentCloud
         run: mvn -B -ntp compile
