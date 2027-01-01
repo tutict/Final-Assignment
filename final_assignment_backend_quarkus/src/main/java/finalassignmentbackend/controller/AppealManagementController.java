@@ -56,6 +56,11 @@ public class AppealManagementController {
     @RunOnVirtualThread
     public Response createAppeal(AppealRecord request,
                                  @HeaderParam("Idempotency-Key") String idempotencyKey) {
+        try {
+            appealManagementService.prepareCreate(request,securityContext.getUserPrincipal().getName(),
+                    driverAccessGuard.currentDriverId(securityContext),driverAccessGuard.isElevated(securityContext));
+        } catch(jakarta.ws.rs.WebApplicationException ex) {return ex.getResponse();}
+        catch(IllegalArgumentException ex) {return Response.status(400).entity(Map.of("error",ex.getMessage())).build();}
         return ledgerHttp.write(idempotencyKey, new finalassignmentbackend.reliability.LedgerScope("AppealManagementController_CREATE", "POST", "AppealManagementController.createAppeal"), request, () -> {
             try {
 
@@ -120,6 +125,15 @@ public class AppealManagementController {
             LOG.log(Level.WARNING, "Delete appeal failed", ex);
             return Response.status(resolveStatus(ex)).build();
         }
+    }
+
+    @GET
+    @Path("/page")
+    @RolesAllowed({"SUPER_ADMIN", "ADMIN", "APPEAL_REVIEWER"})
+    @RunOnVirtualThread
+    public Response pageAppeals(@QueryParam("page") Integer page,@QueryParam("size") Integer size,@QueryParam("search") String search) {
+        var result=appealManagementService.pageAppeals(page==null?1:page,size==null?50:size,search);
+        return Response.ok(Map.of("content",result.getRecords(),"total",result.getTotal(),"page",result.getCurrent(),"size",result.getSize())).build();
     }
 
     @GET

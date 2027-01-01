@@ -41,6 +41,7 @@ public class ConsultationFeedbackService {
             """;
 
     private final AgroalDataSource dataSource;
+    @Inject finalassignmentbackend.reliability.LedgerExecutor ledger;
 
     @Inject
     public ConsultationFeedbackService(AgroalDataSource dataSource) {
@@ -88,6 +89,33 @@ public class ConsultationFeedbackService {
 
     public SavedFeedback create(String username, boolean staff, Map<String, Object> body, String idempotencyKey)
             throws SQLException {
+        String content=requiredContent(firstText(body,"content","feedback"));
+        String type=firstText(body,"feedbackType","type");if(type.isBlank())type="咨询";
+        String contact=firstText(body,"contact");
+        String status=normalizeStatus(firstText(body,"status"),staff,"Pending");
+        Map<String,Object> command=Map.of("username",username,"content",content,"feedbackType",type,"contact",contact,"status",status);
+        String key=blankToNull(idempotencyKey);
+        if(key!=null && key.codePointCount(0,key.length())>MAX_KEY)throw new FeedbackRequestException(400,"INVALID_ARGUMENT","幂等键过长");
+        String managedKey=null;
+        if(key!=null) {
+            try {managedKey=java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(("FEEDBACK:"+key).getBytes(java.nio.charset.StandardCharsets.UTF_8)));}
+            catch(java.security.NoSuchAlgorithmException ex){throw new IllegalStateException(ex);}
+        }
+        try {
+            return ledger.execute(managedKey,new finalassignmentbackend.reliability.LedgerScope("FEEDBACK_CREATE","POST","/api/feedback"),command,
+                    ()->{try{return createInTransaction(username,staff,command,key);}catch(SQLException ex){throw new IllegalStateException("Feedback persistence failed",ex);}},
+                    saved->((Number)saved.body().get("feedbackId")));
+        } catch(finalassignmentbackend.reliability.IdempotencyReplayException replay) {
+            Map<String,Object> existing=findByKey(key);
+            if(existing==null || !username.equals(existing.get("username")))throw new FeedbackRequestException(409,"IDEMPOTENCY_CONFLICT","Original feedback is unavailable");
+            return new SavedFeedback(existing,false);
+        } catch(finalassignmentbackend.reliability.IdempotencyConflictException | finalassignmentbackend.reliability.IdempotencyInProgressException conflict) {
+            throw new FeedbackRequestException(409,"IDEMPOTENCY_CONFLICT","幂等键已被使用");
+        }
+    }
+
+    private SavedFeedback createInTransaction(String username, boolean staff, Map<String, Object> body, String idempotencyKey)
+            throws SQLException {
         String key = blankToNull(idempotencyKey);
         if (key != null && key.codePointCount(0, key.length()) > MAX_KEY) {
             throw new FeedbackRequestException(400, "INVALID_ARGUMENT", "幂等键过长");
@@ -95,7 +123,7 @@ public class ConsultationFeedbackService {
         if (key != null) {
             Map<String, Object> existing = findByKey(key);
             if (existing != null) {
-                return new SavedFeedback(replay(existing, username), false);
+                return new SavedFeedback(replay(existing, username,body,staff), false);
             }
         }
         String content = requiredContent(firstText(body, "content", "feedback"));
@@ -128,7 +156,7 @@ public class ConsultationFeedbackService {
             if (key != null && isDuplicate(ex)) {
                 Map<String, Object> existing = findByKey(key);
                 if (existing != null) {
-                    return new SavedFeedback(replay(existing, username), false);
+                    return new SavedFeedback(replay(existing, username,body,staff), false);
                 }
                 // 并发窗口内唯一键被占用但回查不到行：仍按幂等冲突处理，避免 5xx。
                 throw new FeedbackRequestException(409, "IDEMPOTENCY_CONFLICT", "幂等键已被使用");
@@ -182,8 +210,13 @@ public class ConsultationFeedbackService {
         return current;
     }
 
-    private Map<String, Object> replay(Map<String, Object> existing, String username) {
-        if (!username.equals(String.valueOf(existing.get("username")))) {
+    private Map<String, Object> replay(Map<String, Object> existing, String username,Map<String,Object> body,boolean staff) {
+        String type=firstText(body,"feedbackType","type");if(type.isBlank())type="咨询";
+        if (!username.equals(String.valueOf(existing.get("username")))
+                || !requiredContent(firstText(body,"content","feedback")).equals(existing.get("content"))
+                || !type.equals(existing.get("feedbackType"))
+                || !firstText(body,"contact").equals(String.valueOf(existing.getOrDefault("contact","")))
+                || !normalizeStatus(firstText(body,"status"),staff,"Pending").equals(existing.get("status"))) {
             throw new FeedbackRequestException(409, "IDEMPOTENCY_CONFLICT", "幂等键已被使用");
         }
         return existing;

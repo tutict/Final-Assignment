@@ -22,9 +22,24 @@ class _FakeAppealManagementApi extends AppealManagementControllerApi {
       (index) => AppealRecordModel(appealId: page * 1000 + index),
     );
   }
+
+  @override
+  Future<List<AppealRecordModel>> listMyAppeals({int page = 1, int size = 20}) =>
+      listAllAppeals(page: page, size: size);
 }
 
 void main() {
+  test('本人申诉读取第二页，保留全部55条', () async {
+    final api = _FakeAppealManagementApi({1: 50, 2: 5});
+    final appeals = await api.listMyAppealsPaged(pageSize: 50);
+    expect(api.requestedPages, [1, 2]);
+    expect(appeals, hasLength(55));
+  });
+
+  test('本人申诉达到加载上限时显式报错', () async {
+    final api = _FakeAppealManagementApi({1: 50});
+    await expectLater(api.listMyAppealsPaged(pageSize: 50, maxPages: 1), throwsA(isA<Exception>()));
+  });
   test('listAllAppealsPaged 逐页拉取直到不足一页', () async {
     final api = _FakeAppealManagementApi({1: 100, 2: 45});
 

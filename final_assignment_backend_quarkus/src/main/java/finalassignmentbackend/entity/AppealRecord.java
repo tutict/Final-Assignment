@@ -34,6 +34,23 @@ public class AppealRecord implements Serializable {
     @TableField("offense_id")
     private Long offenseId;
 
+    @TableField("driver_id")
+    private Long driverId;
+
+    @TableField(exist=false) private String driverName;
+    @TableField(exist=false) private String driverLicenseNumber;
+    @TableField(exist=false) private String driverIdCardNumber;
+    @TableField(exist=false) private String licensePlate;
+    @TableField(exist=false) private String vehicleType;
+    @TableField(exist=false) private String offenseNumber;
+    @TableField(exist=false) private String offenseCode;
+    @TableField(exist=false) private String offenseType;
+    @TableField(exist=false) private String offenseLocation;
+    @TableField(exist=false) private LocalDateTime offenseTime;
+
+    public String getIdCard() {return appellantIdCard;}
+    public String getContact() {return appellantContact;}
+
     /**
      * 申诉编号
      */

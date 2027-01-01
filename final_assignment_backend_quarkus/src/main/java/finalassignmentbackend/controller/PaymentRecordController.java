@@ -1,7 +1,6 @@
 package finalassignmentbackend.controller;
 
 import finalassignmentbackend.entity.PaymentRecord;
-import finalassignmentbackend.service.payment.PaymentEventPublisher;
 import finalassignmentbackend.service.payment.PaymentRecordService;
 import io.smallrye.common.annotation.RunOnVirtualThread;
 import jakarta.annotation.security.RolesAllowed;
@@ -40,9 +39,6 @@ public class PaymentRecordController {
     PaymentRecordService paymentRecordService;
 
     @Inject
-    PaymentEventPublisher paymentEventPublisher;
-
-    @Inject
     DriverAccessGuard driverAccessGuard;
 
     @Inject
@@ -59,6 +55,7 @@ public class PaymentRecordController {
     }
 
     private Response createPaymentInternal(PaymentRecord request, String idempotencyKey) {
+        try {paymentRecordService.normalizeRequest(request,true);}catch(IllegalArgumentException ex){return Response.status(400).entity(java.util.Map.of("error",ex.getMessage())).build();}
         return ledgerHttp.write(idempotencyKey, new finalassignmentbackend.reliability.LedgerScope("PaymentRecordController_CREATE", "POST", "PaymentRecordController.createPaymentInternal"), request, () -> {
             if (!hasKey(idempotencyKey)) {
                 return Response.status(Response.Status.BAD_REQUEST)
@@ -67,11 +64,7 @@ public class PaymentRecordController {
             }
             try {
 
-                PaymentRecord saved = paymentRecordService.createPaymentRecord(request);
-
-                if (paymentEventPublisher != null) {
-                    paymentEventPublisher.sendCreate(idempotencyKey, saved);
-                }
+                PaymentRecord saved = paymentRecordService.createPaymentRecord(request,idempotencyKey);
                 return Response.status(Response.Status.CREATED).entity(saved).build();
             } catch (finalassignmentbackend.reliability.IdempotencyReplayException ex) {
                 return Response.status(208).build();
@@ -99,6 +92,7 @@ public class PaymentRecordController {
     public Response updatePayment(@PathParam("paymentId") Long paymentId,
                                   PaymentRecord request,
                                   @HeaderParam("Idempotency-Key") String idempotencyKey) {
+        try {paymentRecordService.normalizeRequest(request,false);}catch(IllegalArgumentException ex){return Response.status(400).entity(java.util.Map.of("error",ex.getMessage())).build();}
         return ledgerHttp.write(idempotencyKey, new finalassignmentbackend.reliability.LedgerScope("PaymentRecordController_UPDATE", "PUT", "PaymentRecordController.updatePayment" + "/" + paymentId), request, () -> {
             try {
                 request.setPaymentId(paymentId);

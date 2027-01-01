@@ -102,10 +102,8 @@ public class DriverInformationController {
             if (value.isBlank()) {
                 return Response.status(Response.Status.BAD_REQUEST).build();
             }
-            DriverInformation existing = driverInformationService.getDriverById(driverId);
-            if (existing == null) {
-                return Response.status(Response.Status.NOT_FOUND).build();
-            }
+            DriverInformation existing = new DriverInformation();
+            existing.setDriverId(driverId);
             switch (field) {
                 case "name" -> existing.setName(value);
                 case "contactNumber" -> existing.setContactNumber(value);
@@ -114,15 +112,9 @@ public class DriverInformationController {
                     return Response.status(Response.Status.BAD_REQUEST).build();
                 }
             }
-            try {
-
-                DriverInformation updated = driverInformationService.updateDriver(existing);
-
-                return Response.noContent().build();
-            } catch (RuntimeException ex) {
-
-                throw ex;
-            }
+            if(driverAccessGuard.isElevated(securityContext)) driverInformationService.updateDriver(existing);
+            else driverInformationService.updateOwnDriver(existing,securityContext.getUserPrincipal().getName());
+            return Response.noContent().build();
         });
     }
 
@@ -162,7 +154,9 @@ public class DriverInformationController {
                 }
                 request.setDriverId(driverId);
 
-                DriverInformation updated = driverInformationService.updateDriver(request);
+                DriverInformation updated = driverAccessGuard.isElevated(securityContext)
+                        ? driverInformationService.updateDriver(request)
+                        : driverInformationService.updateOwnDriver(request,securityContext.getUserPrincipal().getName());
 
                 return Response.ok(updated).build();
             } catch (Exception ex) {

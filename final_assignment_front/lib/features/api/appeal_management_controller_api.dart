@@ -85,6 +85,22 @@ class AppealManagementControllerApi with BaseApiClient {
     );
   }
 
+  Future<List<AppealRecordModel>> listMyAppealsPaged({
+    int pageSize = 100,
+    int maxPages = 10,
+  }) async {
+    if (pageSize < 1 || maxPages < 1) {
+      throw AppException.http(400, 'Invalid pagination limits');
+    }
+    final results = <AppealRecordModel>[];
+    for (var page = 1; page <= maxPages; page++) {
+      final batch = await listMyAppeals(page: page, size: pageSize);
+      results.addAll(batch);
+      if (batch.length < pageSize) return results;
+    }
+    throw AppException.http(400, '申诉数量超过加载上限，请缩小查询范围');
+  }
+
   Future<List<AppealRecordModel>> listAppeals({
     required int offenseId,
     int page = 1,

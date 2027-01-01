@@ -356,7 +356,7 @@ class _UserAppealPageState extends State<UserAppealPage> {
       }
 
       final List<AppealRecordModel> fetched =
-          await appealApi.listMyAppeals(page: 1, size: 50);
+          await appealApi.listMyAppealsPaged();
       final offenseIds =
           _offenseCache.map((o) => o['offenseId']).whereType<int>().toSet();
       if (offenseIds.isEmpty && fetched.isEmpty) {
@@ -369,8 +369,6 @@ class _UserAppealPageState extends State<UserAppealPage> {
       }
       final searchText = _searchController.text.trim().toLowerCase();
       final filtered = fetched.where((appeal) {
-        final matchesName = appeal.appellantName == null ||
-            appeal.appellantName == _currentDriverName;
         final matchesSearch = searchText.isEmpty
             ? true
             : (appeal.appealReason ?? '').toLowerCase().contains(searchText);
@@ -381,7 +379,7 @@ class _UserAppealPageState extends State<UserAppealPage> {
               !time.isBefore(_startTime!) &&
               !time.isAfter(_endTime!);
         }
-        return matchesName && matchesSearch && matchesRange;
+          return matchesSearch && matchesRange;
       }).toList();
 
       setState(() {

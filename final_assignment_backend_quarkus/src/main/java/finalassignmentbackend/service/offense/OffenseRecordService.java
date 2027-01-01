@@ -47,6 +47,24 @@ public class OffenseRecordService {
     @Inject
     OffenseRecordMapper offenseRecordMapper;
 
+    /** Appeal outcome is an explicit business command, shared by HTTP and AI appeal use cases. */
+    @Transactional
+    public void syncAppealOutcome(Long offenseId,String appealStatus) {
+        OffenseRecord current=offenseRecordMapper.selectOne(new QueryWrapper<OffenseRecord>().eq("offense_id",offenseId).last("FOR UPDATE"));
+        if(current==null)throw new jakarta.ws.rs.NotFoundException("Offense not found");
+        String next=switch(appealStatus==null?"":appealStatus) {
+            case "Approved" -> "Appeal_Approved";case "Rejected" -> "Appeal_Rejected";
+            case "Unprocessed","Under_Review" -> "Appealing";
+            case "Withdrawn" -> "Appealing".equals(current.getProcessStatus())?"Unprocessed":null;
+            default -> null;
+        };
+        if(next==null || next.equals(current.getProcessStatus()))return;
+        current.setProcessStatus(next);current.setUpdatedAt(LocalDateTime.now());
+        if(offenseRecordMapper.update(null,new UpdateWrapper<OffenseRecord>().eq("offense_id",offenseId).set("process_status",next).set("updated_at",current.getUpdatedAt()))!=1)
+            throw new BusinessException("CONFLICT","Offense changed during appeal processing");
+        syncToIndexAfterCommit(semanticIntentClassifier.classifyWorkflow(),current);
+    }
+
 @Inject
     OffenseKafkaProducer offenseKafkaProducer;
 

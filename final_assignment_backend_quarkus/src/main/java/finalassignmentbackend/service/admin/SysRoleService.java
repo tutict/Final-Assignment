@@ -19,6 +19,14 @@ public class SysRoleService {
     SysRoleMapper sysRoleMapper;
 
     @Transactional
+    public SysRole requireDefaultUserRole() {
+        sysRoleMapper.ensureDefaultUserRole();
+        SysRole role=sysRoleMapper.currentDefaultUserRole();
+        if(role==null)throw new IllegalStateException("Default USER role is unavailable");
+        return role;
+    }
+
+    @Transactional
 
     public SysRole createSysRole(SysRole role) {
         validateRole(role);

@@ -30,6 +30,7 @@ public class AgentRuntime {
     @Inject FineRecordService fineRecordService;
     @Inject AppealManagementService appealManagementService;
     @Inject InMemoryDraftStore draftStore;
+    @Inject finalassignmentbackend.reliability.LedgerExecutor ledger;
 
     public List<Map<String, Object>> execute(String message, AgentModels.Context context) {
         List<String> calls = route(message, context.role());
@@ -102,7 +103,7 @@ public class AgentRuntime {
             return AgentModels.Result.result(records.isEmpty() ? "没有查询到您的申诉记录。" : "共找到 " + records.size() + " 条申诉记录。", summarizeAppeals(records), AgentModels.navigate("查看我的申诉", "/userAppeal"));
         }
         if (!isAdmin(context.role())) return AgentModels.Result.error("当前角色无权使用工具 query_appeals");
-        List<AppealRecord> records = appealManagementService.findByDriverId(context.driverId() == null ? -1L : context.driverId(), 0, 10);
+        List<AppealRecord> records = appealManagementService.pageAppeals(1,10,null).getRecords();
         return AgentModels.Result.result(records.isEmpty() ? "没有查询到申诉记录。" : "共找到 " + records.size() + " 条申诉记录。", summarizeAppeals(records), AgentModels.navigate("打开申诉管理", "/appealManagement"));
     }
 
@@ -116,7 +117,11 @@ public class AgentRuntime {
         AppealRecord record = new AppealRecord();
         Object offenseId = args.get("offenseId");
         if (offenseId instanceof Number number) record.setOffenseId(number.longValue());
-        AppealRecord saved = appealManagementService.createAppeal(record);
+        appealManagementService.prepareCreate(record,context.username(),context.driverId(),isAdmin(context.role()));
+        Object rawKey=args.get("idempotencyKey");
+        if(!(rawKey instanceof String key) || key.isBlank())return AgentModels.Result.error("确认草稿缺少幂等标识");
+        AppealRecord saved = ledger.execute(key,new finalassignmentbackend.reliability.LedgerScope("AI_APPEAL_CREATE","POST","/api/appeals"),record,
+                ()->appealManagementService.createAppeal(record),AppealRecord::getAppealId);
         return AgentModels.Result.result("申诉已提交，ID " + saved.getAppealId() + "。", List.of(Map.of("appealId", saved.getAppealId())), AgentModels.navigate("查看我的申诉", "/userAppeal"));
     }
 
@@ -141,7 +146,9 @@ public class AgentRuntime {
         if (draft == null) return AgentModels.Result.error("没有待确认的办理草稿，或草稿已过期。");
         if (!context.userKey().equals(draft.userId())) return AgentModels.Result.error("不能确认其他用户的办理草稿。");
         AgentModels.Context confirmed = new AgentModels.Context(context.role(), context.sessionKey(), context.username(), context.userKey(), context.driverId(), true);
-        AgentModels.Result result = invoke(draft.toolName(), confirmed, draft.payload() == null ? Map.of() : draft.payload());
+        Map<String,Object> confirmedArgs=new LinkedHashMap<>(draft.payload()==null?Map.of():draft.payload());
+        confirmedArgs.put("idempotencyKey","AI_APPEAL:"+draft.draftId());
+        AgentModels.Result result = invoke(draft.toolName(), confirmed, confirmedArgs);
         if (result.ok()) draftStore.delete(draft.draftId());
         return result;
     }

@@ -27,6 +27,7 @@ public class WorkflowController {
     @Inject PaymentRecordService paymentRecordService;
     @Inject AppealManagementService appealManagementService;
     @Inject LedgerHttp ledgerHttp;
+    @Inject com.fasterxml.jackson.databind.ObjectMapper json;
 
     @POST
     @Path("/offenses/{offenseId}/events/{event}")
@@ -49,41 +50,27 @@ public class WorkflowController {
     public Response triggerPaymentEvent(@PathParam("paymentId") Long paymentId,@PathParam("event") PaymentEvent event,@HeaderParam("Idempotency-Key") String key) {
         if(key==null||key.isBlank())return missingKey();
         return ledgerHttp.write(key,new LedgerScope("PAYMENT_STATUS","POST","/api/workflow/payments/"+paymentId+"/events/"+event.name()),event,()->{
-            PaymentRecord original=paymentRecordService.findById(paymentId);
-            if(original==null)return Response.status(404).build();
-            PaymentState current=resolvePaymentState(original.getPaymentStatus());
-            if(current==null)return workflowConflict();
-            PaymentState next=stateMachineService.processPaymentState(paymentId,current,event);
-            if(next==current)return workflowConflict();
-            return Response.ok(paymentRecordService.updatePaymentStatusFrom(original,next.getCode())).build();
+            return Response.ok(paymentRecordService.processEvent(paymentId,event)).build();
         });
     }
 
     @POST
     @Path("/appeals/{appealId}/events/{event}")
+    @Consumes(MediaType.WILDCARD)
     @RunOnVirtualThread
-    public Response triggerAppealEvent(@PathParam("appealId") Long appealId,@PathParam("event") AppealProcessEvent event,@HeaderParam("Idempotency-Key") String key,WorkflowAppealEventRequest payload) {
+    public Response triggerAppealEvent(@PathParam("appealId") Long appealId,@PathParam("event") AppealProcessEvent event,@HeaderParam("Idempotency-Key") String key,String body) {
         if(key==null||key.isBlank())return missingKey();
+        WorkflowAppealEventRequest payload;
+        try {payload=body==null || body.isBlank()?null:json.readerFor(WorkflowAppealEventRequest.class)
+                .with(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS).readValue(body);}
+        catch(com.fasterxml.jackson.core.JsonProcessingException invalid) {return Response.status(400).entity(Map.of("errorCode","VALIDATION_ERROR","message","Invalid workflow JSON body")).build();}
         String reason=payload==null?null:payload.getReason();
         if(reason!=null&&reason.trim().length()>500)return Response.status(400).entity(Map.of("errorCode","VALIDATION_ERROR","message","驳回原因不能超过 500 字")).build();
         return ledgerHttp.write(key,new LedgerScope("APPEAL_STATUS","POST","/api/workflow/appeals/"+appealId+"/events/"+event.name()),payload,()->{
-            AppealRecord original=appealManagementService.getAppealById(appealId);
-            if(original==null)return Response.status(404).build();
-            AppealProcessState current=AppealProcessState.fromCode(original.getProcessStatus());
-            if(current==null)return workflowConflict();
-            AppealProcessState next=stateMachineService.processAppealState(appealId,current,event);
-            if(next==current)return workflowConflict();
-            return Response.ok(appealManagementService.updateProcessStatusFrom(original,next,reason)).build();
+            return Response.ok(appealManagementService.processEvent(appealId,event,reason)).build();
         });
     }
 
-    private static PaymentState resolvePaymentState(String code) {
-        PaymentState state=PaymentState.fromCode(code);
-        if(state!=null)return state;
-        if("Pending".equalsIgnoreCase(code))return PaymentState.UNPAID;
-        if("Success".equalsIgnoreCase(code))return PaymentState.PAID;
-        return null;
-    }
     private static Response missingKey() {
         return Response.status(400).entity(Map.of("errorCode","MISSING_HEADER","message","Missing required header: Idempotency-Key")).build();
     }

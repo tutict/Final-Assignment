@@ -306,7 +306,6 @@ public class NetWorkHandler extends AbstractVerticle {
 
     public void pushToUser(String username, Map<String, Object> payload) {
         if (username == null || username.isBlank()) {
-            broadcastBusinessEvent(payload);
             return;
         }
         Set<ServerWebSocket> sockets = webSocketsByUsername.get(username);
@@ -314,6 +313,10 @@ public class NetWorkHandler extends AbstractVerticle {
             return;
         }
         sockets.forEach(ws -> writeWsResponse(ws, payload));
+    }
+
+    public void onBusinessNotification(@jakarta.enterprise.event.Observes finalassignmentbackend.service.business.BusinessNotification event) {
+        pushToUser(event.username(),event.payload());
     }
 
     public void broadcastBusinessEvent(Map<String, Object> payload) {

@@ -28,6 +28,16 @@ public class SysUserService {
 
     public SysUser createSysUser(SysUser user) {
         validateUser(user);
+        user.setPassword(BCrypt.hashpw(finalassignmentbackend.security.PasswordRules.requireNew(user.getPassword()), BCrypt.gensalt()));
+        user.setSalt(null);
+        sysUserMapper.insert(user);
+        return user;
+    }
+
+    /** Registration has already encoded a validated raw credential. */
+    @Transactional
+    public SysUser createRegisteredUser(SysUser user) {
+        validateUser(user);
         sysUserMapper.insert(user);
         return user;
     }
@@ -35,12 +45,29 @@ public class SysUserService {
     @Transactional
 
     public SysUser updateSysUser(SysUser user) {
-        validateUserId(user);
-        int rows = sysUserMapper.updateById(user);
-        if (rows == 0) {
-            throw new IllegalStateException("User not found: " + user.getUserId());
+        if (user == null) throw new IllegalArgumentException("User patch is required");
+        if(user.getUsername()!=null && user.getUsername().isBlank())throw new IllegalArgumentException("Username must not be blank");
+        validateUserId(user.getUserId());
+        if (sysUserMapper.selectById(user.getUserId()) == null) throw new jakarta.ws.rs.NotFoundException("User not found");
+        var update = new com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<SysUser>().eq("user_id", user.getUserId());
+        update.set(user.getUsername()!=null,"username",user.getUsername())
+                .set(user.getRealName()!=null,"real_name",user.getRealName())
+                .set(user.getIdCardNumber()!=null,"id_card_number",user.getIdCardNumber())
+                .set(user.getGender()!=null,"gender",user.getGender())
+                .set(isUsableContactNumber(user.getContactNumber()),"contact_number",user.getContactNumber())
+                .set(user.getEmail()!=null,"email",user.getEmail())
+                .set(user.getDepartment()!=null,"department",user.getDepartment())
+                .set(user.getPosition()!=null,"position",user.getPosition())
+                .set(user.getEmployeeNumber()!=null,"employee_number",user.getEmployeeNumber())
+                .set(user.getStatus()!=null,"status",user.getStatus())
+                .set(user.getAccountExpiryDate()!=null,"account_expiry_date",user.getAccountExpiryDate())
+                .set(user.getRemarks()!=null,"remarks",user.getRemarks()).set("updated_at",LocalDateTime.now());
+        if (user.getPassword()!=null && !user.getPassword().isEmpty()) {
+            update.set("password",BCrypt.hashpw(finalassignmentbackend.security.PasswordRules.requireNew(user.getPassword()),BCrypt.gensalt()))
+                    .set("salt",null).set("password_update_time",LocalDateTime.now());
         }
-        return user;
+        sysUserMapper.update(null,update);
+        return sysUserMapper.selectById(user.getUserId());
     }
 
     @Transactional
@@ -64,24 +91,25 @@ public class SysUserService {
                 existing.setRemarks(patch.getRemarks());
             }
         }
-        existing.setUpdatedAt(LocalDateTime.now());
-        sysUserMapper.updateById(existing);
-        return existing;
+        var update = new com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<SysUser>().eq("user_id",existing.getUserId());
+        update.set(patch!=null && !isBlank(patch.getRealName()),"real_name",existing.getRealName())
+                .set(patch!=null && !isBlank(patch.getEmail()),"email",existing.getEmail())
+                .set(patch!=null && isUsableContactNumber(patch.getContactNumber()),"contact_number",existing.getContactNumber())
+                .set(patch!=null && !isBlank(patch.getGender()),"gender",existing.getGender())
+                .set(patch!=null && !isBlank(patch.getRemarks()),"remarks",existing.getRemarks())
+                .set("updated_at",LocalDateTime.now());
+        sysUserMapper.update(null,update);
+        return sysUserMapper.selectById(existing.getUserId());
     }
 
     @Transactional
 
     public void updateOwnPassword(String username, String rawPassword) {
-        String password = normalizePassword(rawPassword);
-        if (password.length() < 8) {
-            throw new IllegalArgumentException("密码至少 8 位");
-        }
+        String password = finalassignmentbackend.security.PasswordRules.requireNew(rawPassword);
         SysUser existing = requireByUsername(username);
-        existing.setPassword(BCrypt.hashpw(password, BCrypt.gensalt()));
-        existing.setSalt(null);
-        existing.setPasswordUpdateTime(LocalDateTime.now());
-        existing.setUpdatedAt(LocalDateTime.now());
-        sysUserMapper.updateById(existing);
+        sysUserMapper.update(null,new com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<SysUser>()
+                .eq("user_id",existing.getUserId()).set("password",BCrypt.hashpw(password,BCrypt.gensalt()))
+                .set("salt",null).set("password_update_time",LocalDateTime.now()).set("updated_at",LocalDateTime.now()));
     }
 
     private SysUser requireByUsername(String username) {
@@ -99,14 +127,6 @@ public class SysUserService {
 
     private boolean isUsableContactNumber(String value) {
         return !isBlank(value) && !value.contains("*");
-    }
-
-    private String normalizePassword(String rawPassword) {
-        String password = rawPassword == null ? "" : rawPassword.trim();
-        if (password.length() >= 2 && password.charAt(0) == '"' && password.charAt(password.length() - 1) == '"') {
-            password = password.substring(1, password.length() - 1);
-        }
-        return password;
     }
 
     @Transactional

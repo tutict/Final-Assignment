@@ -99,6 +99,7 @@ quarkus:
           policy: metrics-admin
 
   datasource:
+    db-kind: mysql
     jdbc:
       max-size: 20
       acquisition-timeout: 200ms

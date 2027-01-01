@@ -162,15 +162,16 @@ public class AuthWsService {
         newUser.setStatus("Active");
         newUser.setCreatedAt(LocalDateTime.now());
         newUser.setUpdatedAt(LocalDateTime.now());
-        sysUserService.createSysUser(newUser);
+        sysUserService.createRegisteredUser(newUser);
 
         SysUser savedUser = sysUserService.findByUsername(registerRequest.getUsername());
         if (savedUser == null) {
             throw new RuntimeException("User creation failed");
         }
 
-        SysRole role = resolveOrCreateRole("USER");
+        SysRole role = sysRoleService.requireDefaultUserRole();
         assignRole(savedUser, role);
+        driverInformationService.findOrCreateLinkedDriver(savedUser);
 
         logger.info(() -> String.format("User registered successfully: %s", registerRequest.getUsername()));
         return savedUser;
@@ -321,9 +322,7 @@ public class AuthWsService {
         if (registerRequest.getUsername() == null || registerRequest.getUsername().isBlank()) {
             throw new IllegalArgumentException("Username must not be blank");
         }
-        if (registerRequest.getPassword() == null || registerRequest.getPassword().isBlank()) {
-            throw new IllegalArgumentException("Password must not be blank");
-        }
+        finalassignmentbackend.security.PasswordRules.requireNew(registerRequest.getPassword());
     }
 
     private boolean authenticateUser(SysUser user, String password) {
@@ -343,23 +342,6 @@ public class AuthWsService {
 
     private void requireBlacklistAvailable() {
         if (!tokenBlacklistService.redisReachable()) throw new AuthFailure(new IllegalStateException("Token blacklist unavailable"));
-    }
-
-    private SysRole resolveOrCreateRole(String requestedRole) {
-        String roleCode = (requestedRole == null || requestedRole.isBlank()) ? "USER" : requestedRole;
-        SysRole role = sysRoleService.findByRoleCode(roleCode);
-        if (role != null) {
-            return role;
-        }
-        logger.info(() -> String.format("Role %s not found, creating automatically", roleCode));
-        SysRole newRole = new SysRole();
-        newRole.setRoleCode(roleCode);
-        newRole.setRoleName(roleCode);
-        newRole.setRoleDescription("AUTO_CREATED_BY_AUTH_WS");
-        newRole.setRoleType("Custom");
-        newRole.setStatus("Active");
-        newRole.setCreatedAt(LocalDateTime.now());
-        return sysRoleService.createSysRole(newRole);
     }
 
     private void assignRole(SysUser user, SysRole role) {

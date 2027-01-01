@@ -45,10 +45,12 @@ class WorkflowConcurrencyTest {
                 .header("Idempotency-Key","stale-edit-http").PUT(java.net.http.HttpRequest.BodyPublishers.ofString(loaded.body())).build(),java.net.http.HttpResponse.BodyHandlers.ofString());
         assertEquals(409,result.statusCode(),result.body());
     }
-    @Test void freshAdministrativeAppealStateEditRetainsItsExistingPermission()throws Exception {
+    // ADR-008 follows Spring's state policy; administrative edit permission does not bypass transitions.
+    @Test void freshAdministrativeAppealStateEditStillChecksTheStateMachine()throws Exception {
         try(Connection c=HardeningTestResource.connection();Statement s=c.createStatement()){s.execute("UPDATE appeal_record SET process_status='Approved' WHERE appeal_id=904");}
         AppealRecord fresh=appeals.getAppealById(904L);fresh.setProcessStatus("Under_Review");
-        assertDoesNotThrow(()->appeals.updateAppeal(fresh));
+        assertThrows(PaymentOptimisticLockException.class,()->appeals.updateAppeal(fresh));
+        assertEquals("Approved",appeals.getAppealById(904L).getProcessStatus());
     }
     @Inject PaymentRecordService payments;
     @Inject AppealManagementService appeals;
@@ -65,6 +67,8 @@ class WorkflowConcurrencyTest {
     @BeforeAll static void seed()throws Exception {
         try(Connection c=HardeningTestResource.connection();Statement s=c.createStatement()) {
             s.execute("SET FOREIGN_KEY_CHECKS=0");
+            s.execute("INSERT INTO offense_record(offense_id,offense_code,offense_number,offense_time,offense_location,vehicle_id,driver_id,process_status) VALUES(1,'TEST','WORKFLOW-OFFENSE',NOW(),'Test',1,1,'Unprocessed')");
+            s.execute("INSERT INTO fine_record(fine_id,offense_id,fine_number,fine_amount,total_amount,fine_date,issuing_authority,handler) VALUES(1,1,'WORKFLOW-FINE',100,100,CURRENT_DATE,'Test','Test')");
             s.execute("INSERT INTO payment_record(payment_id,fine_id,payment_number,payment_amount,payment_method,payment_time,payer_name,payment_status,version) VALUES(901,1,'VERSION-TEST',10,'Cash',NOW(),'Test','Pending',0),(902,1,'SNAPSHOT-TEST',10,'Cash',NOW(),'Test','Pending',0)");
             s.execute("INSERT INTO appeal_record(appeal_id,offense_id,appeal_number,appellant_name,appellant_id_card,appeal_reason,appeal_time,process_status) VALUES(903,1,'SNAPSHOT-APPEAL','Test','000000000000000001','Test',NOW(),'Under_Review'),(904,1,'EDIT-APPEAL','Test','000000000000000001','Test',NOW(),'Under_Review')");
             s.execute("SET FOREIGN_KEY_CHECKS=1");
@@ -77,11 +81,12 @@ class WorkflowConcurrencyTest {
             s.execute("INSERT INTO appeal_record(appeal_id,offense_id,appeal_number,appellant_name,appellant_id_card,appeal_reason,appeal_time,process_status) VALUES(906,1,'HTTP-REASON','Test','000000000000000001','Test',NOW(),'Under_Review')");
             s.execute("SET FOREIGN_KEY_CHECKS=1");
         }
-        assertEquals(200,event("/api/workflow/payments/905/events/WAIVE_FINE","http-waive",null));
-        assertEquals(208,event("/api/workflow/payments/905/events/WAIVE_FINE","http-waive",null));
+        // Legacy Quarkus 000002 allowed a Waived attempt. Spring now keeps waiver in fine settlement.
+        assertEquals(400,event("/api/workflow/payments/905/events/WAIVE_FINE","http-waive",null));
+        assertEquals(400,event("/api/workflow/payments/905/events/WAIVE_FINE","http-waive",null));
         assertEquals(200,event("/api/workflow/appeals/906/events/REJECT","http-reason",java.util.Map.of("reason","original reason")));
         assertEquals(409,event("/api/workflow/appeals/906/events/REJECT","http-reason",java.util.Map.of("reason","changed reason")));
-        try(Connection c=HardeningTestResource.connection();Statement s=c.createStatement();ResultSet r=s.executeQuery("SELECT p.payment_status,p.version,h.business_status FROM payment_record p JOIN sys_request_history h ON h.idempotency_key='http-waive' WHERE p.payment_id=905")){r.next();assertEquals("Waived",r.getString(1));assertEquals(1,r.getInt(2));assertEquals("SUCCESS",r.getString(3));}
+        try(Connection c=HardeningTestResource.connection();Statement s=c.createStatement();ResultSet r=s.executeQuery("SELECT p.payment_status,p.version,h.business_status FROM payment_record p JOIN sys_request_history h ON h.idempotency_key='http-waive' WHERE p.payment_id=905")){r.next();assertEquals("Pending",r.getString(1));assertEquals(0,r.getInt(2));assertEquals("FAILED",r.getString(3));}
     }
     private int event(String path,String key,Object payload)throws Exception {
         java.net.http.HttpRequest.Builder request=java.net.http.HttpRequest.newBuilder(java.net.URI.create("http://127.0.0.1:18091"+path)).header("Authorization","Bearer "+tokens.createToken("workflow-admin","ADMIN")).header("Idempotency-Key",key);

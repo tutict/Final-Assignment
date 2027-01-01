@@ -8,6 +8,10 @@ import java.sql.SQLException;
 public final class WriteFailureStatus {
     private WriteFailureStatus() { }
     public static Response.Status of(Exception error) {
+        if(error instanceof jakarta.ws.rs.WebApplicationException http) {
+            Response.Status status=Response.Status.fromStatusCode(http.getResponse().getStatus());
+            return status==null?Response.Status.INTERNAL_SERVER_ERROR:status;
+        }
         if(error instanceof PaymentOptimisticLockException || error instanceof IdempotencyConflictException
                 || error instanceof IdempotencyInProgressException || error instanceof LedgerOwnershipLostException
                 || error instanceof BusinessException business && "CONFLICT".equals(business.getCode()))

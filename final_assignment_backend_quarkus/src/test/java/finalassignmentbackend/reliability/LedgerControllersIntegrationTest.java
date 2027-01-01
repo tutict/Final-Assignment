@@ -49,6 +49,7 @@ class LedgerControllersIntegrationTest {
     @Test void paymentUpdateReplayRetainsItsSuccessAndConflictIsObservable()throws Exception {
         try(Connection c=HardeningTestResource.connection();Statement s=c.createStatement()) {
             s.execute("SET FOREIGN_KEY_CHECKS=0");
+            s.execute("INSERT INTO fine_record(fine_id,offense_id,fine_number,fine_amount,total_amount,fine_date,issuing_authority,handler) VALUES(1,1,'PUT-REPLAY-FINE',100,100,CURRENT_DATE,'Test','Test')");
             s.execute("INSERT INTO payment_record(payment_id,fine_id,payment_number,payment_amount,payment_method,payment_time,payer_name,payment_status,version) VALUES(951,1,'PUT-REPLAY',10,'Cash',NOW(),'Test','Pending',0)");
             s.execute("SET FOREIGN_KEY_CHECKS=1");
         }

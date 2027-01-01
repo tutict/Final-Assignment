@@ -51,11 +51,13 @@ public class HardeningTestResource implements QuarkusTestResourceLifecycleManage
             if (Files.exists(paymentMigration)) executeSimpleMigration(connection, paymentMigration);
             Path appealMigration=root.resolve("database/migrations/quarkus/000004_appeal_edit_version.up.sql");
             if(Files.exists(appealMigration))executeSimpleMigration(connection,appealMigration);
+            // Shared published 500-character contract; no existing business database is migrated here.
+            executeSimpleMigration(connection,root.resolve("final_assignment_backend_go/database/migrations/000006_appeal_reason_capacity.up.sql"));
             executeSimpleMigration(connection, root.resolve("finalAssignmentBackend/src/main/resources/rag/rag_schema.sql"));
             executeSimpleMigration(connection, root.resolve("final_assignment_backend_go/database/migrations/000005_rag_processing_lease.up.sql"));
         } catch (Exception e) { stop(); throw new IllegalStateException("Cannot prepare isolated hardening schema", e); }
         return Map.of("quarkus.datasource.jdbc.url", jdbcUrl, "quarkus.datasource.username", user, "quarkus.datasource.password", password,
-                "elasticsearch.host", "http://127.0.0.1:19210", "rag.index.name", database + "_index", "rag.index.alias", database + "_alias");
+                "elasticsearch.host", System.getenv().getOrDefault("QUARKUS_HARDENING_ES_URL","http://127.0.0.1:19210"), "rag.index.name", database + "_index", "rag.index.alias", database + "_alias");
     }
 
     public static Connection connection() throws SQLException {
