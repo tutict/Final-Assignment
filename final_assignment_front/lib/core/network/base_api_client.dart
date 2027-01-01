@@ -717,7 +717,8 @@ mixin BaseApiClient {
   /// 生成式 `requestList` 只读第一页 `content`，而这些端点默认每页 20 条，
   /// 列表/统计会被静默截断。这里从 [startPage] 起按 [pageSize] 翻页，
   /// 读取 `total` 判断是否取满，并对页数与总行数设硬上限。
-  /// 裸数组端点（未分页）直接返回完整列表。
+  /// 裸数组默认视为未分页；明确分页的裸数组端点设置 [paginatedList]。
+  /// 达到预算而无法证明完整时抛出异常，不返回被截断的成功列表。
   Future<List<T>> requestAllPages<T>(
     String path,
     T Function(Map<String, dynamic> json) fromJson, {
@@ -726,18 +727,27 @@ mixin BaseApiClient {
     int pageSize = 100,
     int maxPages = 10,
     int maxRows = 500,
+    bool paginatedList = false,
+    bool useTotal = true,
     Set<int> emptyStatusCodes = const {204},
     Set<int> passThroughStatusCodes = const {},
   }) async {
+    if (startPage < 0 || pageSize < 1 || maxPages < 1 || maxRows < 1) {
+      throw AppException.http(400, 'Invalid pagination limits');
+    }
+    const incomplete = AppException(
+      type: AppErrorType.businessError,
+      message: '数据未完整加载，请缩小查询范围或稍后重试',
+      errorCode: 'INCOMPLETE_PAGINATION',
+    );
     final baseParams = <String, String>{
       for (final param in queryParams) param.name: param.value,
     };
     final collected = <T>[];
     var page = startPage;
+    int? expectedTotal;
 
-    for (var fetched = 0;
-        fetched < maxPages && collected.length < maxRows;
-        fetched++) {
+    for (var fetched = 0; fetched < maxPages; fetched++) {
       final response = await request(
         'GET',
         path,
@@ -748,28 +758,52 @@ mixin BaseApiClient {
         }),
         passThroughStatusCodes: passThroughStatusCodes,
       );
-      if (emptyStatusCodes.contains(response.statusCode)) return collected;
+      if (emptyStatusCodes.contains(response.statusCode)) {
+        if (expectedTotal != null && collected.length < expectedTotal) {
+          throw incomplete;
+        }
+        return collected;
+      }
       ensureSuccess(response);
-
       final payload = unwrapPayload(decodeJsonBody(response));
-      if (payload == null) return collected;
-      if (payload is List) {
-        // 未分页端点：一次返回完整列表
-        collected.addAll(_mapListItems(payload, fromJson, response));
-        break;
-      }
-      if (payload is! Map) {
-        throw AppException(
-          type: AppErrorType.businessError,
-          message: 'Expected JSON list response, got ${payload.runtimeType}',
-          statusCode: response.statusCode,
-          originalError: response,
-        );
+      if (payload == null) {
+        if (collected.isNotEmpty || (expectedTotal != null && expectedTotal > 0)) {
+          throw incomplete;
+        }
+        return collected;
       }
 
-      final body = Map<String, dynamic>.from(payload);
-      final content = body['content'] ?? body['records'] ?? body['items'];
-      if (content is! List) {
+      List<dynamic> content;
+      var serverSize = pageSize;
+      var serverPage = page;
+      if (payload is List) {
+        content = payload;
+        if (!paginatedList) {
+          final rows = _mapListItems(content, fromJson, response);
+          if (rows.length > maxRows) throw incomplete;
+          return rows;
+        }
+      } else if (payload is Map) {
+        final body = Map<String, dynamic>.from(payload);
+        final items = body['content'] ?? body['records'] ?? body['items'];
+        if (items is! List) {
+          throw AppException(
+            type: AppErrorType.businessError,
+            message: 'Expected JSON list response, got ${payload.runtimeType}',
+            statusCode: response.statusCode,
+            originalError: response,
+          );
+        }
+        content = items;
+        final rawTotal = body['total'] ?? body['totalElements'];
+        if (useTotal && rawTotal != null) {
+          expectedTotal = _asInt(rawTotal, fallback: -1);
+          if (expectedTotal < 0 || expectedTotal > maxRows) throw incomplete;
+        }
+        serverSize = _asInt(body['size'] ?? body['pageSize'], fallback: pageSize);
+        serverPage = _asInt(body['page'] ?? body['number'], fallback: page);
+        if (serverSize < 1 || serverPage < page) throw incomplete;
+      } else {
         throw AppException(
           type: AppErrorType.businessError,
           message: 'Expected JSON list response, got ${payload.runtimeType}',
@@ -779,22 +813,17 @@ mixin BaseApiClient {
       }
 
       collected.addAll(_mapListItems(content, fromJson, response));
-      final total = _asInt(body['total'] ?? body['totalElements'],
-          fallback: collected.length);
-      final serverSize = _asInt(body['size'] ?? body['pageSize'],
-          fallback: pageSize);
-      final serverPage = _asInt(body['page'] ?? body['number'], fallback: page);
-      if (content.isEmpty ||
-          collected.length >= total ||
-          content.length < serverSize) {
-        break;
+      if (collected.length > maxRows) throw incomplete;
+      if (expectedTotal != null) {
+        if (collected.length == expectedTotal) return collected;
+        if (collected.length > expectedTotal || content.isEmpty) throw incomplete;
+      } else if (content.isEmpty || content.length < serverSize) {
+        return collected;
       }
+      if (collected.length == maxRows) throw incomplete;
       page = serverPage + 1;
     }
-
-    return collected.length > maxRows
-        ? collected.sublist(0, maxRows)
-        : collected;
+    throw incomplete;
   }
 
   List<T> _mapListItems<T>(

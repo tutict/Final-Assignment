@@ -1,33 +1,29 @@
 // ignore_for_file: use_build_context_synchronously
 import 'dart:async';
-import 'dart:convert';
+import 'package:final_assignment_front/core/auth/role_utils.dart';
+import 'package:final_assignment_front/core/network/app_exception.dart';
+import 'package:final_assignment_front/features/dashboard/views/shared/widgets/page_auth_mixin.dart';
 import 'package:final_assignment_front/config/routes/app_routes.dart';
-import 'package:final_assignment_front/core/auth/auth_service.dart';
 import 'package:final_assignment_front/core/auth/user_profile_service.dart';
 import 'package:final_assignment_front/core/realtime/business_event_listener.dart';
 import 'package:final_assignment_front/features/dashboard/bindings/progress_binding.dart';
 import 'package:final_assignment_front/features/dashboard/controllers/progress_controller.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import 'package:final_assignment_front/features/model/appeal_record.dart';
 import 'package:final_assignment_front/features/api/appeal_management_controller_api.dart';
 import 'package:final_assignment_front/features/api/driver_information_controller_api.dart';
 import 'package:final_assignment_front/features/api/offense_information_controller_api.dart';
-import 'package:final_assignment_front/features/api/user_management_controller_api.dart';
 import 'package:final_assignment_front/features/model/driver_information.dart';
-import 'package:final_assignment_front/features/model/user_management.dart';
 import 'package:final_assignment_front/utils/widgets/index.dart';
 import 'package:final_assignment_front/utils/helpers/app_helpers.dart';
 import 'package:get/get.dart';
-import 'package:jwt_decoder/jwt_decoder.dart';
 import 'package:final_assignment_front/features/dashboard/controllers/user_dashboard_screen_controller.dart';
 import 'package:final_assignment_front/features/dashboard/views/shared/widgets/dashboard_page_template.dart';
 import 'package:final_assignment_front/features/dashboard/views/shared/widgets/dashboard_chrome.dart';
 import 'package:final_assignment_front/features/dashboard/views/user/pages/main_process/user_business_page_chrome.dart';
 import 'dart:developer' as developer;
 import 'package:final_assignment_front/shared/utils/navigation_helper.dart';
-import 'package:final_assignment_front/utils/services/auth_token_store.dart';
 
 String generateIdempotencyKey() {
   return DateTime.now().millisecondsSinceEpoch.toString();
@@ -49,17 +45,20 @@ class UserAppealPage extends StatefulWidget {
   State<UserAppealPage> createState() => _UserAppealPageState();
 }
 
-class _UserAppealPageState extends State<UserAppealPage> {
+class _UserAppealPageState extends State<UserAppealPage> with PageAuthMixin {
   late AppealManagementControllerApi appealApi;
   late DriverInformationControllerApi driverApi;
   final OffenseInformationControllerApi offenseApi =
       OffenseInformationControllerApi();
-  final UserManagementControllerApi userApi = UserManagementControllerApi();
   final TextEditingController _searchController = TextEditingController();
   List<AppealRecordModel> _appeals = [];
   bool _isLoading = true;
   bool _isUser = false;
   String _errorMessage = '';
+  AppException? _initializationError;
+  bool get _canRetryInitialization => const {
+    AppErrorType.network, AppErrorType.timeout, AppErrorType.serviceUnavailable,
+  }.contains(_initializationError?.type);
   late ScrollController _scrollController;
   List<dynamic> _offenseCache = [];
   int? _currentDriverId;
@@ -129,140 +128,40 @@ class _UserAppealPageState extends State<UserAppealPage> {
   }
 
   Future<void> _loadAppealsAndCheckRole() async {
-    setState(() => _isLoading = true);
+    setState(() {
+      _isLoading = true;
+      _initializationError = null;
+      _errorMessage = '';
+    });
     try {
-      final prefs = await SharedPreferences.getInstance();
-      String? jwtToken = await AuthTokenStore.instance.getJwtToken();
-      if (jwtToken == null) {
-        throw Exception('未登录，请重新登录');
+      if (await ensureFreshJwt() == null) return;
+      final profile = await Get.find<UserProfileService>().getProfile();
+      if (!RoleUtils.parseRoles(profile.roles).contains('USER')) {
+        throw const AppException(type: AppErrorType.forbidden,
+            message: '权限不足：仅用户可访问此页面', statusCode: 403);
       }
-      if (JwtDecoder.isExpired(jwtToken)) {
-        final refreshed = await Get.find<AuthService>().refreshJwtToken();
-        jwtToken = await AuthTokenStore.instance.getJwtToken();
-        if (!refreshed || jwtToken == null || JwtDecoder.isExpired(jwtToken)) {
-          throw Exception('登录已过期，请重新登录');
-        }
+      _currentDriverId = profile.driverId;
+      if (_currentDriverId == null) {
+        throw StateError('您的账户尚未关联司机档案，请联系管理员');
       }
+      _currentDriverName =
+          profile.driverName ?? profile.displayName ?? profile.username;
       await appealApi.initializeWithJwt();
       await driverApi.initializeWithJwt();
       await offenseApi.initializeWithJwt();
-      await userApi.initializeWithJwt();
-      if (!Get.isRegistered<UserProfileService>()) {
-        throw Exception('UserProfileService is not registered');
-      }
-      final profile = await Get.find<UserProfileService>().getProfile();
-      _currentDriverId = profile.driverId;
-      if (_currentDriverId == null) {
-        throw Exception('Driver profile is not linked');
-      }
-
-      _currentDriverName = prefs.getString('driverName');
-      if (_currentDriverName == null) {
-        _currentDriverName = await _fetchDriverName(jwtToken);
-        if (_currentDriverName == null) {
-          throw Exception('无法获取驾驶员姓名，请重新登录');
-        }
-        await prefs.setString('driverName', _currentDriverName!);
-        developer.log('Fetched and stored driver name: $_currentDriverName');
-      }
-      developer.log('Current Driver Name: $_currentDriverName');
-
-      final decodedJwt = _decodeJwt(jwtToken);
-      final roles = decodedJwt['roles']?.toString().split(',') ?? [];
-      _isUser = roles.contains('USER');
-      if (!_isUser) {
-        throw Exception('权限不足：仅用户可访问此页面');
-      }
-
+      if (!mounted) return;
+      setState(() => _isUser = true);
       await _checkUserOffenses();
       await _fetchUserAppeals();
-    } catch (e) {
-      setState(() {
-        _isLoading = false;
-        _errorMessage = '加载失败: $e';
-      });
-    }
-  }
-
-  Map<String, dynamic> _decodeJwt(String token) {
-    try {
-      final parts = token.split('.');
-      if (parts.length != 3) throw Exception('无效的JWT格式');
-      final payload = base64Url.decode(base64Url.normalize(parts[1]));
-      return jsonDecode(utf8.decode(payload)) as Map<String, dynamic>;
-    } catch (e) {
-      developer.log('JWT解码错误: $e');
-      return {};
-    }
-  }
-
-  Future<String?> _fetchDriverName(String jwtToken) async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      final storedUsername = prefs.getString('userName');
-      Map<String, dynamic>? decoded;
-      try {
-        decoded = JwtDecoder.decode(jwtToken);
-      } catch (e, stackTrace) {
-        developer.log(
-          'JWT decode failed',
-          name: 'AuthError',
-          error: e,
-          stackTrace: stackTrace,
-        );
-        if (Get.isRegistered<AuthService>()) {
-          await Get.find<AuthService>().clearTokens();
-        } else {
-          await AuthTokenStore.instance.clearAll();
-        }
-        NavigationHelper.offAllNamed(Routes.login);
-        return null;
-      }
-      final username = storedUsername?.isNotEmpty == true
-          ? storedUsername!
-          : decoded['sub']?.toString();
-      if (username == null || username.isEmpty) {
-        throw Exception('无法确定当前用户');
-      }
-      if (!Get.isRegistered<UserProfileService>()) {
-        throw Exception('UserProfileService is not registered');
-      }
-      final profile = await Get.find<UserProfileService>().getProfile();
-      final driverId = profile.driverId;
-      _currentDriverId = driverId;
-      if (driverId == null) {
+    } catch (error) {
+      if (mounted) {
         setState(() {
-          _errorMessage = '您的账户尚未关联司机档案，请联系管理员';
+          _initializationError = error is AppException ? error : null;
+          _errorMessage = '加载失败: ${authErrorMessage(error)}';
         });
-        return null;
       }
-
-      await driverApi.initializeWithJwt();
-      var driverInfo = await driverApi.getDriver(driverId: driverId);
-      if (driverInfo == null) {
-        driverInfo = DriverInformation(
-          driverId: driverId,
-          name: profile.driverName ?? profile.displayName ?? profile.username,
-          contactNumber: profile.phoneNumber ?? '',
-          idCardNumber: '',
-          driverLicenseNumber:
-              '${DateTime.now().millisecondsSinceEpoch.toString().substring(6)}${(1000 + (DateTime.now().millisecondsSinceEpoch % 9000)).toString()}',
-        );
-        await driverApi.createDriver(
-          driverInformation: driverInfo,
-          idempotencyKey: generateIdempotencyKey(),
-        );
-        driverInfo = await driverApi.getDriver(driverId: driverId);
-      }
-      final driverName = driverInfo?.name ??
-          profile.driverName ??
-          profile.displayName ??
-          profile.username;
-      developer.log('Driver name from API: $driverName');
-      return driverName;
-    } catch (e) {
-      developer.log('Error fetching driver name: $e');
-      return null;
+    } finally {
+      if (mounted) setState(() => _isLoading = false);
     }
   }
 
@@ -311,22 +210,6 @@ class _UserAppealPageState extends State<UserAppealPage> {
     } catch (e) {
       developer.log('Error fetching user offenses: $e');
       return [];
-    }
-  }
-
-  // ignore: unused_element
-  Future<UserManagement?> _fetchUserManagement() async {
-    try {
-      await userApi.initializeWithJwt();
-      final prefs = await SharedPreferences.getInstance();
-      final storedUsername = prefs.getString('userName');
-      if (storedUsername == null || storedUsername.isEmpty) {
-        throw Exception('未找到用户名');
-      }
-      return await userApi.searchUsersByUsername(username: storedUsername);
-    } catch (e) {
-      developer.log('获取用户信息失败: $e');
-      return null;
     }
   }
 
@@ -816,10 +699,10 @@ class _UserAppealPageState extends State<UserAppealPage> {
                   child: UserBusinessStatusPanel(
                     message: _errorMessage,
                     kind: _appealStatusKind(_errorMessage),
-                    actionLabel: userBusinessMessageNeedsLogin(_errorMessage)
+                    actionLabel: _canRetryInitialization ? '重试' : userBusinessMessageNeedsLogin(_errorMessage)
                         ? '重新登录'
                         : null,
-                    onAction: userBusinessMessageNeedsLogin(_errorMessage)
+                    onAction: _canRetryInitialization ? _loadAppealsAndCheckRole : userBusinessMessageNeedsLogin(_errorMessage)
                         ? () => NavigationHelper.offAllNamed(Routes.login)
                         : null,
                   ),

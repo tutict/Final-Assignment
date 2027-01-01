@@ -667,9 +667,9 @@ class _AddFinePageState extends State<AddFinePage> with PageAuthMixin {
       _showSnackBar('请先选择有效的违法记录', isError: true);
       return;
     }
-    if (await ensureFreshJwt() == null) return;
     setState(() => _isLoading = true);
     try {
+      if (await ensureFreshJwt() == null) return;
       final idempotencyKey = generateIdempotencyKey();
       final finePayload = FineInformation(
         fineId: widget.isEditMode ? widget.fine?.fineId : null,

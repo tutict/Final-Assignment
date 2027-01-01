@@ -11,6 +11,7 @@ import 'package:final_assignment_front/features/dashboard/views/manager/pages/ma
 import 'package:final_assignment_front/features/dashboard/views/shared/widgets/dashboard_chrome.dart';
 import 'package:final_assignment_front/features/dashboard/views/shared/widgets/dashboard_page_template.dart';
 import 'package:final_assignment_front/features/dashboard/views/shared/widgets/page_auth_mixin.dart';
+import 'package:final_assignment_front/core/network/app_exception.dart';
 import 'package:final_assignment_front/features/model/driver_information.dart';
 import 'package:final_assignment_front/features/model/vehicle_information.dart';
 import 'package:final_assignment_front/shared/dialogs/app_dialog.dart';
@@ -534,18 +535,18 @@ class _AddVehiclePageState extends State<AddVehiclePage> with PageAuthMixin {
       _showSnackBar('车牌号格式无效，请输入有效车牌号（例如：黑A12345）', isError: true);
       return;
     }
-    if (await ensureFreshJwt() == null) return;
-    if (await vehicleController.existsLicensePlate(licensePlate)) {
-      _showSnackBar('车牌号已存在，请使用其他车牌号', isError: true);
-      return;
-    }
-    final idCardNumber = _idCardNumberController.text.trim();
-    if (!isValidIdCardNumber(idCardNumber)) {
-      _showSnackBar('身份证号码格式无效，请输入有效的15或18位身份证号码', isError: true);
-      return;
-    }
     setState(() => _isLoading = true);
     try {
+      if (await ensureFreshJwt() == null) return;
+      if (await vehicleController.existsLicensePlate(licensePlate)) {
+        _showSnackBar('车牌号已存在，请使用其他车牌号', isError: true);
+        return;
+      }
+      final idCardNumber = _idCardNumberController.text.trim();
+      if (!isValidIdCardNumber(idCardNumber)) {
+        _showSnackBar('身份证号码格式无效，请输入有效的15或18位身份证号码', isError: true);
+        return;
+      }
       final vehiclePayload = {
         'vehicleId': null,
         'licensePlate': licensePlate,
@@ -582,6 +583,8 @@ class _AddVehiclePageState extends State<AddVehiclePage> with PageAuthMixin {
         Navigator.pop(context, true);
         widget.onVehicleAdded?.call();
       }
+    } on AppException catch (e) {
+      _showSnackBar(authErrorMessage(e), isError: true);
     } catch (e) {
       _showSnackBar('没有创建成功，请重试。', isError: true);
     } finally {
@@ -901,19 +904,19 @@ class _EditVehiclePageState extends State<EditVehiclePage> with PageAuthMixin {
       _showSnackBar('车牌号格式无效，请输入有效车牌号（例如：黑A12345）', isError: true);
       return;
     }
-    if (await ensureFreshJwt() == null) return;
-    if (newLicensePlate != widget.vehicle.licensePlate &&
-        await vehicleController.existsLicensePlate(newLicensePlate)) {
-      _showSnackBar('车牌号已存在，请使用其他车牌号', isError: true);
-      return;
-    }
-    final idCardNumber = _idCardNumberController.text.trim();
-    if (!isValidIdCardNumber(idCardNumber)) {
-      _showSnackBar('身份证号码格式无效，请输入有效的15或18位身份证号码', isError: true);
-      return;
-    }
     setState(() => _isLoading = true);
     try {
+      if (await ensureFreshJwt() == null) return;
+      if (newLicensePlate != widget.vehicle.licensePlate &&
+          await vehicleController.existsLicensePlate(newLicensePlate)) {
+        _showSnackBar('车牌号已存在，请使用其他车牌号', isError: true);
+        return;
+      }
+      final idCardNumber = _idCardNumberController.text.trim();
+      if (!isValidIdCardNumber(idCardNumber)) {
+        _showSnackBar('身份证号码格式无效，请输入有效的15或18位身份证号码', isError: true);
+        return;
+      }
       final vehiclePayload = {
         'vehicleId': widget.vehicle.vehicleId,
         'licensePlate': newLicensePlate,

@@ -1,4 +1,3 @@
-import 'dart:math';
 import 'package:final_assignment_front/core/auth/user_profile.dart';
 import 'package:final_assignment_front/core/auth/user_profile_service.dart';
 import 'package:final_assignment_front/features/api/appeal_management_controller_api.dart';
@@ -21,9 +20,10 @@ class _ProfileService extends UserProfileService {
 }
 class _Appeals extends AppealManagementControllerApi {
   @override Future<void> initializeWithJwt() async {}
-  @override Future<List<AppealRecordModel>> listMyAppeals({int page=1,int size=20}) async {
-    final start=(page-1)*size;
-    return [for(var i=start;i<min(start+size,55);i++)
+  // This widget consumes the complete-list capability. Paging itself is
+  // exercised against mock HTTP in appeal_management_controller_api_test.
+  @override Future<List<AppealRecordModel>> listMyAppealsPaged({int pageSize=100,int maxPages=10}) async {
+    return [for(var i=0;i<55;i++)
       AppealRecordModel(appealId:i+1,processStatus:i<53?'Unprocessed':'Rejected')];
   }
 }

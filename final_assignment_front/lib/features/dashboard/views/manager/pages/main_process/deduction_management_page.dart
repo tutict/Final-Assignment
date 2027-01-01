@@ -575,9 +575,9 @@ class _AddDeductionPageState extends State<AddDeductionPage>
       _showSnackBar('请先选择一个违法记录', isError: true);
       return;
     }
-    if (await ensureFreshJwt() == null) return;
     setState(() => _isLoading = true);
     try {
+      if (await ensureFreshJwt() == null) return;
       final idempotencyKey = generateIdempotencyKey();
       final deductionTime = _parseDeductionTime(_dateController.text);
       if (deductionTime == null) {
@@ -989,9 +989,9 @@ class _EditDeductionPageState extends State<EditDeductionPage>
       _showSnackBar('请先选择一个违法记录', isError: true);
       return;
     }
-    if (await ensureFreshJwt() == null) return;
     setState(() => _isLoading = true);
     try {
+      if (await ensureFreshJwt() == null) return;
       final idempotencyKey = generateIdempotencyKey();
       final deduction = DeductionRecordModel(
         deductionId: widget.deduction.deductionId,

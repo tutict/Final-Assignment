@@ -329,8 +329,8 @@ class _OperationLogPageState extends State<OperationLogPage> with PageAuthMixin 
               ElevatedButton(
                 onPressed: () async {
                   if (formKey.currentState!.validate()) {
-                    if (await ensureFreshJwt() == null) return;
                     try {
+                      if (await ensureFreshJwt() == null) return;
                       final newLog = OperationLog(
                         userId: int.parse(userIdController.text),
                         operationContent: operationContentController.text,
@@ -466,8 +466,8 @@ class _OperationLogPageState extends State<OperationLogPage> with PageAuthMixin 
               ElevatedButton(
                 onPressed: () async {
                   if (formKey.currentState!.validate()) {
-                    if (await ensureFreshJwt() == null) return;
                     try {
+                      if (await ensureFreshJwt() == null) return;
                       final updatedLog = OperationLog(
                         logId: log.logId,
                         userId: int.parse(userIdController.text),
@@ -514,8 +514,8 @@ class _OperationLogPageState extends State<OperationLogPage> with PageAuthMixin 
     );
 
     if (confirmed == true) {
-      if (await ensureFreshJwt() == null) return;
       try {
+        if (await ensureFreshJwt() == null) return;
         await logApi.deleteOperationLog(logId: logId);
         _showSnackBar('日志删除成功');
         await _refreshLogs();

@@ -4,9 +4,10 @@ import 'package:final_assignment_front/features/api/vehicle_information_controll
 import 'package:final_assignment_front/features/model/offense_information.dart';
 import 'package:final_assignment_front/shared/controllers/base_list_controller.dart';
 import 'package:final_assignment_front/utils/helpers/app_helpers.dart';
-import 'package:final_assignment_front/utils/services/auth_token_store.dart';
+import 'package:final_assignment_front/core/auth/auth_service.dart';
+import 'package:final_assignment_front/core/network/app_exception.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:jwt_decoder/jwt_decoder.dart';
+import 'package:get/get.dart';
 
 enum OffenseFormMode { create, edit }
 
@@ -43,19 +44,12 @@ class OffenseFormController extends BaseListController<OffenseInformation> {
   Future<void> fetchData() => initialize();
 
   Future<bool> validateJwtToken() async {
-    final jwtToken = await AuthTokenStore.instance.getJwtToken();
-    if (jwtToken == null || jwtToken.isEmpty) {
-      errorMessage.value = '未授权，请重新登录';
-      return false;
-    }
     try {
-      if (JwtDecoder.isExpired(jwtToken)) {
-        errorMessage.value = '登录已过期，请重新登录';
-        return false;
-      }
+      await Get.find<AuthService>().requireValidSession();
+      errorMessage.value = '';
       return true;
-    } catch (e) {
-      errorMessage.value = '无效的登录信息，请重新登录';
+    } on AppException catch (error) {
+      errorMessage.value = error.message;
       return false;
     }
   }

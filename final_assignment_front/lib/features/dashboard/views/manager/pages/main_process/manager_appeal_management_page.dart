@@ -1,12 +1,11 @@
+import 'package:final_assignment_front/features/dashboard/views/shared/widgets/page_auth_mixin.dart';
 // ignore_for_file: use_build_context_synchronously
 import 'package:final_assignment_front/features/dashboard/views/manager/pages/main_process/manager_record_table.dart';
 import 'dart:developer' as developer;
 
 import 'package:final_assignment_front/config/routes/app_routes.dart';
-import 'package:final_assignment_front/core/auth/auth_service.dart';
 import 'package:final_assignment_front/core/auth/role_utils.dart';
 import 'package:final_assignment_front/features/api/appeal_management_controller_api.dart';
-import 'package:final_assignment_front/features/api/auth_controller_api.dart';
 import 'package:final_assignment_front/features/dashboard/controllers/manager_dashboard_controller.dart';
 import 'package:final_assignment_front/features/dashboard/views/manager/pages/main_process/manager_business_page_chrome.dart';
 import 'package:final_assignment_front/features/dashboard/views/shared/widgets/dashboard_chrome.dart';
@@ -20,9 +19,7 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:get/get.dart';
 import 'package:intl/intl.dart';
-import 'package:jwt_decoder/jwt_decoder.dart';
 import 'package:uuid/uuid.dart';
-import 'package:final_assignment_front/utils/services/auth_token_store.dart';
 import 'package:final_assignment_front/shared/utils/navigation_helper.dart';
 
 String generateIdempotencyKey() {
@@ -52,7 +49,7 @@ class ManagerAppealManagementPage extends StatefulWidget {
       _AppealManagementAdminState();
 }
 
-class _AppealManagementAdminState extends State<ManagerAppealManagementPage> {
+class _AppealManagementAdminState extends State<ManagerAppealManagementPage> with PageAuthMixin {
   final AppealManagementControllerApi appealApi =
       AppealManagementControllerApi();
   final TextEditingController _searchController = TextEditingController();
@@ -82,121 +79,28 @@ class _AppealManagementAdminState extends State<ManagerAppealManagementPage> {
     super.dispose();
   }
 
-  Future<bool> _validateJwtToken() async {
-    String? jwtToken = (await AuthTokenStore.instance.getJwtToken());
-    if (jwtToken == null || jwtToken.isEmpty) {
-      setState(() => _errorMessage = '未授权：未找到登录信息，请重新登录');
-      return false;
-    }
-    try {
-      if (JwtDecoder.isExpired(jwtToken)) {
-        final refreshed = await Get.find<AuthService>().refreshJwtToken();
-        jwtToken = await AuthTokenStore.instance.getJwtToken();
-        if (!refreshed || jwtToken == null) {
-          setState(() => _errorMessage = '登录已过期，请重新登录');
-          return false;
-        }
-        if (JwtDecoder.isExpired(jwtToken)) {
-          setState(() => _errorMessage = '新登录信息已过期，请重新登录');
-          return false;
-        }
-        await appealApi.initializeWithJwt();
-      }
-      developer.log('JWT token validated successfully for appeal request');
-      return true;
-    } catch (e) {
-      setState(() => _errorMessage = '登录信息无效，请重新登录');
-      developer.log('JWT validation failed: $e',
-          stackTrace: StackTrace.current);
-      return false;
-    }
-  }
-
   Future<void> _initialize() async {
     setState(() => _isLoading = true);
     try {
-      if (!await _validateJwtToken()) {
-        NavigationHelper.offAllNamed(Routes.login);
-        return;
-      }
-      await appealApi.initializeWithJwt();
       await _checkUserRole();
+      if (!mounted) return;
       if (_canReviewAppeals) {
+        await appealApi.initializeWithJwt();
         await _loadAppeals(reset: true);
       } else {
         setState(() => _errorMessage = '权限不足：仅管理员或申诉审核员可访问此页面');
       }
-    } catch (e) {
-      setState(() => _errorMessage = '页面没有准备好，请稍后重试。');
-      developer.log('Initialization failed: $e',
-          stackTrace: StackTrace.current);
+    } catch (error) {
+      if (mounted) setState(() => _errorMessage = authErrorMessage(error));
     } finally {
-      setState(() => _isLoading = false);
+      if (mounted) setState(() => _isLoading = false);
     }
   }
 
   Future<void> _checkUserRole() async {
-    try {
-      if (!await _validateJwtToken()) {
-        NavigationHelper.offAllNamed(Routes.login);
-        return;
-      }
-      // Try backend API first
-      try {
-        final userData = await AuthControllerApi().getCurrentProfile();
-        if (userData != null) {
-          developer.log('User data from /api/users/me: $userData');
-          final roles = (userData['roles'] as List<dynamic>?)
-              ?.map((r) => r.toString().toUpperCase())
-              .toList();
-          if (roles != null && RoleUtils.canReviewAppeals(roles)) {
-            setState(() => _canReviewAppeals = true);
-            return;
-          }
-          developer.log(
-              'No valid roles in /api/users/me response, falling back to JWT');
-        } else {
-          developer.log('Failed to fetch user roles: empty profile response');
-        }
-      } catch (e) {
-        developer.log('Error fetching user roles from API: $e');
-      }
-
-      // Fallback to JWTSwe token roles
-      await _checkRolesFromJwt();
-    } catch (e) {
-      setState(() => _errorMessage = '验证角色失败: $e');
-      developer.log('Role check failed: $e', stackTrace: StackTrace.current);
-    }
-  }
-
-  Future<void> _checkRolesFromJwt() async {
-    try {
-      final jwtToken = (await AuthTokenStore.instance.getJwtToken())!;
-      final decodedToken = JwtDecoder.decode(jwtToken);
-      developer.log('JWT roles claim: ${decodedToken['roles']}');
-      final rawRoles = decodedToken['roles'];
-      List<String> roles;
-      if (rawRoles is String) {
-        roles = rawRoles
-            .split(',')
-            .map((role) => role.trim().toUpperCase())
-            .toList();
-      } else if (rawRoles is List<dynamic>) {
-        roles = rawRoles.map((role) => role.toString().toUpperCase()).toList();
-      } else {
-        roles = [];
-      }
-      setState(() => _canReviewAppeals = RoleUtils.canReviewAppeals(roles));
-      if (!_canReviewAppeals) {
-        setState(() => _errorMessage = '权限不足：JWT角色为 $roles，非管理员或申诉审核员');
-      }
-      developer.log('Roles from JWT: $roles, canReview: $_canReviewAppeals');
-    } catch (e) {
-      setState(() => _errorMessage = '从JWT验证角色失败: $e');
-      developer.log('JWT role check failed: $e',
-          stackTrace: StackTrace.current);
-    }
+    final roles = await requireRoles(RoleUtils.canReviewAppeals);
+    if (!mounted) return;
+    setState(() => _canReviewAppeals = roles != null && roles.isNotEmpty);
   }
 
   Future<List<String>> _fetchAutocompleteSuggestions(String prefix) async {
@@ -226,10 +130,9 @@ class _AppealManagementAdminState extends State<ManagerAppealManagementPage> {
   }
 
   Future<List<AppealRecordModel>> _fetchAllAppeals() async {
-    if (!await _validateJwtToken()) {
-      NavigationHelper.offAllNamed(Routes.login);
-      return [];
-    }
+    final roles = await requireRoles(RoleUtils.canReviewAppeals);
+    if (roles == null) return [];
+    if (roles.isEmpty) throw AppException.http(403, '权限不足：无法查看申诉');
     await appealApi.initializeWithJwt();
     return appealApi.listAllAppealsPaged();
   }
@@ -530,7 +433,7 @@ class AppealDetailPage extends StatefulWidget {
   State<AppealDetailPage> createState() => _AppealDetailPageState();
 }
 
-class _AppealDetailPageState extends State<AppealDetailPage> {
+class _AppealDetailPageState extends State<AppealDetailPage> with PageAuthMixin {
   final AppealManagementControllerApi appealApi =
       AppealManagementControllerApi();
   final TextEditingController _rejectionReasonController =
@@ -557,116 +460,22 @@ class _AppealDetailPageState extends State<AppealDetailPage> {
     super.dispose();
   }
 
-  Future<bool> _validateJwtToken() async {
-    String? jwtToken = (await AuthTokenStore.instance.getJwtToken());
-    if (jwtToken == null || jwtToken.isEmpty) {
-      setState(() => _errorMessage = '未授权：未找到登录信息，请重新登录');
-      return false;
-    }
-    try {
-      if (JwtDecoder.isExpired(jwtToken)) {
-        final refreshed = await Get.find<AuthService>().refreshJwtToken();
-        jwtToken = await AuthTokenStore.instance.getJwtToken();
-        if (!refreshed || jwtToken == null) {
-          setState(() => _errorMessage = '登录已过期，请重新登录');
-          return false;
-        }
-        if (JwtDecoder.isExpired(jwtToken)) {
-          setState(() => _errorMessage = '新登录信息已过期，请重新登录');
-          return false;
-        }
-        await appealApi.initializeWithJwt();
-      }
-      developer.log('JWT token validated successfully for appeal request');
-      return true;
-    } catch (e) {
-      setState(() => _errorMessage = '登录信息无效，请重新登录');
-      developer.log('JWT validation failed: $e',
-          stackTrace: StackTrace.current);
-      return false;
-    }
-  }
-
   Future<void> _initialize() async {
     setState(() => _isLoading = true);
     try {
-      if (!await _validateJwtToken()) {
-        NavigationHelper.offAllNamed(Routes.login);
-        return;
-      }
-      await appealApi.initializeWithJwt();
       await _checkUserRole();
-    } catch (e) {
-      setState(() => _errorMessage = '页面没有准备好，请稍后重试。');
-      developer.log('Initialization failed: $e',
-          stackTrace: StackTrace.current);
+      if (_canReviewAppeals) await appealApi.initializeWithJwt();
+    } catch (error) {
+      if (mounted) setState(() => _errorMessage = authErrorMessage(error));
     } finally {
-      setState(() => _isLoading = false);
+      if (mounted) setState(() => _isLoading = false);
     }
   }
 
   Future<void> _checkUserRole() async {
-    try {
-      if (!await _validateJwtToken()) {
-        NavigationHelper.offAllNamed(Routes.login);
-        return;
-      }
-      // Try backend API first
-      try {
-        final userData = await AuthControllerApi().getCurrentProfile();
-        if (userData != null) {
-          developer.log('User data from /api/users/me: $userData');
-          final roles = (userData['roles'] as List<dynamic>?)
-              ?.map((r) => r.toString().toUpperCase())
-              .toList();
-          if (roles != null && RoleUtils.canReviewAppeals(roles)) {
-            setState(() => _canReviewAppeals = true);
-            return;
-          }
-          developer.log(
-              'No valid roles in /api/users/me response, falling back to JWT');
-        } else {
-          developer.log('Failed to fetch user roles: empty profile response');
-        }
-      } catch (e) {
-        developer.log('Error fetching user roles from API: $e');
-      }
-
-      // Fallback to JWT token roles
-      await _checkRolesFromJwt();
-    } catch (e) {
-      setState(() => _errorMessage = '验证角色失败: $e');
-      developer.log('Role check failed: $e', stackTrace: StackTrace.current);
-    }
-  }
-
-  Future<void> _checkRolesFromJwt() async {
-    try {
-      final jwtToken = (await AuthTokenStore.instance.getJwtToken())!;
-      final decodedToken = JwtDecoder.decode(jwtToken);
-      developer.log('JWT roles claim: ${decodedToken['roles']}');
-      final rawRoles = decodedToken['roles'];
-      List<String> roles;
-      if (rawRoles is String) {
-        roles = rawRoles
-            .split(',')
-            .map((role) => role.trim().toUpperCase())
-            .toList();
-      } else if (rawRoles is List<dynamic>) {
-        roles = rawRoles.map((role) => role.toString().toUpperCase()).toList();
-      } else {
-        roles = [];
-      }
-      setState(() => _canReviewAppeals = RoleUtils.canReviewAppeals(roles));
-      if (!_canReviewAppeals) {
-        setState(() => _errorMessage = '权限不足：JWT角色为 $roles，非管理员或申诉审核员');
-      }
-      developer.log('Roles from JWT: $roles, canReview: $_canReviewAppeals');
-    } catch (e) {
-      setState(() => _errorMessage = '从JWT验证角色失败: $e');
-      developer.log('JWT role check failed: $e',
-          stackTrace: StackTrace.current);
-    }
+    final roles = await requireRoles(RoleUtils.canReviewAppeals);
+    if (!mounted) return;
+    setState(() => _canReviewAppeals = roles != null && roles.isNotEmpty);
   }
 
   Future<AppealRecordModel> _triggerAppealWorkflowEvent(
@@ -674,10 +483,9 @@ class _AppealDetailPageState extends State<AppealDetailPage> {
     AppealProcessEventType event, {
     String? reason,
   }) async {
-    if (!await _validateJwtToken()) {
-      NavigationHelper.offAllNamed(Routes.login);
-      throw AppException.http(401, '未授权');
-    }
+    final roles = await requireRoles(RoleUtils.canReviewAppeals);
+    if (roles == null) throw AppException.http(401, '未授权');
+    if (roles.isEmpty) throw AppException.http(403, '权限不足：无法审核申诉');
     return appealApi.submitWorkflowEvent(
       appealId: appealId,
       eventCode: event.code,

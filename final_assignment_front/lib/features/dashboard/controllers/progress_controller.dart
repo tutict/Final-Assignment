@@ -70,8 +70,9 @@ class ProgressController extends BaseListController<ProgressItem> {
     try {
       await appealApi.initializeWithJwt();
       appeals.value = await appealApi.listAllAppealsPaged();
-    } catch (_) {
+    } catch (error) {
       appeals.clear();
+      errorMessage.value = AppException.fromError(error).message;
     }
   }
 

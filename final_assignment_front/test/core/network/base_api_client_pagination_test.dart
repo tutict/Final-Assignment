@@ -27,20 +27,16 @@ Map<String, dynamic> _pageBody({
 }) {
   return {
     'success': true,
-    'data': {
-      'content': rows,
-      'total': total,
-      'page': page,
-      'size': size,
-    },
+    'data': {'content': rows, 'total': total, 'page': page, 'size': size},
   };
 }
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  const secureChannel =
-      MethodChannel('plugins.it_nomads.com/flutter_secure_storage');
+  const secureChannel = MethodChannel(
+    'plugins.it_nomads.com/flutter_secure_storage',
+  );
   final secureStore = <String, String>{};
 
   setUp(() async {
@@ -48,27 +44,27 @@ void main() {
     secureStore.clear();
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(secureChannel, (call) async {
-      final args = call.arguments as Map<Object?, Object?>?;
-      final key = args?['key'] as String?;
-      switch (call.method) {
-        case 'read':
-          return secureStore[key];
-        case 'write':
-          secureStore[key!] = args!['value'] as String;
+          final args = call.arguments as Map<Object?, Object?>?;
+          final key = args?['key'] as String?;
+          switch (call.method) {
+            case 'read':
+              return secureStore[key];
+            case 'write':
+              secureStore[key!] = args!['value'] as String;
+              return null;
+            case 'delete':
+              secureStore.remove(key);
+              return null;
+            case 'readAll':
+              return Map<String, String>.of(secureStore);
+            case 'deleteAll':
+              secureStore.clear();
+              return null;
+            case 'containsKey':
+              return secureStore.containsKey(key);
+          }
           return null;
-        case 'delete':
-          secureStore.remove(key);
-          return null;
-        case 'readAll':
-          return Map<String, String>.of(secureStore);
-        case 'deleteAll':
-          secureStore.clear();
-          return null;
-        case 'containsKey':
-          return secureStore.containsKey(key);
-      }
-      return null;
-    });
+        });
     await AuthTokenStore.instance.clearAll();
   });
 
@@ -77,8 +73,7 @@ void main() {
         .setMockMethodCallHandler(secureChannel, null);
   });
 
-  test('collects every page even when the server caps the page size',
-      () async {
+  test('collects every page even when the server caps the page size', () async {
     final all = List.generate(45, (index) => {'id': index});
     var calls = 0;
     final api = _ProbeApi(
@@ -91,12 +86,14 @@ void main() {
           final from = (page * serverSize).clamp(0, all.length);
           final to = (from + serverSize).clamp(0, all.length);
           return http.Response(
-            jsonEncode(_pageBody(
-              rows: all.sublist(from, to),
-              total: all.length,
-              page: page,
-              size: serverSize,
-            )),
+            jsonEncode(
+              _pageBody(
+                rows: all.sublist(from, to),
+                total: all.length,
+                page: page,
+                size: serverSize,
+              ),
+            ),
             200,
             headers: const {'content-type': 'application/json'},
           );
@@ -119,14 +116,16 @@ void main() {
     final api = _ProbeApi(
       ApiClient(
         basePath: 'https://api.test',
-        client: MockClient((request) async => http.Response(
-              jsonEncode([
-                {'id': 1},
-                {'id': 2},
-              ]),
-              200,
-              headers: const {'content-type': 'application/json'},
-            )),
+        client: MockClient(
+          (request) async => http.Response(
+            jsonEncode([
+              {'id': 1},
+              {'id': 2},
+            ]),
+            200,
+            headers: const {'content-type': 'application/json'},
+          ),
+        ),
       ),
     );
 
@@ -138,34 +137,41 @@ void main() {
     expect(rows, hasLength(2));
   });
 
-  test('stops when a page comes back empty even if total claims more',
-      () async {
-    final api = _ProbeApi(
-      ApiClient(
-        basePath: 'https://api.test',
-        client: MockClient((request) async {
-          final page = int.parse(request.url.queryParameters['page'] ?? '0');
-          return http.Response(
-            jsonEncode(_pageBody(
-              rows: page == 0
-                  ? List.generate(20, (index) => {'id': index})
-                  : const [],
-              total: 1000,
-              page: page,
-              size: 20,
-            )),
-            200,
-            headers: const {'content-type': 'application/json'},
-          );
-        }),
-      ),
-    );
+  test(
+    'reports incomplete data when an empty page contradicts the total',
+    () async {
+      final api = _ProbeApi(
+        ApiClient(
+          basePath: 'https://api.test',
+          client: MockClient((request) async {
+            final page = int.parse(request.url.queryParameters['page'] ?? '0');
+            return http.Response(
+              jsonEncode(
+                _pageBody(
+                  rows: page == 0
+                      ? List.generate(20, (index) => {'id': index})
+                      : const [],
+                  total: 1000,
+                  page: page,
+                  size: 20,
+                ),
+              ),
+              200,
+              headers: const {'content-type': 'application/json'},
+            );
+          }),
+        ),
+      );
 
-    final rows = await api.requestAllPages<Map<String, dynamic>>(
-      '/api/offenses',
-      (json) => json,
-    );
-
-    expect(rows, hasLength(20));
-  });
+      // The approved FA-02 contract forbids a successful partial List.
+      await expectLater(
+        api.requestAllPages<Map<String, dynamic>>(
+          '/api/offenses',
+          (json) => json,
+          maxRows: 2000,
+        ),
+        throwsA(isA<Exception>()),
+      );
+    },
+  );
 }

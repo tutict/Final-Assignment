@@ -357,21 +357,7 @@ class ApiClient {
     if (!Get.isRegistered<AuthService>()) return;
     // 不在续期内部直接跳登录：瞬时失败时保留会话，由调用方提示重试；
     // 只有确认不可恢复（refresh token 已不存在/被拒）才抛 unauthorized。
-    final valid = await Get.find<AuthService>().ensureValidSession();
-    if (valid) return;
-
-    final refreshToken = await AuthTokenStore.instance.getRefreshToken();
-    if (refreshToken == null || refreshToken.isEmpty) {
-      throw const AppException(
-        type: AppErrorType.unauthorized,
-        message: 'Login expired',
-        statusCode: 401,
-      );
-    }
-    throw const AppException(
-      type: AppErrorType.network,
-      message: '登录状态续期失败，请检查网络后重试',
-    );
+    await Get.find<AuthService>().requireValidSession();
   }
 
   Future<void> _loadJwtForAuth(List<String> authNames) async {

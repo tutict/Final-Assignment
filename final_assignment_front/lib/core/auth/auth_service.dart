@@ -5,6 +5,8 @@ import 'dart:developer' as developer;
 import 'package:final_assignment_front/config/routes/app_routes.dart';
 import 'package:final_assignment_front/core/config/app_config.dart';
 import 'package:final_assignment_front/core/auth/user_profile_service.dart';
+import 'package:final_assignment_front/core/auth/role_utils.dart';
+import 'package:final_assignment_front/core/network/app_exception.dart';
 import 'package:final_assignment_front/core/utils/app_logger.dart';
 import 'package:final_assignment_front/utils/services/auth_token_store.dart';
 import 'package:get/get.dart';
@@ -186,6 +188,35 @@ class AuthService extends GetxService {
     );
     if (!isValid) return null;
     return AuthTokenStore.instance.getJwtToken();
+  }
+
+  /// Requires a usable session without turning a recoverable refresh failure
+  /// into a logout. Callers decide how to present the classified failure.
+  Future<void> requireValidSession({bool redirectIfInvalid = false}) async {
+    final revision = _sessionRevision;
+    final valid = await ensureValidSession();
+    if (revision != _sessionRevision) {
+      return requireValidSession(redirectIfInvalid: redirectIfInvalid);
+    }
+    if (valid) return;
+    final refreshToken = await AuthTokenStore.instance.getRefreshToken();
+    if (revision != _sessionRevision) {
+      return requireValidSession(redirectIfInvalid: redirectIfInvalid);
+    }
+    if (refreshToken == null || refreshToken.isEmpty) {
+      if (redirectIfInvalid) {
+        await redirectToLogin(clearStoredTokens: false, expectedRevision: revision);
+      }
+      throw const AppException(
+        type: AppErrorType.unauthorized,
+        message: '登录已失效，请重新登录',
+        statusCode: 401,
+      );
+    }
+    throw const AppException(
+      type: AppErrorType.network,
+      message: '登录状态续期失败，请检查网络后重试',
+    );
   }
 
   Future<AuthenticatedUser?> currentUser({
@@ -502,18 +533,9 @@ class AuthService extends GetxService {
   }
 
   List<String> _extractRoles(Map<String, dynamic> decodedToken) {
-    final roles = decodedToken['roles'] ?? decodedToken['authorities'];
-    if (roles is List) {
-      return roles.map((role) => role.toString()).toList(growable: false);
-    }
-    if (roles is String) {
-      return roles
-          .split(',')
-          .map((role) => role.trim())
-          .where((role) => role.isNotEmpty)
-          .toList(growable: false);
-    }
-    return const [];
+    return RoleUtils.parseRoles(
+      decodedToken['roles'] ?? decodedToken['authorities'],
+    );
   }
 
   @override

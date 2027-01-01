@@ -88,17 +88,12 @@ class AppealManagementControllerApi with BaseApiClient {
   Future<List<AppealRecordModel>> listMyAppealsPaged({
     int pageSize = 100,
     int maxPages = 10,
-  }) async {
-    if (pageSize < 1 || maxPages < 1) {
-      throw AppException.http(400, 'Invalid pagination limits');
-    }
-    final results = <AppealRecordModel>[];
-    for (var page = 1; page <= maxPages; page++) {
-      final batch = await listMyAppeals(page: page, size: pageSize);
-      results.addAll(batch);
-      if (batch.length < pageSize) return results;
-    }
-    throw AppException.http(400, '申诉数量超过加载上限，请缩小查询范围');
+  }) {
+    // Spring /my reports the current page length as total. Its legacy
+    // envelope is paged, so completeness must use page length and budget.
+    return requestAllPages('/api/appeals/my', AppealRecordModel.fromJson,
+        startPage: 1, pageSize: pageSize, maxPages: maxPages,
+        maxRows: pageSize * maxPages, paginatedList: true, useTotal: false);
   }
 
   Future<List<AppealRecordModel>> listAppeals({
@@ -130,14 +125,10 @@ class AppealManagementControllerApi with BaseApiClient {
   Future<List<AppealRecordModel>> listAllAppealsPaged({
     int pageSize = 100,
     int maxPages = 10,
-  }) async {
-    final results = <AppealRecordModel>[];
-    for (var page = 1; page <= maxPages; page++) {
-      final batch = await listAllAppeals(page: page, size: pageSize);
-      results.addAll(batch);
-      if (batch.length < pageSize) break;
-    }
-    return results;
+  }) {
+    return requestAllPages('/api/appeals/page', AppealRecordModel.fromJson,
+        startPage: 1, pageSize: pageSize, maxPages: maxPages,
+        maxRows: pageSize * maxPages);
   }
 
   Future<List<AppealRecordModel>> searchAppealsByNumberPrefix({

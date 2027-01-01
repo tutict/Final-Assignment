@@ -1,51 +1,33 @@
-import 'package:final_assignment_front/config/routes/app_routes.dart';
 import 'package:final_assignment_front/core/auth/auth_service.dart';
 import 'package:final_assignment_front/core/auth/role_utils.dart';
+import 'package:final_assignment_front/core/auth/user_profile_service.dart';
 import 'package:final_assignment_front/core/network/app_exception.dart';
-import 'package:final_assignment_front/shared/utils/navigation_helper.dart';
-import 'package:final_assignment_front/utils/services/auth_token_store.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:get/get.dart';
-import 'package:jwt_decoder/jwt_decoder.dart';
 
 /// Shared authentication and role-checking logic for dashboard pages.
 ///
-/// Pages mix this in to avoid copying the JWT fetch → expiry → refresh →
-/// role-decode boilerplate. The mixin never touches `setState` directly;
+/// Session recovery belongs to AuthService and current profile roles belong
+/// to UserProfileService. The mixin never touches `setState` directly;
 /// each page decides how to surface the failure (typically by setting its
 /// `_errorMessage` and navigating away). Call [ensureFreshJwt] from a page
 /// `State`'s init/fetch path; it returns the decoded token claims when the
 /// caller may proceed, or `null` (after redirecting to login) when the
 /// session is unrecoverable.
 mixin PageAuthMixin<T extends StatefulWidget> on State<T> {
-  /// Validates that a JWT exists and is fresh, refreshing it once when
-  /// expired. Returns the decoded token claims on success.
+  /// Uses the central session policy and returns normalized identity claims.
   ///
   /// On an unrecoverable session the caller is redirected to the login
   /// route and `null` is returned; the page should `return` early.
   Future<Map<String, dynamic>?> ensureFreshJwt() async {
-    String? jwtToken = await AuthTokenStore.instance.getJwtToken();
-    if (jwtToken == null || jwtToken.isEmpty) {
-      NavigationHelper.offAllNamed(Routes.login);
-      return null;
-    }
+    final auth = Get.find<AuthService>();
     try {
-      var decoded = JwtDecoder.decode(jwtToken);
-      if (JwtDecoder.isExpired(jwtToken)) {
-        final refreshed = await Get.find<AuthService>().refreshJwtToken();
-        jwtToken = await AuthTokenStore.instance.getJwtToken();
-        if (!refreshed ||
-            jwtToken == null ||
-            jwtToken.isEmpty ||
-            JwtDecoder.isExpired(jwtToken)) {
-          NavigationHelper.offAllNamed(Routes.login);
-          return null;
-        }
-        decoded = JwtDecoder.decode(jwtToken);
-      }
-      return decoded;
-    } catch (_) {
-      NavigationHelper.offAllNamed(Routes.login);
+      await auth.requireValidSession(redirectIfInvalid: true);
+      final user = await auth.currentUser(refreshIfNeeded: false);
+      if (user == null) return null;
+      return {'sub': user.username, 'userId': user.userId, 'roles': user.roles};
+    } on AppException catch (error) {
+      if (error.type != AppErrorType.unauthorized) rethrow;
       return null;
     }
   }
@@ -58,7 +40,8 @@ mixin PageAuthMixin<T extends StatefulWidget> on State<T> {
   ) async {
     final claims = await ensureFreshJwt();
     if (claims == null) return null;
-    final roles = RoleUtils.parseRoles(claims['roles']);
+    final profile = await Get.find<UserProfileService>().getProfile();
+    final roles = RoleUtils.parseRoles(profile.roles);
     if (!test(roles)) return const [];
     return roles;
   }
@@ -73,9 +56,8 @@ mixin PageAuthMixin<T extends StatefulWidget> on State<T> {
 
   /// True when the current session's roles may enter management pages.
   Future<bool> currentIsAdmin() async {
-    final claims = await ensureFreshJwt();
-    if (claims == null) return false;
-    return RoleUtils.canManageBusiness(claims['roles']);
+    final roles = await requireManagerRoles();
+    return roles != null && roles.isNotEmpty;
   }
 }
 

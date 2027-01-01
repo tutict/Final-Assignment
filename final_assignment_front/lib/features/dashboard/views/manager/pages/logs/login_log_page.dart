@@ -318,8 +318,8 @@ class _LoginLogPageState extends State<LoginLogPage> with PageAuthMixin {
               ElevatedButton(
                 onPressed: () async {
                   if (formKey.currentState!.validate()) {
-                    if (await ensureFreshJwt() == null) return;
                     try {
+                      if (await ensureFreshJwt() == null) return;
                       final newLog = LoginLog(
                         username: usernameController.text,
                         loginIp: loginIpController.text,
@@ -477,8 +477,8 @@ class _LoginLogPageState extends State<LoginLogPage> with PageAuthMixin {
               ElevatedButton(
                 onPressed: () async {
                   if (formKey.currentState!.validate()) {
-                    if (await ensureFreshJwt() == null) return;
                     try {
+                      if (await ensureFreshJwt() == null) return;
                       final updatedLog = LoginLog(
                         logId: log.logId,
                         username: usernameController.text,
@@ -531,8 +531,8 @@ class _LoginLogPageState extends State<LoginLogPage> with PageAuthMixin {
     );
 
     if (confirmed == true) {
-      if (await ensureFreshJwt() == null) return;
       try {
+        if (await ensureFreshJwt() == null) return;
         await logApi.deleteLoginLog(logId: logId);
         _showSnackBar('日志删除成功');
         await _refreshLogs();
