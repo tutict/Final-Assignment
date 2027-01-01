@@ -91,7 +91,7 @@ func (s *DeductionInformationService) GetDeductionsByHandler(handler string) ([]
 
 func (s *DeductionInformationService) GetDeductionsByTimeRange(start time.Time, end time.Time) ([]domain.DeductionInformation, error) {
 	var deductions []domain.DeductionInformation
-	err := s.DB().Where("deduction_time BETWEEN ? AND ?", start, end).Find(&deductions).Error
+	err := s.DB().Where("deduction_time BETWEEN ? AND ?", domain.LocalDateTimeSQL(&start), domain.LocalDateTimeSQL(&end)).Find(&deductions).Error
 	return deductions, err
 }
 
@@ -103,15 +103,15 @@ func (s *DeductionInformationService) SearchByHandler(handler string, max int) (
 
 func (s *DeductionInformationService) SearchByDeductionTimeRange(start time.Time, end time.Time, max int) ([]domain.DeductionInformation, error) {
 	var deductions []domain.DeductionInformation
-	err := s.DB().Where("deduction_time BETWEEN ? AND ?", start, end).Limit(max).Find(&deductions).Error
+	err := s.DB().Where("deduction_time BETWEEN ? AND ?", domain.LocalDateTimeSQL(&start), domain.LocalDateTimeSQL(&end)).Limit(max).Find(&deductions).Error
 	return deductions, err
 }
 
-func (s *DeductionInformationService) FilterForRequester(username string, elevated bool, deductions []domain.DeductionInformation) []domain.DeductionInformation {
+func (s *DeductionInformationService) FilterForRequester(username string, elevated bool, deductions []domain.DeductionInformation, accountIDs ...uint64) []domain.DeductionInformation {
 	if elevated {
 		return deductions
 	}
-	driverID, ok := shared.RequesterDriverID(s.DB(), username)
+	driverID, ok := shared.RequesterDriverID(s.DB(), username, accountIDs...)
 	if !ok {
 		return []domain.DeductionInformation{}
 	}
@@ -124,22 +124,22 @@ func (s *DeductionInformationService) FilterForRequester(username string, elevat
 	return out
 }
 
-func (s *DeductionInformationService) CanAccess(username string, elevated bool, deduction *domain.DeductionInformation) bool {
+func (s *DeductionInformationService) CanAccess(username string, elevated bool, deduction *domain.DeductionInformation, accountIDs ...uint64) bool {
 	if deduction == nil {
 		return false
 	}
 	if elevated {
 		return true
 	}
-	driverID, ok := shared.RequesterDriverID(s.DB(), username)
+	driverID, ok := shared.RequesterDriverID(s.DB(), username, accountIDs...)
 	return ok && deduction.DriverID == driverID
 }
 
-func (s *DeductionInformationService) ListForRequester(username string, elevated bool) ([]domain.DeductionInformation, error) {
+func (s *DeductionInformationService) ListForRequester(username string, elevated bool, accountIDs ...uint64) ([]domain.DeductionInformation, error) {
 	if elevated {
 		return s.GetAllDeductions()
 	}
-	driverID, ok := shared.RequesterDriverID(s.DB(), username)
+	driverID, ok := shared.RequesterDriverID(s.DB(), username, accountIDs...)
 	if !ok {
 		return []domain.DeductionInformation{}, nil
 	}

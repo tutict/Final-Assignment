@@ -4,7 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"final_assignment_backend_go/project/internal/service/admin"
+	"final_assignment_backend_go/project/internal/repo"
 	"final_assignment_backend_go/project/internal/service/shared"
 	"fmt"
 	"strings"
@@ -33,7 +33,7 @@ type RegisterRequest struct {
 const RegisterStatusCreated = "CREATED"
 
 type AuthWsService struct {
-	users             *admin.UserManagementService
+	users             *repo.AuthAccountRepo
 	tokenProvider     *authcfg.TokenProvider
 	refreshTokens     *RefreshTokenService
 	blacklist         *TokenBlacklistService
@@ -43,7 +43,7 @@ type AuthWsService struct {
 	lastFailedAt      map[string]time.Time
 }
 
-func NewAuthWsService(users *admin.UserManagementService, tokenProvider *authcfg.TokenProvider) *AuthWsService {
+func NewAuthWsService(users *repo.AuthAccountRepo, tokenProvider *authcfg.TokenProvider) *AuthWsService {
 	return &AuthWsService{
 		users:             users,
 		tokenProvider:     tokenProvider,
@@ -59,79 +59,35 @@ func (s *AuthWsService) SetRefreshTokenService(r *RefreshTokenService) { s.refre
 
 func (s *AuthWsService) SetTokenBlacklistService(b *TokenBlacklistService) { s.blacklist = b }
 
-type authAccount struct {
-	UserID        uint64
-	Username      string
-	Password      string
-	Status        string
-	Email         string
-	ContactNumber string
+func (s *AuthWsService) lookupAuthAccount(username string) (*repo.AuthAccount, error) {
+	return s.users.FindByUsername(username)
 }
-
-type sysUserRow struct {
-	UserID        uint64 `gorm:"column:user_id"`
-	Username      string `gorm:"column:username"`
-	Password      string `gorm:"column:password"`
-	Status        string `gorm:"column:status"`
-	Email         string `gorm:"column:email"`
-	ContactNumber string `gorm:"column:contact_number"`
+func (s *AuthWsService) lookupAuthAccountByID(id uint64) (*repo.AuthAccount, error) {
+	return s.users.FindByID(id)
 }
-
-func accountFromSysUser(row sysUserRow) *authAccount {
-	return &authAccount{
-		UserID:        row.UserID,
-		Username:      row.Username,
-		Password:      row.Password,
-		Status:        row.Status,
-		Email:         row.Email,
-		ContactNumber: row.ContactNumber,
+func (s *AuthWsService) requesterAccount(username string, accountIDs ...uint64) (*repo.AuthAccount, error) {
+	if len(accountIDs) > 0 {
+		if accountIDs[0] == 0 {
+			return nil, ErrInvalidCredentials
+		}
+		return s.lookupAuthAccountByID(accountIDs[0])
 	}
+	return s.lookupAuthAccount(username)
 }
 
-func accountFromUserManagement(user *domain.UserManagement) *authAccount {
-	return &authAccount{
-		UserID:        uint64(user.UserID),
-		Username:      user.Username,
-		Password:      user.Password,
-		Status:        user.Status,
-		Email:         user.Email,
-		ContactNumber: user.ContactNumber,
-	}
-}
-
-func (s *AuthWsService) lookupSysUser(query string, args ...interface{}) (*authAccount, error) {
-	var row sysUserRow
-	err := s.users.DB().Table("sys_user").Where(query, args...).Take(&row).Error
+func (s *AuthWsService) ValidateAccount(id uint64) error {
+	user, err := s.lookupAuthAccountByID(id)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	return accountFromSysUser(row), nil
-}
-
-func (s *AuthWsService) lookupAuthAccount(username string) (*authAccount, error) {
-	return s.lookupSysUser("username = ? AND deleted_at IS NULL", strings.TrimSpace(username))
-}
-
-func (s *AuthWsService) lookupAuthAccountByID(userID uint64) (*authAccount, error) {
-	return s.lookupSysUser("user_id = ? AND deleted_at IS NULL", userID)
-}
-
-func (s *AuthWsService) lookupAuthRoles(account *authAccount) ([]string, error) {
-	var roles []string
-	err := s.users.DB().Table("sys_role").
-		Select("sys_role.role_code").
-		Joins("JOIN sys_user_role ON sys_user_role.role_id = sys_role.role_id AND sys_user_role.deleted_at IS NULL").
-		Where("sys_user_role.user_id = ? AND sys_role.deleted_at IS NULL", account.UserID).
-		Pluck("sys_role.role_code", &roles).Error
-	if err != nil {
-		return nil, err
+	if !isActiveUser(user.Status) {
+		return ErrAccountDisabled
 	}
-	if len(roles) > 0 {
-		return roles, nil
-	}
-	return []string{"USER"}, nil
+	return nil
 }
-
+func (s *AuthWsService) lookupAuthRoles(account *repo.AuthAccount) ([]string, error) {
+	return s.users.Roles(account.UserID)
+}
 func (s *AuthWsService) Login(req LoginRequest) (map[string]interface{}, error) {
 	username := strings.TrimSpace(req.Username)
 	if err := s.rejectIfLocked(username); err != nil {
@@ -157,7 +113,7 @@ func (s *AuthWsService) Login(req LoginRequest) (map[string]interface{}, error) 
 	if err != nil {
 		return nil, err
 	}
-	token, err := s.tokenProvider.CreateToken(user.Username, strings.Join(roles, ","))
+	token, err := s.tokenProvider.CreateToken(user.Username, strings.Join(roles, ","), user.UserID)
 	if err != nil {
 		return nil, err
 	}
@@ -209,7 +165,7 @@ func (s *AuthWsService) Refresh(token string) (map[string]interface{}, error) {
 		if err != nil {
 			return nil, err
 		}
-		newAccess, err := s.tokenProvider.CreateToken(user.Username, strings.Join(roles, ","))
+		newAccess, err := s.tokenProvider.CreateToken(user.Username, strings.Join(roles, ","), user.UserID)
 		if err != nil {
 			return nil, err
 		}
@@ -230,28 +186,35 @@ func (s *AuthWsService) Refresh(token string) (map[string]interface{}, error) {
 	}
 
 	// 退化路径：未注入刷新令牌服务时，把传入的 access token 当 refresh token 重签（历史行为）。
-	username, err := s.tokenProvider.GetUsernameFromToken(token)
+	accountID, err := s.tokenProvider.GetAccountIDFromToken(token)
 	if err != nil {
 		return nil, err
 	}
-	roles, err := s.tokenProvider.ExtractRoles(token)
+	user, err := s.lookupAuthAccountByID(accountID)
+	if err != nil {
+		return nil, err
+	}
+	if !isActiveUser(user.Status) {
+		return nil, ErrAccountDisabled
+	}
+	roles, err := s.lookupAuthRoles(user)
 	if err != nil {
 		return nil, err
 	}
 	for i, role := range roles {
 		roles[i] = strings.TrimPrefix(role, "ROLE_")
 	}
-	newToken, err := s.tokenProvider.CreateToken(username, strings.Join(roles, ","))
+	newToken, err := s.tokenProvider.CreateToken(user.Username, strings.Join(roles, ","), user.UserID)
 	if err != nil {
 		return nil, err
 	}
-	return map[string]interface{}{"jwtToken": newToken, "username": username, "roles": roles}, nil
+	return map[string]interface{}{"jwtToken": newToken, "username": user.Username, "roles": roles}, nil
 }
 
 // Logout 登出：撤销该用户所有 refresh token，并把当前 access token 加入黑名单直至其自然过期。
 // 未注入对应服务时静默降级（与历史行为一致）。
 
-func (s *AuthWsService) Logout(username, bearerToken string) error {
+func (s *AuthWsService) Logout(username, bearerToken string, accountIDs ...uint64) error {
 	if username == "" {
 		return ErrInvalidCredentials
 	}
@@ -263,7 +226,7 @@ func (s *AuthWsService) Logout(username, bearerToken string) error {
 			}
 		}
 	}
-	user, err := s.lookupAuthAccount(username)
+	user, err := s.requesterAccount(username, accountIDs...)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			failures = append(failures, ErrInvalidCredentials)
@@ -280,11 +243,11 @@ func (s *AuthWsService) Logout(username, bearerToken string) error {
 
 // GetCurrentUserProfile 返回当前登录用户的档案（身份 + 角色 + 绑定的驾驶员）。
 
-func (s *AuthWsService) GetCurrentUserProfile(username string) (map[string]interface{}, error) {
+func (s *AuthWsService) GetCurrentUserProfile(username string, accountIDs ...uint64) (map[string]interface{}, error) {
 	if strings.TrimSpace(username) == "" {
 		return nil, errors.New("user not found")
 	}
-	user, err := s.lookupAuthAccount(username)
+	user, err := s.requesterAccount(username, accountIDs...)
 	if err != nil {
 		return nil, errors.New("user not found: " + username)
 	}
@@ -307,19 +270,12 @@ func (s *AuthWsService) GetCurrentUserProfile(username string) (map[string]inter
 }
 
 func (s *AuthWsService) lookupDriverProfile(userID uint64) (any, any) {
-	type driverRow struct {
-		DriverID int64  `gorm:"column:driver_id"`
-		Name     string `gorm:"column:name"`
+	id, name, err := s.users.DriverProfile(userID)
+	if err != nil {
+		return nil, nil
 	}
-	var driver driverRow
-	if err := s.users.DB().Table("driver_information").
-		Where("auth_user_id = ? AND deleted_at IS NULL", userID).
-		Take(&driver).Error; err == nil {
-		return driver.DriverID, driver.Name
-	}
-	return nil, nil
+	return id, name
 }
-
 func extractBearer(header string) string {
 	header = strings.TrimSpace(header)
 	if !strings.HasPrefix(header, "Bearer ") {
@@ -339,54 +295,24 @@ func maskPhone(phone string) string {
 	return phone[:3] + "****" + phone[len(phone)-4:]
 }
 
-func (s *AuthWsService) usernameTaken(username string) bool {
-	var count int64
-	if err := s.users.DB().Table("sys_user").Where("username = ? AND deleted_at IS NULL", username).Count(&count).Error; err == nil && count > 0 {
-		return true
-	}
-	return s.users.IsUsernameExists(username)
-}
-
-func (s *AuthWsService) registerSysUser(username, hashed, email, contact string) error {
-	row := map[string]interface{}{
-		"username":       username,
-		"password":       hashed,
-		"status":         "Active",
-		"email":          email,
-		"contact_number": contact,
-	}
-	if err := s.users.DB().Table("sys_user").Create(row).Error; err != nil {
-		return err
-	}
-	var userID uint64
-	if err := s.users.DB().Table("sys_user").Where("username = ? AND deleted_at IS NULL", username).Pluck("user_id", &userID).Error; err != nil || userID == 0 {
-		return err
-	}
-	var roleID uint64
-	_ = s.users.DB().Table("sys_role").Where("role_code IN ? AND deleted_at IS NULL", []string{"USER", "DRIVER"}).Order("role_id").Limit(1).Pluck("role_id", &roleID).Error
-	if roleID > 0 {
-		_ = s.users.DB().Table("sys_user_role").Create(map[string]interface{}{
-			"user_id": userID,
-			"role_id": roleID,
-		}).Error
-	}
-	return nil
-}
-
 func (s *AuthWsService) RegisterUser(req RegisterRequest) (string, error) {
 	if strings.TrimSpace(req.Username) == "" || strings.TrimSpace(req.Password) == "" {
 		return "", errors.New("username and password are required")
 	}
+	if err := shared.ValidateNewPassword(req.Password); err != nil {
+		return "", err
+	}
 	username := strings.TrimSpace(req.Username)
-	if s.usernameTaken(username) {
+	exists, err := s.users.UsernameExists(username)
+	if err != nil {
+		return "", err
+	}
+	if exists {
 		return "", errors.New("username already exists")
 	}
 	hashed, err := shared.HashPassword(req.Password)
 	if err != nil {
 		return "", err
-	}
-	if err := s.registerSysUser(username, hashed, req.Email, req.ContactNumber); err == nil {
-		return RegisterStatusCreated, nil
 	}
 	now := time.Now()
 	user := &domain.UserManagement{
@@ -398,14 +324,14 @@ func (s *AuthWsService) RegisterUser(req RegisterRequest) (string, error) {
 		CreatedTime:   shared.TimePtr(now),
 		ModifiedTime:  shared.TimePtr(now),
 	}
-	if err := s.users.CreateUser(user); err != nil {
+	if err := s.users.Register(user); err != nil {
 		return "", err
 	}
 	return RegisterStatusCreated, nil
 }
 
 func (s *AuthWsService) GetAllUsers() ([]domain.UserManagement, error) {
-	return s.users.GetAllUsers()
+	return s.users.List()
 }
 
 func passwordMatches(stored string, candidate string) bool {
@@ -418,7 +344,9 @@ func passwordMatches(stored string, candidate string) bool {
 	return stored == candidate
 }
 
-func isActiveUser(status string) bool {
+func isActiveUser(status string) bool { return IsActiveUser(status) }
+
+func IsActiveUser(status string) bool {
 	if status == "" {
 		return true
 	}
@@ -479,6 +407,6 @@ func loginStateKey(username string) string {
 // AuthService is the canonical auth application service name.
 type AuthService = AuthWsService
 
-func NewAuthService(users *admin.UserManagementService, tokenProvider *authcfg.TokenProvider) *AuthWsService {
+func NewAuthService(users *repo.AuthAccountRepo, tokenProvider *authcfg.TokenProvider) *AuthWsService {
 	return NewAuthWsService(users, tokenProvider)
 }

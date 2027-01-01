@@ -175,15 +175,17 @@ type RagRetrievalQuery struct {
 }
 
 type RagAccessContext struct {
-	UserID     string
-	Roles      []string
-	Department string
+	UserID       string
+	IdentityKind string
+	Roles        []string
+	Department   string
 }
 
 type RagAccessFilter struct {
-	UserID     string
-	Roles      []string
-	Department string
+	UserID       string
+	IdentityKind string
+	Roles        []string
+	Department   string
 }
 
 type RagRetrievalResult struct {

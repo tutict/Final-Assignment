@@ -120,7 +120,12 @@ func (wth *WsTicketHandler) IssueTicketFromAuth(c *gin.Context) {
 	}
 
 	// Issue ticket
-	ticket, err := wth.wsTicketService.Issue(username.(string), roles)
+	accountID := c.GetUint64("authUserID")
+	if accountID == 0 {
+		c.AbortWithStatus(http.StatusUnauthorized)
+		return
+	}
+	ticket, err := wth.wsTicketService.Issue(username.(string), roles, accountID)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{
 			"error": "Failed to issue ticket",

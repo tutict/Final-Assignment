@@ -66,7 +66,7 @@ func (vc *VehicleController) SearchByLicense(c *gin.Context) {
 		return
 	}
 	vehicle, err := vc.vehicleService.GetByLicensePlate(lp)
-	if err != nil || vehicle == nil || !vc.vehicleService.CanAccess(c.GetString("username"), Unscoped(c, ResourceVehicles), vehicle) {
+	if err != nil || vehicle == nil || !vc.vehicleService.CanAccess(c.GetString("username"), Unscoped(c, ResourceVehicles), vehicle, requesterAccountIDs(c)...) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "vehicle not found"})
 		return
 	}
@@ -114,7 +114,7 @@ func (vc *VehicleController) SearchGeneral(c *gin.Context) {
 }
 
 func (vc *VehicleController) scopedVehicles(c *gin.Context, list []domain.VehicleInformation) []domain.VehicleInformation {
-	return vc.vehicleService.FilterForRequester(c.GetString("username"), Unscoped(c, ResourceVehicles), list)
+	return vc.vehicleService.FilterForRequester(c.GetString("username"), Unscoped(c, ResourceVehicles), list, requesterAccountIDs(c)...)
 }
 
 func (vc *VehicleController) SearchVehicles(c *gin.Context) {
@@ -127,7 +127,7 @@ func (vc *VehicleController) SearchVehicles(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
-	c.JSON(http.StatusOK, vc.vehicleService.FilterForRequester(c.GetString("username"), Unscoped(c, ResourceVehicles), vehicles))
+	c.JSON(http.StatusOK, vc.vehicleService.FilterForRequester(c.GetString("username"), Unscoped(c, ResourceVehicles), vehicles, requesterAccountIDs(c)...))
 }
 
 func (vc *VehicleController) GetLicensePlateAutocomplete(c *gin.Context) {
@@ -201,7 +201,7 @@ func (vc *VehicleController) CreateVehicle(c *gin.Context) {
 func (vc *VehicleController) GetVehicleById(c *gin.Context) {
 	id, _ := strconv.Atoi(c.Param("vehicleId"))
 	vehicle, err := vc.vehicleService.GetById(id)
-	if err != nil || !vc.vehicleService.CanAccess(c.GetString("username"), Unscoped(c, ResourceVehicles), vehicle) {
+	if err != nil || !vc.vehicleService.CanAccess(c.GetString("username"), Unscoped(c, ResourceVehicles), vehicle, requesterAccountIDs(c)...) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "vehicle not found"})
 		return
 	}
@@ -211,7 +211,7 @@ func (vc *VehicleController) GetVehicleById(c *gin.Context) {
 func (vc *VehicleController) GetVehicleByLicensePlate(c *gin.Context) {
 	lp := c.Param("licensePlate")
 	vehicle, err := vc.vehicleService.GetByLicensePlate(lp)
-	if err != nil || !vc.vehicleService.CanAccess(c.GetString("username"), Unscoped(c, ResourceVehicles), vehicle) {
+	if err != nil || !vc.vehicleService.CanAccess(c.GetString("username"), Unscoped(c, ResourceVehicles), vehicle, requesterAccountIDs(c)...) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "vehicle not found"})
 		return
 	}
@@ -219,19 +219,19 @@ func (vc *VehicleController) GetVehicleByLicensePlate(c *gin.Context) {
 }
 
 func (vc *VehicleController) GetAllVehicles(c *gin.Context) {
-	c.JSON(http.StatusOK, vc.vehicleService.ListForRequester(c.GetString("username"), Unscoped(c, ResourceVehicles)))
+	c.JSON(http.StatusOK, vc.vehicleService.ListForRequester(c.GetString("username"), Unscoped(c, ResourceVehicles), requesterAccountIDs(c)...))
 }
 
 func (vc *VehicleController) GetByType(c *gin.Context) {
 	typ := c.Param("vehicleType")
 	list := vc.vehicleService.GetByType(typ)
-	c.JSON(http.StatusOK, vc.vehicleService.FilterForRequester(c.GetString("username"), Unscoped(c, ResourceVehicles), list))
+	c.JSON(http.StatusOK, vc.vehicleService.FilterForRequester(c.GetString("username"), Unscoped(c, ResourceVehicles), list, requesterAccountIDs(c)...))
 }
 
 func (vc *VehicleController) GetByOwnerName(c *gin.Context) {
 	name := c.Param("ownerName")
 	list := vc.vehicleService.GetByOwnerName(name)
-	c.JSON(http.StatusOK, vc.vehicleService.FilterForRequester(c.GetString("username"), Unscoped(c, ResourceVehicles), list))
+	c.JSON(http.StatusOK, vc.vehicleService.FilterForRequester(c.GetString("username"), Unscoped(c, ResourceVehicles), list, requesterAccountIDs(c)...))
 }
 
 func (vc *VehicleController) GetByDriverId(c *gin.Context) {
@@ -241,7 +241,7 @@ func (vc *VehicleController) GetByDriverId(c *gin.Context) {
 		return
 	}
 	if !Unscoped(c, ResourceVehicles) {
-		c.JSON(http.StatusOK, vc.vehicleService.ListForRequester(c.GetString("username"), false))
+		c.JSON(http.StatusOK, vc.vehicleService.ListForRequester(c.GetString("username"), false, requesterAccountIDs(c)...))
 		return
 	}
 	c.JSON(http.StatusOK, vc.vehicleService.GetByDriverId(driverID))
@@ -259,7 +259,7 @@ func (vc *VehicleController) GetByIdCardNumber(c *gin.Context) {
 func (vc *VehicleController) GetByStatus(c *gin.Context) {
 	status := c.Param("status")
 	list := vc.vehicleService.GetByStatus(status)
-	c.JSON(http.StatusOK, vc.vehicleService.FilterForRequester(c.GetString("username"), Unscoped(c, ResourceVehicles), list))
+	c.JSON(http.StatusOK, vc.vehicleService.FilterForRequester(c.GetString("username"), Unscoped(c, ResourceVehicles), list, requesterAccountIDs(c)...))
 }
 
 func (vc *VehicleController) UpdateVehicle(c *gin.Context) {

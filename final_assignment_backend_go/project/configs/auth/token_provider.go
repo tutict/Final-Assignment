@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"log"
+	"strconv"
 	"strings"
 	"time"
 
@@ -131,9 +132,15 @@ func (p *TokenProvider) StopRotation() {
 }
 
 // CreateToken 创建 JWT，含用户名与角色。
-func (p *TokenProvider) CreateToken(username string, roles string) (string, error) {
+func (p *TokenProvider) CreateToken(username string, roles string, accountIDs ...uint64) (string, error) {
 	now := time.Now()
 	claims := p.baseClaims(username, roles, now)
+	if len(accountIDs) > 0 {
+		if accountIDs[0] == 0 {
+			return "", errors.New("account id must be positive")
+		}
+		claims["uid"] = strconv.FormatUint(accountIDs[0], 10)
+	}
 	if p.algorithm == AlgorithmMLDSA65 {
 		return BuildMLDSAToken(claims, p.mlDsaKeyRing)
 	}
@@ -240,6 +247,23 @@ func (p *TokenProvider) GetUsernameFromToken(tokenString string) (string, error)
 }
 
 // Algorithm 返回当前签名算法。
+func (p *TokenProvider) GetAccountIDFromToken(tokenString string) (uint64, error) {
+	claims, err := p.parseClaims(tokenString)
+	if err != nil {
+		return 0, err
+	}
+	text, ok := claims["uid"].(string)
+	if !ok {
+		return 0, errors.New("signed account identity is required")
+	}
+	id, err := strconv.ParseUint(text, 10, 64)
+	if err != nil || id == 0 || strconv.FormatUint(id, 10) != text {
+		return 0, errors.New("invalid signed account identity")
+	}
+	return id, nil
+}
+
+// Algorithm returns the signing algorithm.
 func (p *TokenProvider) Algorithm() Algorithm { return p.algorithm }
 
 func (p *TokenProvider) parseClaims(tokenString string) (jwt.MapClaims, error) {

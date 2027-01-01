@@ -126,7 +126,7 @@ func (h *AuthHandler) Logout(c *gin.Context) {
 		return
 	}
 	bearer := c.GetHeader("Authorization")
-	if err := h.service.Logout(usernameStr, bearer); err != nil {
+	if err := h.service.Logout(usernameStr, bearer, requesterAccountIDs(c)...); err != nil {
 		h.logger.Error("Logout failed for %s: %v", usernameStr, err)
 		writeAuthFailure(c, err)
 		return
@@ -151,7 +151,7 @@ func (h *AuthHandler) GetCurrentUser(c *gin.Context) {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "authenticated user is required"})
 		return
 	}
-	profile, err := h.service.GetCurrentUserProfile(usernameStr)
+	profile, err := h.service.GetCurrentUserProfile(usernameStr, requesterAccountIDs(c)...)
 	if err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
 		return

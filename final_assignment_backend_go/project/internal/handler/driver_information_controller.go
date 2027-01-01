@@ -5,11 +5,9 @@ import (
 	"errors"
 	"final_assignment_backend_go/project/internal/reliability"
 	"io"
-	"log"
 	"net/http"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/gin-gonic/gin"
 
@@ -85,7 +83,7 @@ func (c *DriverInformationController) GetDriverById(ctx *gin.Context) {
 	}
 
 	driver, err := c.driverService.GetDriverById(id)
-	if err != nil || !c.driverService.CanAccess(ctx.GetString("username"), Unscoped(ctx, ResourceDrivers), driver) {
+	if err != nil || !c.driverService.CanAccess(ctx.GetString("username"), Unscoped(ctx, ResourceDrivers), driver, requesterAccountIDs(ctx)...) {
 		ctx.JSON(http.StatusNotFound, gin.H{"error": "driver not found"})
 		return
 	}
@@ -94,7 +92,7 @@ func (c *DriverInformationController) GetDriverById(ctx *gin.Context) {
 
 // GetAllDrivers 获取所有司机信息
 func (c *DriverInformationController) GetAllDrivers(ctx *gin.Context) {
-	drivers, err := c.driverService.ListForRequester(ctx.GetString("username"), Unscoped(ctx, ResourceDrivers))
+	drivers, err := c.driverService.ListForRequester(ctx.GetString("username"), Unscoped(ctx, ResourceDrivers), requesterAccountIDs(ctx)...)
 	if err != nil {
 		ctx.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
@@ -130,7 +128,6 @@ func (c *DriverInformationController) UpdateDriver(ctx *gin.Context) {
 		return
 	}
 
-	c.updateUserModifiedTime(id)
 	ctx.JSON(http.StatusOK, apiOK(updated))
 }
 
@@ -184,12 +181,7 @@ func (c *DriverInformationController) UpdateDriverName(ctx *gin.Context) {
 		return
 	}
 
-	driver, err := c.driverService.GetDriverById(id)
-	if err != nil {
-		ctx.JSON(http.StatusNotFound, gin.H{"error": "driver not found"})
-		return
-	}
-	driver.Name = name
+	driver := &domain.DriverInformation{DriverID: id, Name: name}
 
 	if err := c.driverService.CheckAndInsertIdempotency(idempotencyKey, driver, "update"); err != nil {
 		if errors.Is(err, reliability.ErrReplay) || errors.Is(err, reliability.ErrConflict) || errors.Is(err, reliability.ErrInProgress) {
@@ -200,7 +192,6 @@ func (c *DriverInformationController) UpdateDriverName(ctx *gin.Context) {
 		return
 	}
 
-	c.updateUserModifiedTime(id)
 	ctx.Status(http.StatusNoContent)
 }
 
@@ -222,12 +213,7 @@ func (c *DriverInformationController) UpdateDriverContactNumber(ctx *gin.Context
 		return
 	}
 
-	driver, err := c.driverService.GetDriverById(id)
-	if err != nil {
-		ctx.JSON(http.StatusNotFound, gin.H{"error": "driver not found"})
-		return
-	}
-	driver.ContactNumber = contactNumber
+	driver := &domain.DriverInformation{DriverID: id, ContactNumber: contactNumber}
 
 	if err := c.driverService.CheckAndInsertIdempotency(idempotencyKey, driver, "update"); err != nil {
 		if errors.Is(err, reliability.ErrReplay) || errors.Is(err, reliability.ErrConflict) || errors.Is(err, reliability.ErrInProgress) {
@@ -238,7 +224,6 @@ func (c *DriverInformationController) UpdateDriverContactNumber(ctx *gin.Context
 		return
 	}
 
-	c.updateUserModifiedTime(id)
 	ctx.Status(http.StatusNoContent)
 }
 
@@ -260,12 +245,7 @@ func (c *DriverInformationController) UpdateDriverIdCardNumber(ctx *gin.Context)
 		return
 	}
 
-	driver, err := c.driverService.GetDriverById(id)
-	if err != nil {
-		ctx.JSON(http.StatusNotFound, gin.H{"error": "driver not found"})
-		return
-	}
-	driver.IDCardNumber = idCardNumber
+	driver := &domain.DriverInformation{DriverID: id, IDCardNumber: idCardNumber}
 
 	if err := c.driverService.CheckAndInsertIdempotency(idempotencyKey, driver, "update"); err != nil {
 		if errors.Is(err, reliability.ErrReplay) || errors.Is(err, reliability.ErrConflict) || errors.Is(err, reliability.ErrInProgress) {
@@ -276,7 +256,6 @@ func (c *DriverInformationController) UpdateDriverIdCardNumber(ctx *gin.Context)
 		return
 	}
 
-	c.updateUserModifiedTime(id)
 	ctx.Status(http.StatusNoContent)
 }
 
@@ -330,7 +309,7 @@ func (c *DriverInformationController) SearchByLicenseNumber(ctx *gin.Context) {
 		ctx.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
-	ctx.JSON(http.StatusOK, c.driverService.FilterForRequester(ctx.GetString("username"), Unscoped(ctx, ResourceDrivers), results))
+	ctx.JSON(http.StatusOK, c.driverService.FilterForRequester(ctx.GetString("username"), Unscoped(ctx, ResourceDrivers), results, requesterAccountIDs(ctx)...))
 }
 
 // SearchByName 按姓名搜索
@@ -344,22 +323,7 @@ func (c *DriverInformationController) SearchByName(ctx *gin.Context) {
 		ctx.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
-	ctx.JSON(http.StatusOK, c.driverService.FilterForRequester(ctx.GetString("username"), Unscoped(ctx, ResourceDrivers), results))
-}
-
-// 更新用户管理修改时间
-func (c *DriverInformationController) updateUserModifiedTime(driverId int) {
-	user, err := c.userService.GetUserById(driverId)
-	if err != nil {
-		log.Printf("No UserManagement found for driverId %d", driverId)
-		return
-	}
-	user.ModifiedTime = serviceTimePtr(time.Now())
-	c.userService.UpdateUser(user)
-}
-
-func serviceTimePtr(t time.Time) *time.Time {
-	return &t
+	ctx.JSON(http.StatusOK, c.driverService.FilterForRequester(ctx.GetString("username"), Unscoped(ctx, ResourceDrivers), results, requesterAccountIDs(ctx)...))
 }
 
 func searchQuery(ctx *gin.Context) string {

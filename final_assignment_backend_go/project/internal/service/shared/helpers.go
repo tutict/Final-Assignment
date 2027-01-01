@@ -65,16 +65,22 @@ func IsMissingTable(err error) bool {
 	return strings.Contains(msg, "1146") || strings.Contains(msg, "doesn't exist") || strings.Contains(msg, "does not exist")
 }
 
-func RequesterDriverID(db *gorm.DB, username string) (int, bool) {
+func RequesterDriverID(db *gorm.DB, username string, accountIDs ...uint64) (int, bool) {
 	username = strings.TrimSpace(username)
-	if username == "" {
+	if len(accountIDs) > 0 && accountIDs[0] == 0 || len(accountIDs) == 0 && username == "" {
 		return 0, false
 	}
 	var id int
-	err := db.Table("driver_information").
+	query := db.Table("driver_information").
 		Select("driver_information.driver_id").
 		Joins("JOIN sys_user ON sys_user.user_id = driver_information.auth_user_id AND sys_user.deleted_at IS NULL").
-		Where("sys_user.username = ? AND driver_information.deleted_at IS NULL", username).
+		Where("driver_information.deleted_at IS NULL")
+	if len(accountIDs) > 0 {
+		query = query.Where("sys_user.user_id = ?", accountIDs[0])
+	} else {
+		query = query.Where("sys_user.username = ?", username)
+	}
+	err := query.
 		Limit(1).
 		Scan(&id).Error
 	return id, err == nil && id > 0
@@ -112,15 +118,21 @@ func AtoiDefault(value string, fallback int) int {
 	return fallback
 }
 
-func RequesterAuthUserID(db *gorm.DB, username string) (int64, bool) {
+func RequesterAuthUserID(db *gorm.DB, username string, accountIDs ...uint64) (int64, bool) {
 	username = strings.TrimSpace(username)
-	if username == "" {
+	if len(accountIDs) > 0 && accountIDs[0] == 0 || len(accountIDs) == 0 && username == "" {
 		return 0, false
 	}
 	var id int64
-	err := db.Table("sys_user").
+	query := db.Table("sys_user").
 		Select("user_id").
-		Where("username = ? AND deleted_at IS NULL", username).
+		Where("deleted_at IS NULL")
+	if len(accountIDs) > 0 {
+		query = query.Where("user_id = ?", accountIDs[0])
+	} else {
+		query = query.Where("username = ?", username)
+	}
+	err := query.
 		Limit(1).
 		Scan(&id).Error
 	return id, err == nil && id > 0

@@ -13,16 +13,16 @@ type DriverInformation struct {
 	Name                string         `gorm:"column:name" json:"name"`
 	IDCardNumber        string         `gorm:"column:id_card_number" json:"idCardNumber"`
 	Gender              string         `gorm:"column:gender" json:"gender"`
-	Birthdate           *time.Time     `gorm:"column:birthdate" json:"birthdate"`
+	Birthdate           *time.Time     `gorm:"column:birthdate;type:date;serializer:calendarDate" json:"birthdate"`
 	ContactNumber       string         `gorm:"column:contact_number" json:"contactNumber"`
 	Email               string         `gorm:"column:email" json:"email"`
 	Address             string         `gorm:"column:address" json:"address"`
 	DriverLicenseNumber string         `gorm:"column:driver_license_number" json:"driverLicenseNumber"`
 	LicenseType         string         `gorm:"column:license_type" json:"licenseType"`
 	AllowedVehicleType  string         `gorm:"-" json:"allowedVehicleType"`
-	FirstLicenseDate    *time.Time     `gorm:"column:first_license_date" json:"firstLicenseDate"`
-	IssueDate           *time.Time     `gorm:"column:issue_date" json:"issueDate"`
-	ExpiryDate          *time.Time     `gorm:"column:expiry_date" json:"expiryDate"`
+	FirstLicenseDate    *time.Time     `gorm:"column:first_license_date;type:date;serializer:calendarDate" json:"firstLicenseDate"`
+	IssueDate           *time.Time     `gorm:"column:issue_date;type:date;serializer:calendarDate" json:"issueDate"`
+	ExpiryDate          *time.Time     `gorm:"column:expiry_date;type:date;serializer:calendarDate" json:"expiryDate"`
 	IssuingAuthority    string         `gorm:"column:issuing_authority" json:"issuingAuthority"`
 	CurrentPoints       int            `gorm:"column:current_points" json:"currentPoints"`
 	TotalDeductedPoints int            `gorm:"column:total_deducted_points" json:"totalDeductedPoints"`

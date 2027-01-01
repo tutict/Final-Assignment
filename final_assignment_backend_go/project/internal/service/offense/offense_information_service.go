@@ -31,6 +31,9 @@ func (s *OffenseInformationService) WithDB(db *gorm.DB) *OffenseInformationServi
 }
 
 func (s *OffenseInformationService) CheckAndInsertIdempotency(key string, offense *domain.OffenseInformation, operation string) error {
+	if offense != nil {
+		offense.OffenseTime = domain.AsLocalDateTime(offense.OffenseTime)
+	}
 	return shared.WithIdempotency(s.DB(), key, "offense:"+operation, offense, func(tx *gorm.DB) error {
 		if err := s.WithDB(tx).resolveParties(offense); err != nil {
 			return err
@@ -83,7 +86,7 @@ func (s *OffenseInformationService) DeleteOffense(id int) error {
 
 func (s *OffenseInformationService) GetOffensesByTimeRange(start time.Time, end time.Time) ([]domain.OffenseInformation, error) {
 	var offenses []domain.OffenseInformation
-	err := s.DB().Where("offense_time BETWEEN ? AND ?", start, end).Find(&offenses).Error
+	err := s.DB().Where("offense_time BETWEEN ? AND ?", domain.LocalDateTimeSQL(&start), domain.LocalDateTimeSQL(&end)).Find(&offenses).Error
 	s.enrichOffenses(offenses)
 	return offenses, err
 }
@@ -122,11 +125,11 @@ func (s *OffenseInformationService) searchOffenses(column string, query string, 
 	return offenses, err
 }
 
-func (s *OffenseInformationService) FilterForRequester(username string, elevated bool, offenses []domain.OffenseInformation) []domain.OffenseInformation {
+func (s *OffenseInformationService) FilterForRequester(username string, elevated bool, offenses []domain.OffenseInformation, accountIDs ...uint64) []domain.OffenseInformation {
 	if elevated {
 		return offenses
 	}
-	driverID, ok := shared.RequesterDriverID(s.DB(), username)
+	driverID, ok := shared.RequesterDriverID(s.DB(), username, accountIDs...)
 	if !ok {
 		return []domain.OffenseInformation{}
 	}
@@ -139,22 +142,22 @@ func (s *OffenseInformationService) FilterForRequester(username string, elevated
 	return out
 }
 
-func (s *OffenseInformationService) CanAccess(username string, elevated bool, offense *domain.OffenseInformation) bool {
+func (s *OffenseInformationService) CanAccess(username string, elevated bool, offense *domain.OffenseInformation, accountIDs ...uint64) bool {
 	if offense == nil {
 		return false
 	}
 	if elevated {
 		return true
 	}
-	driverID, ok := shared.RequesterDriverID(s.DB(), username)
+	driverID, ok := shared.RequesterDriverID(s.DB(), username, accountIDs...)
 	return ok && offense.DriverID != nil && *offense.DriverID == driverID
 }
 
-func (s *OffenseInformationService) ListForRequester(username string, elevated bool) ([]domain.OffenseInformation, error) {
+func (s *OffenseInformationService) ListForRequester(username string, elevated bool, accountIDs ...uint64) ([]domain.OffenseInformation, error) {
 	if elevated {
 		return s.GetAllOffenses()
 	}
-	driverID, ok := shared.RequesterDriverID(s.DB(), username)
+	driverID, ok := shared.RequesterDriverID(s.DB(), username, accountIDs...)
 	if !ok {
 		return []domain.OffenseInformation{}, nil
 	}

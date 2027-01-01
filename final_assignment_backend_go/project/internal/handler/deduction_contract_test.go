@@ -41,13 +41,15 @@ func (s deductionStub) SearchByHandler(string, int) ([]domain.DeductionInformati
 	}
 	return s.items[:1], nil
 }
-func (s deductionStub) ListForRequester(string, bool) ([]domain.DeductionInformation, error) {
+func (s deductionStub) ListForRequester(string, bool, ...uint64) ([]domain.DeductionInformation, error) {
 	return s.items, nil
 }
-func (deductionStub) FilterForRequester(_ string, _ bool, items []domain.DeductionInformation) []domain.DeductionInformation {
+func (deductionStub) FilterForRequester(_ string, _ bool, items []domain.DeductionInformation, accountIDs ...uint64) []domain.DeductionInformation {
 	return items
 }
-func (deductionStub) CanAccess(string, bool, *domain.DeductionInformation) bool { return true }
+func (deductionStub) CanAccess(string, bool, *domain.DeductionInformation, ...uint64) bool {
+	return true
+}
 
 func TestDeductionRoutesMatchFrontend(t *testing.T) {
 	gin.SetMode(gin.TestMode)

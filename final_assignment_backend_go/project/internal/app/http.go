@@ -60,9 +60,6 @@ func RegisterHTTP(router *gin.Engine, gormDB *gorm.DB, userService *admin.UserMa
 	handler.NewOffenseDetailsViewController(offenseDetailsService).RegisterRoutes(api)
 	handler.RegisterRagAdminRoutes(router, ragRuntime)
 	feedbackService := business.NewConsultationFeedbackService(gormDB)
-	if err := feedbackService.EnsureTable(); err != nil {
-		panic("ensure consultation_feedback: " + err.Error())
-	}
 	handler.NewFeedbackController(feedbackService).RegisterRoutes(router)
 	handler.NewCacheController().RegisterRoutes(router)
 	(&handler.OffenseInformationController{Service: offenseService}).RegisterRoutes(root)
@@ -96,6 +93,7 @@ func registerAppealRoutes(router *gin.Engine, controller *handler.AppealHandler)
 	group := router.Group("/api/appeals")
 	group.POST("", controller.CreateAppeal)
 	group.GET("", controller.GetAllAppeals)
+	group.GET("/page", controller.GetPage)
 	group.GET("/status/:status", controller.GetAppealsByProcessStatus)
 	group.GET("/name/:name", controller.GetAppealsByAppellantName)
 	group.GET("/id-card/:idCard", controller.GetAppealsByIdCardNumber)

@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"fmt"
+	"gorm.io/gorm"
 	"log"
 	"net"
 	"net/http"
@@ -30,12 +32,14 @@ import (
 	gozerorag "final_assignment_backend_go/project/internal/gozero/rag"
 	"final_assignment_backend_go/project/internal/handler"
 	"final_assignment_backend_go/project/internal/provider"
+	"final_assignment_backend_go/project/internal/realtime"
 	"final_assignment_backend_go/project/internal/reliability"
 	"final_assignment_backend_go/project/internal/repo"
 	"final_assignment_backend_go/project/internal/service/admin"
 	aisvc "final_assignment_backend_go/project/internal/service/ai"
 	"final_assignment_backend_go/project/internal/service/appeal"
 	authsvc "final_assignment_backend_go/project/internal/service/auth"
+	"final_assignment_backend_go/project/internal/service/business"
 	"final_assignment_backend_go/project/internal/service/offense"
 	ragsvc "final_assignment_backend_go/project/internal/service/rag"
 
@@ -73,6 +77,9 @@ func buildGuardrail(aiProvider aisvc.AiProvider, cfg *aiconfig.AiChatConfig) *gu
 func main() {
 	// 初始化数据库
 	db := config.InitDB()
+	if err := business.NewConsultationFeedbackService(db).EnsureTable(); err != nil {
+		log.Fatalf("initialize consultation_feedback: %v", err)
+	}
 	tokenProvider := initTokenProvider()
 
 	// 初始化 Docker 容器
@@ -182,7 +189,7 @@ func main() {
 
 	// 初始化用户和认证服务
 	userService := admin.NewUserManagementService(repo.NewUserManagementRepo(db))
-	authService := authsvc.NewAuthWsService(userService, tokenProvider)
+	authService := authsvc.NewAuthWsService(repo.NewAuthAccountRepo(db), tokenProvider)
 	authService.SetRefreshTokenService(refreshTokenService)
 	authService.SetTokenBlacklistService(blacklistService)
 	defer tokenProvider.StopRotation()
@@ -193,7 +200,7 @@ func main() {
 	router.Use(devCorsMiddleware())
 	router.Use(handler.FlexibleLocalTimeBody())
 	router.Use(global_exception.GlobalExceptionHandler())
-	router.Use(optionalPrincipal(tokenProvider, blacklistService))
+	router.Use(optionalPrincipal(tokenProvider, blacklistService, repo.NewAuthAccountRepo(db)))
 
 	// 公开路由
 	router.Use(reliability.Trace())
@@ -223,10 +230,10 @@ func main() {
 	// WebSocket Ticket 校验/统计为公开只读接口；签发需要登录后从 JWT 派生身份。
 	router.GET("/api/ws-ticket/validate", handler.NewWsTicketHandler(wsTicketService).ValidateTicket)
 	router.GET("/api/ws-ticket/stats", handler.NewWsTicketHandler(wsTicketService).GetStats)
-	registerEventBusRoute(router)
+	registerAccountEventBusRoute(router, repo.NewAuthAccountRepo(db), wsTicketService)
 
 	// 需要认证的路由
-	router.Use(requiredPrincipal(tokenProvider, blacklistService), accessPolicy())
+	router.Use(requiredPrincipal(tokenProvider, blacklistService, repo.NewAuthAccountRepo(db)), accessPolicy())
 	// 动作编排按登录角色返回导航动作，匿名请求 401，对齐 Spring 的鉴权语义。
 	if aiChatHandler != nil {
 		router.GET("/api/ai/chat/actions", aiChatHandler.GetChatActions)
@@ -310,7 +317,11 @@ func devCorsMiddleware() gin.HandlerFunc {
 	}
 }
 
-func registerEventBusRoute(router *gin.Engine) {
+func registerEventBusRoute(router *gin.Engine, ticketServices ...*auth.WsTicketService) {
+	registerAccountEventBusRoute(router, nil, ticketServices...)
+}
+
+func registerAccountEventBusRoute(router *gin.Engine, accounts *repo.AuthAccountRepo, ticketServices ...*auth.WsTicketService) {
 	upgrader := websocket.Upgrader{
 		ReadBufferSize:  1024,
 		WriteBufferSize: 1024,
@@ -320,11 +331,35 @@ func registerEventBusRoute(router *gin.Engine) {
 	}
 
 	router.GET("/eventbus/websocket", func(c *gin.Context) {
+		accountID := c.GetUint64("authUserID")
+		if value := c.Query("ws_ticket"); value != "" {
+			if len(ticketServices) == 0 {
+				c.AbortWithStatus(http.StatusUnauthorized)
+				return
+			}
+			ticket, ok := ticketServices[0].Consume(value)
+			if !ok {
+				c.AbortWithStatus(http.StatusUnauthorized)
+				return
+			}
+			accountID = ticket.AccountID
+		}
+		if accountID == 0 {
+			c.AbortWithStatus(http.StatusUnauthorized)
+			return
+		}
+		if status := eventAccountStatus(accounts, accountID); status != 0 {
+			c.AbortWithStatus(status)
+			return
+		}
 		conn, err := upgrader.Upgrade(c.Writer, c.Request, nil)
 		if err != nil {
 			return
 		}
 		defer conn.Close()
+		events, cancel := realtime.Default.Subscribe(accountID)
+		defer cancel()
+		conn.SetReadLimit(16384)
 
 		done := make(chan struct{})
 		go func() {
@@ -344,11 +379,42 @@ func registerEventBusRoute(router *gin.Engine) {
 				return
 			case <-done:
 				return
+			case event, ok := <-events:
+				if !ok {
+					return
+				}
+				if eventAccountStatus(accounts, accountID) != 0 {
+					return
+				}
+				if err := conn.SetWriteDeadline(time.Now().Add(5 * time.Second)); err != nil {
+					return
+				}
+				if err := conn.WriteJSON(event); err != nil {
+					return
+				}
 			case <-ping.C:
 				_ = conn.WriteControl(websocket.PingMessage, nil, time.Now().Add(5*time.Second))
 			}
 		}
 	})
+}
+
+// A connected recipient must still be active when a private event is sent.
+func eventAccountStatus(accounts *repo.AuthAccountRepo, accountID uint64) int {
+	if accounts == nil {
+		return 0
+	}
+	user, err := accounts.FindByID(accountID)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return http.StatusUnauthorized
+	}
+	if err != nil {
+		return http.StatusServiceUnavailable
+	}
+	if !authsvc.IsActiveUser(user.Status) {
+		return http.StatusUnauthorized
+	}
+	return 0
 }
 
 func isAllowedBrowserOrigin(origin string) bool {
@@ -480,19 +546,19 @@ func splitColon(s string) []string {
 	return out
 }
 
-func optionalPrincipal(provider *authcfg.TokenProvider, blacklist *authsvc.TokenBlacklistService) gin.HandlerFunc {
+func optionalPrincipal(provider *authcfg.TokenProvider, blacklist *authsvc.TokenBlacklistService, accounts ...*repo.AuthAccountRepo) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		_, _ = attachPrincipal(c, provider, blacklist)
+		_, _ = attachPrincipal(c, provider, blacklist, accounts...)
 		c.Next()
 	}
 }
 
-func requiredPrincipal(provider *authcfg.TokenProvider, blacklist *authsvc.TokenBlacklistService) gin.HandlerFunc {
+func requiredPrincipal(provider *authcfg.TokenProvider, blacklist *authsvc.TokenBlacklistService, accounts ...*repo.AuthAccountRepo) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if ok, err := attachPrincipal(c, provider, blacklist); !ok {
+		if ok, err := attachPrincipal(c, provider, blacklist, accounts...); !ok {
 			status := http.StatusUnauthorized
 			message := "unauthorized"
-			if errors.Is(err, authsvc.ErrRedisUnavailable) {
+			if errors.Is(err, authsvc.ErrRedisUnavailable) || errors.Is(err, authsvc.ErrDependencyUnavailable) {
 				reliability.NoteDependencyTimeout()
 				c.Header("Retry-After", "1")
 				c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"errorCode": "DEPENDENCY_TIMEOUT"})
@@ -512,7 +578,7 @@ func accessPolicy() gin.HandlerFunc {
 	return handler.AccessPolicy()
 }
 
-func attachPrincipal(c *gin.Context, provider *authcfg.TokenProvider, blacklist *authsvc.TokenBlacklistService) (bool, error) {
+func attachPrincipal(c *gin.Context, provider *authcfg.TokenProvider, blacklist *authsvc.TokenBlacklistService, accounts ...*repo.AuthAccountRepo) (bool, error) {
 	token := authorizationToken(c.GetHeader("Authorization"))
 	if token == "" {
 		return false, nil
@@ -536,6 +602,28 @@ func attachPrincipal(c *gin.Context, provider *authcfg.TokenProvider, blacklist 
 	roles, err := provider.ExtractRoles(token)
 	if err != nil {
 		return false, err
+	}
+	if len(accounts) > 0 {
+		id, err := provider.GetAccountIDFromToken(token)
+		if err != nil {
+			return false, err
+		}
+		user, err := accounts[0].FindByID(id)
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return false, authsvc.ErrInvalidCredentials
+		}
+		if err != nil {
+			return false, fmt.Errorf("%w: %w", authsvc.ErrDependencyUnavailable, err)
+		}
+		if !authsvc.IsActiveUser(user.Status) {
+			return false, authsvc.ErrAccountDisabled
+		}
+		roles, err = accounts[0].Roles(id)
+		if err != nil {
+			return false, fmt.Errorf("%w: %w", authsvc.ErrDependencyUnavailable, err)
+		}
+		username = user.Username
+		c.Set("authUserID", id)
 	}
 	c.Set("username", username)
 	c.Set("roles", roles)
@@ -643,5 +731,8 @@ func ragAccessContext(c *gin.Context) ragsvc.RagAccessContext {
 	rolesValue, _ := c.Get("normalizedRoles")
 	username, _ := usernameValue.(string)
 	roles, _ := rolesValue.([]string)
+	if _, exists := c.Get("authUserID"); exists {
+		return ragsvc.NewAccountRagAccessContext(c.GetUint64("authUserID"), roles)
+	}
 	return ragsvc.NewRagAccessContext(username, roles)
 }

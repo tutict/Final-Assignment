@@ -229,6 +229,7 @@ func (cp *ChatPipeline) agentContext(sessionKey string, metadata map[string]any)
 		}
 	}
 	username, _ := metadata["username"].(string)
+	accountID, _ := metadata["accountId"].(uint64)
 	userID, _ := metadata["userId"].(string)
 	if userID == "" {
 		userID = username
@@ -245,8 +246,8 @@ func (cp *ChatPipeline) agentContext(sessionKey string, metadata map[string]any)
 		driverID = &v
 	}
 	if driverID == nil && cp.agentRuntime != nil {
-		if resolver, ok := cp.agentRuntime.Facade.(interface{ ResolveDriverID(string) *int }); ok {
-			driverID = resolver.ResolveDriverID(username)
+		if resolver, ok := cp.agentRuntime.Facade.(interface{ ResolveDriverID(string, ...uint64) *int }); ok {
+			driverID = resolver.ResolveDriverID(username, accountID)
 		}
 	}
 	return agent.Context{
@@ -254,6 +255,7 @@ func (cp *ChatPipeline) agentContext(sessionKey string, metadata map[string]any)
 		SessionKey: sessionKey,
 		Username:   username,
 		UserID:     userID,
+		AccountID:  accountID,
 		DriverID:   driverID,
 		Elevated:   elevated,
 	}
@@ -286,6 +288,10 @@ func (cp *ChatPipeline) buildRagRequest(message string, metadata map[string]any)
 	}
 
 	username, _ := metadata["username"].(string)
+	if _, exists := metadata["accountId"]; exists {
+		accountID, _ := metadata["accountId"].(uint64)
+		return req, ragsvc.NewAccountRagAccessContext(accountID, serverRoles(metadata))
+	}
 	return req, ragsvc.NewRagAccessContext(username, serverRoles(metadata))
 }
 

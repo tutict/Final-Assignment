@@ -38,23 +38,30 @@ func (s stubDriverService) SearchByName(query string, _, _ int) ([]domain.Driver
 	}
 	return s.listed, nil
 }
-func (s stubDriverService) ListForRequester(_ string, elevated bool) ([]domain.DriverInformation, error) {
+func (s stubDriverService) ListForRequester(_ string, elevated bool, accountIDs ...uint64) ([]domain.DriverInformation, error) {
 	if elevated {
 		return s.listed, nil
 	}
 	return s.listed[:1], nil
 }
-func (s stubDriverService) FilterForRequester(_ string, elevated bool, drivers []domain.DriverInformation) []domain.DriverInformation {
+func (s stubDriverService) FilterForRequester(_ string, elevated bool, drivers []domain.DriverInformation, accountIDs ...uint64) []domain.DriverInformation {
 	if elevated {
 		return drivers
 	}
 	return drivers[:1]
 }
-func (s stubDriverService) CanAccess(_ string, elevated bool, _ *domain.DriverInformation) bool {
+func (s stubDriverService) CanAccess(_ string, elevated bool, _ *domain.DriverInformation, accountIDs ...uint64) bool {
 	return elevated
 }
 
 type stubUsers struct{}
+
+func (stubUsers) ApplyPatch(string, int, domain.UserProfilePatch, string) (*domain.UserManagement, error) {
+	return nil, nil
+}
+func (stubUsers) SearchUsers(string, string, string, int, int) ([]domain.UserManagement, error) {
+	return nil, nil
+}
 
 func (stubUsers) CheckAndInsertIdempotency(string, *domain.UserManagement, string) error {
 	return nil

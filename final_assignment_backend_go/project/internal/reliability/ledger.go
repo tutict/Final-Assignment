@@ -25,6 +25,7 @@ type RequestHistory struct {
 	RequestParams  string    `gorm:"column:request_params"`
 	BusinessType   string    `gorm:"column:business_type"`
 	BusinessID     *int64    `gorm:"column:business_id"`
+	UserID         *uint64   `gorm:"column:user_id"`
 	BusinessStatus string    `gorm:"column:business_status"`
 	CreatedAt      time.Time `gorm:"column:created_at"`
 	UpdatedAt      time.Time `gorm:"column:updated_at"`

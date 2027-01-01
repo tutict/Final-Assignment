@@ -1,9 +1,10 @@
-package appeal
+package appeal_test
 
 import (
 	"final_assignment_backend_go/project/internal/domain"
 	"final_assignment_backend_go/project/internal/reliability"
 	"final_assignment_backend_go/project/internal/repo"
+	"final_assignment_backend_go/project/internal/service/appeal"
 	"final_assignment_backend_go/project/internal/service/statemachine"
 	"final_assignment_backend_go/project/internal/testutil/mysqltest"
 	"gorm.io/gorm"
@@ -29,7 +30,7 @@ func TestOrdinaryAppealUpdateCannotUndoWorkflowApproval(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	svc := NewAppealManagementService(repo.NewAppealManagementRepo(db))
+	svc := appeal.NewAppealManagementService(repo.NewAppealManagementRepo(db))
 	done := make(chan error, 1)
 	go func() {
 		_, err := svc.CheckAndInsertIdempotency("crud", &domain.AppealManagement{AppealID: row.AppealID, AppealTime: row.AppealTime}, "update")

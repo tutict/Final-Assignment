@@ -75,7 +75,7 @@ func (c *OffenseInformationController) getOffenseByID(ctx *gin.Context) {
 	}
 
 	offense, err := c.Service.GetOffenseByID(id)
-	if err != nil || !c.Service.CanAccess(ctx.GetString("username"), Unscoped(ctx, ResourceOffenses), offense) {
+	if err != nil || !c.Service.CanAccess(ctx.GetString("username"), Unscoped(ctx, ResourceOffenses), offense, requesterAccountIDs(ctx)...) {
 		ctx.JSON(http.StatusNotFound, gin.H{"error": "offense not found"})
 		return
 	}
@@ -85,7 +85,7 @@ func (c *OffenseInformationController) getOffenseByID(ctx *gin.Context) {
 
 // GET /api/offenses
 func (c *OffenseInformationController) getAllOffenses(ctx *gin.Context) {
-	offenses, err := c.Service.ListForRequester(ctx.GetString("username"), Unscoped(ctx, ResourceOffenses))
+	offenses, err := c.Service.ListForRequester(ctx.GetString("username"), Unscoped(ctx, ResourceOffenses), requesterAccountIDs(ctx)...)
 	if err != nil {
 		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "failed to fetch offenses"})
 		return
@@ -164,7 +164,7 @@ func (c *OffenseInformationController) getOffensesByTimeRange(ctx *gin.Context) 
 		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "query failed"})
 		return
 	}
-	ctx.JSON(http.StatusOK, c.Service.FilterForRequester(ctx.GetString("username"), Unscoped(ctx, ResourceOffenses), offenses))
+	ctx.JSON(http.StatusOK, c.Service.FilterForRequester(ctx.GetString("username"), Unscoped(ctx, ResourceOffenses), offenses, requesterAccountIDs(ctx)...))
 }
 
 // GET /api/offenses/by-offense-type
@@ -179,7 +179,7 @@ func (c *OffenseInformationController) searchByOffenseType(ctx *gin.Context) {
 		return
 	}
 
-	ctx.JSON(http.StatusOK, c.Service.FilterForRequester(ctx.GetString("username"), Unscoped(ctx, ResourceOffenses), results))
+	ctx.JSON(http.StatusOK, c.Service.FilterForRequester(ctx.GetString("username"), Unscoped(ctx, ResourceOffenses), results, requesterAccountIDs(ctx)...))
 }
 
 // GET /api/offenses/by-driver-name
@@ -194,7 +194,7 @@ func (c *OffenseInformationController) searchByDriverName(ctx *gin.Context) {
 		return
 	}
 
-	ctx.JSON(http.StatusOK, c.Service.FilterForRequester(ctx.GetString("username"), Unscoped(ctx, ResourceOffenses), results))
+	ctx.JSON(http.StatusOK, c.Service.FilterForRequester(ctx.GetString("username"), Unscoped(ctx, ResourceOffenses), results, requesterAccountIDs(ctx)...))
 }
 
 // GET /api/offenses/by-license-plate
@@ -209,7 +209,7 @@ func (c *OffenseInformationController) searchByLicensePlate(ctx *gin.Context) {
 		return
 	}
 
-	ctx.JSON(http.StatusOK, c.Service.FilterForRequester(ctx.GetString("username"), Unscoped(ctx, ResourceOffenses), results))
+	ctx.JSON(http.StatusOK, c.Service.FilterForRequester(ctx.GetString("username"), Unscoped(ctx, ResourceOffenses), results, requesterAccountIDs(ctx)...))
 }
 
 func (c *OffenseInformationController) getOffensesByDriver(ctx *gin.Context) {
@@ -218,7 +218,7 @@ func (c *OffenseInformationController) getOffensesByDriver(ctx *gin.Context) {
 		ctx.JSON(http.StatusBadRequest, gin.H{"error": "invalid driver id"})
 		return
 	}
-	offenses, err := c.Service.ListForRequester(ctx.GetString("username"), Unscoped(ctx, ResourceOffenses))
+	offenses, err := c.Service.ListForRequester(ctx.GetString("username"), Unscoped(ctx, ResourceOffenses), requesterAccountIDs(ctx)...)
 	if err != nil {
 		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "failed to fetch offenses"})
 		return
@@ -328,7 +328,7 @@ func (c *OffenseInformationController) searchOffensesByFineRange(ctx *gin.Contex
 }
 
 func (c *OffenseInformationController) searchScoped(ctx *gin.Context, match func(domain.OffenseInformation) bool) {
-	offenses, err := c.Service.ListForRequester(ctx.GetString("username"), Unscoped(ctx, ResourceOffenses))
+	offenses, err := c.Service.ListForRequester(ctx.GetString("username"), Unscoped(ctx, ResourceOffenses), requesterAccountIDs(ctx)...)
 	if err != nil {
 		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "failed to fetch offenses"})
 		return

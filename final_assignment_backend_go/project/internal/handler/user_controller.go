@@ -10,6 +10,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"final_assignment_backend_go/project/internal/domain"
+	"final_assignment_backend_go/project/internal/service/shared"
 )
 
 // UserManagementController 提供用户管理相关的 HTTP 接口
@@ -47,6 +48,26 @@ func (c *UserManagementController) RegisterRoutes(r *gin.RouterGroup) {
 	users.GET("/username/:username", c.GetUserByUsername)
 	users.GET("/role/:roleName", c.GetUsersByRole)
 	users.GET("/status/:status", c.GetUsersByStatus)
+	users.GET("/search/username/:username", c.GetUserByUsername)
+	for _, route := range []struct {
+		path, field, param, match string
+	}{
+		{"/search/username/prefix", "username", "username", "prefix"}, {"/search/real-name/prefix", "real-name", "realName", "prefix"},
+		{"/search/username/fuzzy", "username", "username", "fuzzy"}, {"/search/real-name/fuzzy", "real-name", "realName", "fuzzy"},
+		{"/search/id-card", "id-card", "idCardNumber", "exact"},
+		{"/search/contact", "contact", "contactNumber", "exact"}, {"/search/status", "status", "status", "exact"}, {"/search/department", "department", "department", "exact"},
+	} {
+		users.GET(route.path, func(ctx *gin.Context) {
+			page, _ := strconv.Atoi(ctx.DefaultQuery("page", "1"))
+			size, _ := strconv.Atoi(ctx.DefaultQuery("size", "100"))
+			rows, err := c.userService.SearchUsers(route.field, ctx.Query(route.param), route.match, page, size)
+			if err != nil {
+				ctx.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+				return
+			}
+			ctx.JSON(http.StatusOK, rows)
+		})
+	}
 	users.DELETE("/username/:username", c.DeleteUserByUsername)
 	users.GET("/autocomplete/usernames/me", c.GetUsernameSuggestions)
 	users.GET("/autocomplete/statuses/me", c.GetStatusSuggestions)
@@ -70,21 +91,29 @@ func (c *UserManagementController) RegisterRoutes(r *gin.RouterGroup) {
 
 // CreateUser 创建用户（仅 ADMIN）
 func (c *UserManagementController) CreateUser(ctx *gin.Context) {
-	var user domain.UserManagement
+	var input struct {
+		domain.UserManagement
+		Password string `json:"password"`
+	}
 	idempotencyKey := idempotencyKey(ctx)
 
-	if err := ctx.ShouldBindJSON(&user); err != nil {
+	if err := ctx.ShouldBindJSON(&input); err != nil {
 		ctx.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body"})
 		return
 	}
-
-	if c.userService.IsUsernameExists(user.Username) {
-		ctx.JSON(http.StatusConflict, gin.H{"error": "username already exists"})
+	user := input.UserManagement
+	user.Password = input.Password
+	if strings.TrimSpace(user.Username) == "" {
+		ctx.JSON(http.StatusBadRequest, gin.H{"error": "username is required"})
+		return
+	}
+	if err := shared.ValidateNewPassword(user.Password); err != nil {
+		ctx.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 
 	if err := c.userService.CheckAndInsertIdempotency(idempotencyKey, &user, "create"); err != nil {
-		ctx.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		writeLedgerError(ctx, err)
 		return
 	}
 
@@ -92,6 +121,14 @@ func (c *UserManagementController) CreateUser(ctx *gin.Context) {
 }
 
 // GetCurrentUser 获取当前登录用户
+func (c *UserManagementController) currentUserAccount(ctx *gin.Context) (*domain.UserManagement, error) {
+	if _, exists := ctx.Get("authUserID"); exists {
+		return c.userService.GetUserByID(strconv.FormatUint(ctx.GetUint64("authUserID"), 10))
+	}
+	return c.userService.GetUserByUsername(ctx.GetString("username"))
+}
+
+// GetCurrentUser returns the current account.
 func (c *UserManagementController) GetCurrentUser(ctx *gin.Context) {
 	username := ctx.GetString("username")
 	if username == "" {
@@ -99,7 +136,7 @@ func (c *UserManagementController) GetCurrentUser(ctx *gin.Context) {
 		return
 	}
 
-	user, err := c.userService.GetUserByUsername(username)
+	user, err := c.currentUserAccount(ctx)
 	if err != nil || user == nil || user.UserID == 0 {
 		ctx.JSON(http.StatusNotFound, gin.H{"error": "user not found"})
 		return
@@ -121,17 +158,18 @@ func (c *UserManagementController) UpdateCurrentUser(ctx *gin.Context) {
 		return
 	}
 
-	existing, err := c.userService.GetUserByUsername(username)
+	existing, err := c.currentUserAccount(ctx)
 	if err != nil || existing == nil || existing.UserID == 0 {
 		ctx.JSON(http.StatusNotFound, gin.H{"error": "user not found"})
 		return
 	}
-	applyUserPatch(existing, patch, false)
-	if err := c.userService.CheckAndInsertIdempotency(requestIdempotencyKey(ctx), existing, "update"); err != nil {
-		ctx.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+
+	saved, err := c.userService.ApplyPatch(requestIdempotencyKey(ctx), existing.UserID, patch, "profile")
+	if err != nil {
+		writeLedgerError(ctx, err)
 		return
 	}
-	ctx.JSON(http.StatusOK, existing)
+	ctx.JSON(http.StatusOK, saved)
 }
 
 // UpdatePassword 修改当前用户密码。前端按 text/plain 提交，也兼容 JSON 字符串。
@@ -147,20 +185,23 @@ func (c *UserManagementController) UpdatePassword(ctx *gin.Context) {
 		ctx.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body"})
 		return
 	}
-	password := normalizePlainPassword(string(raw))
-	if len(password) < 8 {
-		ctx.JSON(http.StatusBadRequest, gin.H{"error": "密码至少 8 位"})
+	password := string(raw)
+	if strings.HasPrefix(ctx.ContentType(), "application/json") {
+		password = normalizePlainPassword(password)
+	}
+	if err := shared.ValidateNewPassword(password); err != nil {
+		ctx.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 
-	user, err := c.userService.GetUserByUsername(username)
+	user, err := c.currentUserAccount(ctx)
 	if err != nil || user == nil || user.UserID == 0 {
 		ctx.JSON(http.StatusNotFound, gin.H{"error": "user not found"})
 		return
 	}
-	user.Password = password
-	if err := c.userService.CheckAndInsertIdempotency(requestIdempotencyKey(ctx), user, "update"); err != nil {
-		ctx.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+
+	if _, err := c.userService.ApplyPatch(requestIdempotencyKey(ctx), user.UserID, domain.UserProfilePatch{Password: &password}, "password"); err != nil {
+		writeLedgerError(ctx, err)
 		return
 	}
 	ctx.Status(http.StatusNoContent)
@@ -228,18 +269,25 @@ func (c *UserManagementController) UpdateUser(ctx *gin.Context) {
 		ctx.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body"})
 		return
 	}
+	if patch.Password != nil && *patch.Password != "" {
+		if err := shared.ValidateNewPassword(*patch.Password); err != nil {
+			ctx.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
+	}
 
 	existing, err := c.userService.GetUserByID(userId)
 	if err != nil || existing == nil || existing.UserID == 0 {
 		ctx.JSON(http.StatusNotFound, gin.H{"error": "user not found"})
 		return
 	}
-	applyUserPatch(existing, patch, true)
-	if err := c.userService.UpdateUserByID(userId, existing, requestIdempotencyKey(ctx)); err != nil {
-		ctx.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+
+	saved, err := c.userService.ApplyPatch(requestIdempotencyKey(ctx), existing.UserID, patch, "admin")
+	if err != nil {
+		writeLedgerError(ctx, err)
 		return
 	}
-	ctx.JSON(http.StatusOK, existing)
+	ctx.JSON(http.StatusOK, saved)
 }
 
 // DeleteUser 删除用户（按ID）
@@ -293,18 +341,7 @@ func (c *UserManagementController) GetPhoneSuggestions(ctx *gin.Context) {
 	ctx.JSON(http.StatusOK, list)
 }
 
-type userProfilePatch struct {
-	Username      *string `json:"username"`
-	Password      *string `json:"password"`
-	RealName      *string `json:"realName"`
-	Email         *string `json:"email"`
-	ContactNumber *string `json:"contactNumber"`
-	PhoneNumber   *string `json:"phoneNumber"`
-	Department    *string `json:"department"`
-	Position      *string `json:"position"`
-	Status        *string `json:"status"`
-	Remarks       *string `json:"remarks"`
-}
+type userProfilePatch = domain.UserProfilePatch
 
 func requestIdempotencyKey(ctx *gin.Context) string {
 	if key := strings.TrimSpace(ctx.GetHeader("Idempotency-Key")); key != "" {
@@ -314,49 +351,14 @@ func requestIdempotencyKey(ctx *gin.Context) string {
 }
 
 func normalizePlainPassword(raw string) string {
-	password := strings.TrimSpace(raw)
+	password := raw
 	if len(password) >= 2 && password[0] == '"' && password[len(password)-1] == '"' {
 		var decoded string
 		if err := json.Unmarshal([]byte(password), &decoded); err == nil {
 			password = decoded
-		} else {
-			password = strings.Trim(password, `"`)
 		}
 	}
-	return strings.TrimSpace(password)
-}
-
-func applyUserPatch(existing *domain.UserManagement, patch userProfilePatch, admin bool) {
-	if admin {
-		setIfText(&existing.Username, patch.Username)
-		setIfText(&existing.Department, patch.Department)
-		setIfText(&existing.Position, patch.Position)
-		setIfText(&existing.Status, patch.Status)
-		setIfText(&existing.Password, patch.Password)
-	}
-	setIfText(&existing.RealName, patch.RealName)
-	setIfText(&existing.Email, patch.Email)
-	phone := patch.ContactNumber
-	if !hasText(phone) {
-		phone = patch.PhoneNumber
-	}
-	if hasText(phone) && !strings.Contains(*phone, "*") {
-		setIfText(&existing.ContactNumber, phone)
-	}
-	if patch.Remarks != nil && strings.TrimSpace(*patch.Remarks) != "" {
-		existing.Remarks = strings.TrimSpace(*patch.Remarks)
-	}
-}
-
-func setIfText(dest *string, src *string) {
-	if !hasText(src) {
-		return
-	}
-	*dest = strings.TrimSpace(*src)
-}
-
-func hasText(src *string) bool {
-	return src != nil && strings.TrimSpace(*src) != ""
+	return password
 }
 
 func (c *UserManagementController) ListUserRoles(ctx *gin.Context) {

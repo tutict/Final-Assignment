@@ -165,7 +165,11 @@ func ragACLFilterQuery(aclFilter service.RagAccessFilter) map[string]any {
 		}
 	}
 	if strings.TrimSpace(aclFilter.UserID) != "" {
-		should = append(should, map[string]any{"term": map[string]any{"acl_user_ids": strings.TrimSpace(aclFilter.UserID)}})
+		userFilter := map[string]any{"term": map[string]any{"acl_user_ids": strings.TrimSpace(aclFilter.UserID)}}
+		if aclFilter.IdentityKind != "" {
+			userFilter = map[string]any{"bool": map[string]any{"filter": []any{userFilter, map[string]any{"term": map[string]any{"metadata.acl_identity_kind.keyword": aclFilter.IdentityKind}}}}}
+		}
+		should = append(should, userFilter)
 	}
 	if strings.TrimSpace(aclFilter.Department) != "" {
 		should = append(should, map[string]any{"term": map[string]any{"acl_departments": strings.TrimSpace(aclFilter.Department)}})

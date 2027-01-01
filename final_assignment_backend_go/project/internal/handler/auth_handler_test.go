@@ -42,9 +42,11 @@ func (f fakeAuthService) RegisterUser(service.RegisterRequest) (string, error) {
 	return f.registerStatus, nil
 }
 
-func (f fakeAuthService) Logout(string, string) error { return nil }
+func (f fakeAuthService) Logout(string, string, ...uint64) error { return nil }
 
-func (f fakeAuthService) GetCurrentUserProfile(string) (map[string]any, error) { return nil, nil }
+func (f fakeAuthService) GetCurrentUserProfile(string, ...uint64) (map[string]any, error) {
+	return nil, nil
+}
 
 func TestRegisterUserNormalizesSuccessStatusForFrontend(t *testing.T) {
 	oldMode := gin.Mode()

@@ -2,6 +2,8 @@ package agent
 
 import (
 	"encoding/json"
+	"errors"
+	"strings"
 
 	"final_assignment_backend_go/project/internal/domain"
 	"final_assignment_backend_go/project/internal/service/appeal"
@@ -18,11 +20,11 @@ type DomainFacade struct {
 	Appeal  *appeal.AppealManagementService
 }
 
-func (f *DomainFacade) ResolveDriverID(username string) *int {
+func (f *DomainFacade) ResolveDriverID(username string, accountIDs ...uint64) *int {
 	if f == nil || f.DB == nil {
 		return nil
 	}
-	id, ok := shared.RequesterDriverID(f.DB, username)
+	id, ok := shared.RequesterDriverID(f.DB, username, accountIDs...)
 	if !ok {
 		return nil
 	}
@@ -32,7 +34,7 @@ func (f *DomainFacade) ResolveDriverID(username string) *int {
 func (f *DomainFacade) ListOffenses(ctx Context, driverID *int) ([]map[string]any, error) {
 	if ctx.Elevated && driverID != nil && f.Offense != nil {
 		// admin filter uses requester list then filter
-		items, err := f.Offense.ListForRequester(ctx.Username, true)
+		items, err := f.Offense.ListForRequester(ctx.Username, true, ctx.AccountID)
 		if err != nil {
 			return nil, err
 		}
@@ -44,7 +46,7 @@ func (f *DomainFacade) ListOffenses(ctx Context, driverID *int) ([]map[string]an
 		}
 		return toMaps(filtered), nil
 	}
-	items, err := f.Offense.ListForRequester(ctx.Username, ctx.Elevated)
+	items, err := f.Offense.ListForRequester(ctx.Username, ctx.Elevated, ctx.AccountID)
 	if err != nil {
 		return nil, err
 	}
@@ -70,7 +72,7 @@ func (f *DomainFacade) ListFines(ctx Context, driverID *int) ([]map[string]any, 
 		}
 		return toMaps(items), nil
 	}
-	items, err := f.Fine.ListForRequester(ctx.Username, ctx.Elevated)
+	items, err := f.Fine.ListForRequester(ctx.Username, ctx.Elevated, ctx.AccountID)
 	if err != nil {
 		return nil, err
 	}
@@ -88,7 +90,7 @@ func (f *DomainFacade) CreateFine(ctx Context, args map[string]any) (map[string]
 }
 
 func (f *DomainFacade) ListAppeals(ctx Context, driverID *int) ([]map[string]any, error) {
-	items, err := f.Appeal.ListForRequester(ctx.Username, ctx.Elevated)
+	items, err := f.Appeal.ListForRequester(ctx.Username, ctx.Elevated, ctx.AccountID)
 	if err != nil {
 		return nil, err
 	}
@@ -106,12 +108,24 @@ func (f *DomainFacade) ListAppeals(ctx Context, driverID *int) ([]map[string]any
 
 func (f *DomainFacade) CreateAppeal(ctx Context, args map[string]any) (map[string]any, error) {
 	var record domain.AppealManagement
-	raw, _ := json.Marshal(args)
-	_ = json.Unmarshal(raw, &record)
+	raw, err := json.Marshal(args)
+	if err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal(raw, &record); err != nil {
+		return nil, err
+	}
 	if ctx.DriverID != nil {
 		record.DriverID = ctx.DriverID
 	}
-	if err := f.Appeal.CreateAppeal(&record); err != nil {
+	record.CreatedBy = ctx.Username
+	if !ctx.Elevated && ctx.DriverID == nil {
+		return nil, errors.New("driver identity is required")
+	}
+	if strings.TrimSpace(ctx.DraftID) == "" {
+		return nil, errors.New("confirmed draft identity is required")
+	}
+	if _, err := f.Appeal.CreateForRequester("agent-appeal:"+ctx.DraftID, &record, ctx.Username, ctx.Elevated, ctx.AccountID); err != nil {
 		return nil, err
 	}
 	return toMap(record), nil

@@ -12,7 +12,7 @@ type SystemLogs struct {
 	LogID              int            `gorm:"column:log_id;primaryKey;autoIncrement" json:"logId"`
 	LogType            string         `gorm:"column:operation_type" json:"logType"`
 	LogContent         string         `gorm:"column:operation_content" json:"logContent"`
-	OperationTime      time.Time      `gorm:"column:operation_time" json:"operationTime"`
+	OperationTime      time.Time      `gorm:"column:operation_time;type:datetime;serializer:localDateTime" json:"operationTime"`
 	OperationUser      string         `gorm:"column:username" json:"operationUser"`
 	OperationIPAddress string         `gorm:"column:request_ip" json:"operationIpAddress"`
 	Remarks            string         `gorm:"column:remarks" json:"remarks"`

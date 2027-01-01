@@ -58,7 +58,7 @@ func (s *SystemLogsService) GetSystemLogsByType(logType string) ([]domain.System
 
 func (s *SystemLogsService) GetSystemLogsByTimeRange(start time.Time, end time.Time) ([]domain.SystemLogs, error) {
 	var logs []domain.SystemLogs
-	err := s.DB().Where("operation_time BETWEEN ? AND ?", start, end).Find(&logs).Error
+	err := s.DB().Where("operation_time BETWEEN ? AND ?", domain.LocalDateTimeSQL(&start), domain.LocalDateTimeSQL(&end)).Find(&logs).Error
 	return logs, err
 }
 

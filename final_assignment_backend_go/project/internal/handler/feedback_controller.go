@@ -32,7 +32,7 @@ func (c *FeedbackController) list(ctx *gin.Context) {
 		ctx.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
-	items, err := c.feedback.List(username, isStaff(ctx))
+	items, err := c.feedback.List(username, isStaff(ctx), requesterAccountIDs(ctx)...)
 	if err != nil {
 		writeFeedbackResult(ctx, nil, false, err)
 		return
@@ -51,7 +51,7 @@ func (c *FeedbackController) create(ctx *gin.Context) {
 		ctx.JSON(http.StatusBadRequest, gin.H{"errorCode": "INVALID_ARGUMENT", "message": "invalid request body"})
 		return
 	}
-	item, created, err := c.feedback.Create(username, isStaff(ctx), body, ctx.GetHeader("Idempotency-Key"))
+	item, created, err := c.feedback.Create(username, isStaff(ctx), body, ctx.GetHeader("Idempotency-Key"), requesterAccountIDs(ctx)...)
 	writeFeedbackResult(ctx, item, created, err)
 }
 
@@ -71,7 +71,7 @@ func (c *FeedbackController) update(ctx *gin.Context) {
 		ctx.JSON(http.StatusBadRequest, gin.H{"errorCode": "INVALID_ARGUMENT", "message": "invalid request body"})
 		return
 	}
-	item, err := c.feedback.Update(username, isStaff(ctx), id, body)
+	item, err := c.feedback.Update(username, isStaff(ctx), id, body, requesterAccountIDs(ctx)...)
 	if err != nil {
 		writeFeedbackResult(ctx, nil, false, err)
 		return

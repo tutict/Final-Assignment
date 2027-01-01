@@ -109,13 +109,13 @@ func (s stubVehicleService) SearchVehicles(string, int, int) ([]domain.VehicleIn
 	return s.listed, nil
 }
 func (s stubVehicleService) UpdateVehicle(string, *domain.VehicleInformation) error { return nil }
-func (s stubVehicleService) ListForRequester(_ string, elevated bool) []domain.VehicleInformation {
+func (s stubVehicleService) ListForRequester(_ string, elevated bool, accountIDs ...uint64) []domain.VehicleInformation {
 	return scoped(elevated, s.listed)
 }
-func (s stubVehicleService) FilterForRequester(_ string, elevated bool, vehicles []domain.VehicleInformation) []domain.VehicleInformation {
+func (s stubVehicleService) FilterForRequester(_ string, elevated bool, vehicles []domain.VehicleInformation, accountIDs ...uint64) []domain.VehicleInformation {
 	return scoped(elevated, vehicles)
 }
-func (s stubVehicleService) CanAccess(_ string, elevated bool, _ *domain.VehicleInformation) bool {
+func (s stubVehicleService) CanAccess(_ string, elevated bool, _ *domain.VehicleInformation, accountIDs ...uint64) bool {
 	return elevated
 }
 
@@ -148,13 +148,13 @@ func (s stubFineHTTPService) GetFinesByDriverID(int) ([]domain.FineInformation, 
 func (s stubFineHTTPService) GetFinesByOffenseID(int) ([]domain.FineInformation, error) {
 	return s.listed, nil
 }
-func (s stubFineHTTPService) ListForRequester(_ string, elevated bool) ([]domain.FineInformation, error) {
+func (s stubFineHTTPService) ListForRequester(_ string, elevated bool, accountIDs ...uint64) ([]domain.FineInformation, error) {
 	return scoped(elevated, s.listed), nil
 }
-func (s stubFineHTTPService) FilterForRequester(_ string, elevated bool, fines []domain.FineInformation) []domain.FineInformation {
+func (s stubFineHTTPService) FilterForRequester(_ string, elevated bool, fines []domain.FineInformation, accountIDs ...uint64) []domain.FineInformation {
 	return scoped(elevated, fines)
 }
-func (s stubFineHTTPService) CanAccess(_ string, elevated bool, _ *domain.FineInformation) bool {
+func (s stubFineHTTPService) CanAccess(_ string, elevated bool, _ *domain.FineInformation, accountIDs ...uint64) bool {
 	return elevated
 }
 func (s stubFineHTTPService) SearchByFineTimeRange(time.Time, time.Time, string) ([]domain.FineInformation, error) {
@@ -190,13 +190,13 @@ func (s stubOffenseService) SearchByLicensePlate(string, int, int) ([]domain.Off
 func (s stubOffenseService) SearchByOffenseType(string, int, int) ([]domain.OffenseInformation, error) {
 	return s.listed, nil
 }
-func (s stubOffenseService) ListForRequester(_ string, elevated bool) ([]domain.OffenseInformation, error) {
+func (s stubOffenseService) ListForRequester(_ string, elevated bool, accountIDs ...uint64) ([]domain.OffenseInformation, error) {
 	return scoped(elevated, s.listed), nil
 }
-func (s stubOffenseService) FilterForRequester(_ string, elevated bool, offenses []domain.OffenseInformation) []domain.OffenseInformation {
+func (s stubOffenseService) FilterForRequester(_ string, elevated bool, offenses []domain.OffenseInformation, accountIDs ...uint64) []domain.OffenseInformation {
 	return scoped(elevated, offenses)
 }
-func (s stubOffenseService) CanAccess(_ string, elevated bool, _ *domain.OffenseInformation) bool {
+func (s stubOffenseService) CanAccess(_ string, elevated bool, _ *domain.OffenseInformation, accountIDs ...uint64) bool {
 	return elevated
 }
 

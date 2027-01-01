@@ -140,22 +140,22 @@ func (s *VehicleService) IsLicensePlateExists(plate string) bool {
 	return count > 0
 }
 
-func (s *VehicleService) ListForRequester(username string, elevated bool) []domain.VehicleInformation {
+func (s *VehicleService) ListForRequester(username string, elevated bool, accountIDs ...uint64) []domain.VehicleInformation {
 	if elevated {
 		return s.GetAll()
 	}
-	driverID, ok := shared.RequesterDriverID(s.DB(), username)
+	driverID, ok := shared.RequesterDriverID(s.DB(), username, accountIDs...)
 	if !ok {
 		return []domain.VehicleInformation{}
 	}
 	return s.ownedVehicles(driverID)
 }
 
-func (s *VehicleService) FilterForRequester(username string, elevated bool, vehicles []domain.VehicleInformation) []domain.VehicleInformation {
+func (s *VehicleService) FilterForRequester(username string, elevated bool, vehicles []domain.VehicleInformation, accountIDs ...uint64) []domain.VehicleInformation {
 	if elevated {
 		return vehicles
 	}
-	driverID, ok := shared.RequesterDriverID(s.DB(), username)
+	driverID, ok := shared.RequesterDriverID(s.DB(), username, accountIDs...)
 	if !ok {
 		return []domain.VehicleInformation{}
 	}
@@ -172,14 +172,14 @@ func (s *VehicleService) FilterForRequester(username string, elevated bool, vehi
 	return out
 }
 
-func (s *VehicleService) CanAccess(username string, elevated bool, vehicle *domain.VehicleInformation) bool {
+func (s *VehicleService) CanAccess(username string, elevated bool, vehicle *domain.VehicleInformation, accountIDs ...uint64) bool {
 	if vehicle == nil {
 		return false
 	}
 	if elevated {
 		return true
 	}
-	driverID, ok := shared.RequesterDriverID(s.DB(), username)
+	driverID, ok := shared.RequesterDriverID(s.DB(), username, accountIDs...)
 	if !ok {
 		return false
 	}

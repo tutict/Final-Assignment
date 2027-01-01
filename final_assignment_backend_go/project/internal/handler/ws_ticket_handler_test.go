@@ -107,13 +107,13 @@ func TestWsTicketHandler_IssueTicketFromAuth(t *testing.T) {
 	handler := NewWsTicketHandler(service)
 
 	tests := []struct {
-		name         string
-		authHeader   string
-		setContext   bool
-		username     string
-		roles        []string
-		wantStatus   int
-		wantError    bool
+		name       string
+		authHeader string
+		setContext bool
+		username   string
+		roles      []string
+		wantStatus int
+		wantError  bool
 	}{
 		{
 			name:       "valid auth",
@@ -159,6 +159,7 @@ func TestWsTicketHandler_IssueTicketFromAuth(t *testing.T) {
 
 			if tt.setContext {
 				c.Set("username", tt.username)
+				c.Set("authUserID", uint64(1))
 				c.Set("roles", tt.roles)
 			}
 

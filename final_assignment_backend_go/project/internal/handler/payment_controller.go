@@ -36,7 +36,7 @@ type PaymentService interface {
 
 // UserProfileProvider 提供当前登录用户档案（用于驾驶员归属校验）。
 type UserProfileProvider interface {
-	GetCurrentUserProfile(username string) (map[string]interface{}, error)
+	GetCurrentUserProfile(username string, accountIDs ...uint64) (map[string]interface{}, error)
 }
 
 // PaymentRecordController 对齐 Spring 的 PaymentRecordController（/api/payments）。
@@ -89,10 +89,28 @@ func (c *PaymentRecordController) RegisterRoutes(group *gin.RouterGroup) {
 	finance.GET("/:paymentId", c.getPayment)
 }
 
+// The published request requires an amount, while an explicit zero is valid.
+func bindPaymentRequest(ctx *gin.Context, payment *domain.PaymentRecord) error {
+	type paymentFields domain.PaymentRecord
+	var input struct {
+		paymentFields
+		PaymentAmount *float64 `json:"paymentAmount"`
+	}
+	if err := ctx.ShouldBindJSON(&input); err != nil {
+		return err
+	}
+	if input.PaymentAmount == nil {
+		return errors.New("paymentAmount must not be null")
+	}
+	*payment = domain.PaymentRecord(input.paymentFields)
+	payment.PaymentAmount = *input.PaymentAmount
+	return nil
+}
+
 // POST /api/payments
 func (c *PaymentRecordController) createPayment(ctx *gin.Context) {
 	var payment domain.PaymentRecord
-	if err := ctx.ShouldBindJSON(&payment); err != nil {
+	if err := bindPaymentRequest(ctx, &payment); err != nil {
 		ctx.JSON(http.StatusBadRequest, apiError("INVALID_REQUEST", err.Error()))
 		return
 	}
@@ -115,7 +133,7 @@ func (c *PaymentRecordController) updatePayment(ctx *gin.Context) {
 		return
 	}
 	var payment domain.PaymentRecord
-	if err := ctx.ShouldBindJSON(&payment); err != nil {
+	if err := bindPaymentRequest(ctx, &payment); err != nil {
 		ctx.JSON(http.StatusBadRequest, apiError("INVALID_REQUEST", err.Error()))
 		return
 	}
@@ -227,7 +245,7 @@ func (c *PaymentRecordController) createDriverPayment(ctx *gin.Context) {
 		return
 	}
 	var payment domain.PaymentRecord
-	if err := ctx.ShouldBindJSON(&payment); err != nil {
+	if err := bindPaymentRequest(ctx, &payment); err != nil {
 		ctx.JSON(http.StatusBadRequest, apiError("INVALID_REQUEST", err.Error()))
 		return
 	}
@@ -362,7 +380,7 @@ func (c *PaymentRecordController) canAccessDriver(ctx *gin.Context, driverID int
 	if c.Profiles == nil {
 		return false
 	}
-	profile, err := c.Profiles.GetCurrentUserProfile(ctx.GetString("username"))
+	profile, err := c.Profiles.GetCurrentUserProfile(ctx.GetString("username"), requesterAccountIDs(ctx)...)
 	if err != nil {
 		return false
 	}
@@ -403,7 +421,7 @@ func paymentResponse(payment *domain.PaymentRecord) map[string]any {
 		"paymentNumber":  payment.PaymentNumber,
 		"paymentAmount":  payment.PaymentAmount,
 		"paymentMethod":  payment.PaymentMethod,
-		"paymentTime":    payment.PaymentTime,
+		"paymentTime":    domain.LocalDateTimeJSON(payment.PaymentTime),
 		"paymentChannel": payment.PaymentChannel,
 		"payerName":      payment.PayerName,
 		"payerIdCard":    payment.PayerIDCard,
@@ -415,7 +433,7 @@ func paymentResponse(payment *domain.PaymentRecord) map[string]any {
 		"receiptUrl":     payment.ReceiptURL,
 		"paymentStatus":  payment.PaymentStatus,
 		"refundAmount":   payment.RefundAmount,
-		"refundTime":     payment.RefundTime,
+		"refundTime":     domain.LocalDateTimeJSON(payment.RefundTime),
 		"createdAt":      payment.CreatedAt,
 		"updatedAt":      payment.UpdatedAt,
 		"remarks":        payment.Remarks,

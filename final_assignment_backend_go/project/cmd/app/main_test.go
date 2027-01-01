@@ -2,10 +2,12 @@ package main
 
 import (
 	"bytes"
+	"final_assignment_backend_go/project/internal/auth"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	appapi "final_assignment_backend_go/project/internal/app"
 	"final_assignment_backend_go/project/internal/repo"
@@ -174,11 +176,16 @@ func TestCorsPreflightAllowsReactLoginOrigin(t *testing.T) {
 func TestEventBusWebSocketAcceptsReactOrigin(t *testing.T) {
 	router := gin.New()
 	router.Use(devCorsMiddleware())
-	registerEventBusRoute(router)
+	tickets := auth.NewWsTicketService(time.Second)
+	ticket, err := tickets.Issue("react-user", []string{"USER"}, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	registerEventBusRoute(router, tickets)
 	server := httptest.NewServer(router)
 	t.Cleanup(server.Close)
 
-	wsURL := "ws" + strings.TrimPrefix(server.URL, "http") + "/eventbus/websocket"
+	wsURL := "ws" + strings.TrimPrefix(server.URL, "http") + "/eventbus/websocket?ws_ticket=" + ticket.Ticket
 	headers := http.Header{}
 	headers.Set("Origin", reactDevOrigin)
 	conn, resp, err := websocket.DefaultDialer.Dial(wsURL, headers)

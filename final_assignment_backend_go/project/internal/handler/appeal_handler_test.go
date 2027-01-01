@@ -19,6 +19,14 @@ type stubAppealService struct {
 	deleted *int
 }
 
+func (s stubAppealService) CreateForRequester(key string, item *domain.AppealManagement, _ string, _ bool, accountIDs ...uint64) (*domain.AppealManagement, error) {
+	return s.CheckAndInsertIdempotency(key, item, "create")
+}
+
+func (s stubAppealService) PageForRequester(string, bool, string, int, int, ...uint64) (domain.Page[domain.AppealManagement], error) {
+	return domain.Page[domain.AppealManagement]{Content: s.mine, Total: int64(len(s.mine))}, nil
+}
+
 func (s stubAppealService) CheckAndInsertIdempotency(string, *domain.AppealManagement, string) (*domain.AppealManagement, error) {
 	return nil, nil
 }
@@ -70,13 +78,15 @@ func (s stubAppealService) GetAppealsByTimeRange(time.Time, time.Time) ([]domain
 func (s stubAppealService) GetOffenseByAppealID(uint) (*domain.OffenseInformation, error) {
 	return nil, nil
 }
-func (s stubAppealService) ListForRequester(string, bool) ([]domain.AppealManagement, error) {
+func (s stubAppealService) ListForRequester(string, bool, ...uint64) ([]domain.AppealManagement, error) {
 	return s.mine, nil
 }
-func (s stubAppealService) FilterForRequester(_ string, _ bool, appeals []domain.AppealManagement) []domain.AppealManagement {
+func (s stubAppealService) FilterForRequester(_ string, _ bool, appeals []domain.AppealManagement, accountIDs ...uint64) []domain.AppealManagement {
 	return appeals
 }
-func (s stubAppealService) CanAccess(string, bool, *domain.AppealManagement) bool { return true }
+func (s stubAppealService) CanAccess(string, bool, *domain.AppealManagement, ...uint64) bool {
+	return true
+}
 
 func TestGetMyAppealsIsNotCapturedByIDRoute(t *testing.T) {
 	gin.SetMode(gin.TestMode)

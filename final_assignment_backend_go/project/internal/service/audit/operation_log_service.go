@@ -54,7 +54,7 @@ func (s *OperationLogService) DeleteOperationLog(id int) error {
 
 func (s *OperationLogService) GetOperationLogsByTimeRange(start time.Time, end time.Time) ([]domain.OperationLog, error) {
 	var logs []domain.OperationLog
-	err := s.DB().Where("operation_time BETWEEN ? AND ?", start, end).Find(&logs).Error
+	err := s.DB().Where("operation_time BETWEEN ? AND ?", domain.LocalDateTimeSQL(&start), domain.LocalDateTimeSQL(&end)).Find(&logs).Error
 	return logs, err
 }
 

@@ -108,7 +108,7 @@ func (s *FineInformationService) GetFinesByPayee(payee string) ([]domain.FineInf
 
 func (s *FineInformationService) GetFinesByTimeRange(start time.Time, end time.Time) ([]domain.FineInformation, error) {
 	var fines []domain.FineInformation
-	err := s.DB().Where("fine_date BETWEEN ? AND ?", start, end).Find(&fines).Error
+	err := s.DB().Where("fine_date BETWEEN ? AND ?", start.Format("2006-01-02"), end.Format("2006-01-02")).Find(&fines).Error
 	return fines, err
 }
 
@@ -124,7 +124,7 @@ func (s *FineInformationService) SearchByFineTimeRange(start time.Time, end time
 		max = 10
 	}
 	var fines []domain.FineInformation
-	err := s.DB().Where("fine_date BETWEEN ? AND ?", start, end).Limit(max).Find(&fines).Error
+	err := s.DB().Where("fine_date BETWEEN ? AND ?", start.Format("2006-01-02"), end.Format("2006-01-02")).Limit(max).Find(&fines).Error
 	return fines, err
 }
 
@@ -147,11 +147,11 @@ func (s *FineInformationService) SearchByPaymentStatus(status string, page int, 
 	return fines, err
 }
 
-func (s *FineInformationService) FilterForRequester(username string, elevated bool, fines []domain.FineInformation) []domain.FineInformation {
+func (s *FineInformationService) FilterForRequester(username string, elevated bool, fines []domain.FineInformation, accountIDs ...uint64) []domain.FineInformation {
 	if elevated {
 		return fines
 	}
-	driverID, ok := shared.RequesterDriverID(s.DB(), username)
+	driverID, ok := shared.RequesterDriverID(s.DB(), username, accountIDs...)
 	if !ok {
 		return []domain.FineInformation{}
 	}
@@ -164,22 +164,22 @@ func (s *FineInformationService) FilterForRequester(username string, elevated bo
 	return out
 }
 
-func (s *FineInformationService) CanAccess(username string, elevated bool, fine *domain.FineInformation) bool {
+func (s *FineInformationService) CanAccess(username string, elevated bool, fine *domain.FineInformation, accountIDs ...uint64) bool {
 	if fine == nil {
 		return false
 	}
 	if elevated {
 		return true
 	}
-	driverID, ok := shared.RequesterDriverID(s.DB(), username)
+	driverID, ok := shared.RequesterDriverID(s.DB(), username, accountIDs...)
 	return ok && fine.DriverID != nil && *fine.DriverID == driverID
 }
 
-func (s *FineInformationService) ListForRequester(username string, elevated bool) ([]domain.FineInformation, error) {
+func (s *FineInformationService) ListForRequester(username string, elevated bool, accountIDs ...uint64) ([]domain.FineInformation, error) {
 	if elevated {
 		return s.GetAllFines()
 	}
-	driverID, ok := shared.RequesterDriverID(s.DB(), username)
+	driverID, ok := shared.RequesterDriverID(s.DB(), username, accountIDs...)
 	if !ok {
 		return []domain.FineInformation{}, nil
 	}

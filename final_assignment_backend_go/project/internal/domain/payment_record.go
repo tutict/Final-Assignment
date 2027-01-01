@@ -15,7 +15,7 @@ type PaymentRecord struct {
 	PaymentNumber  string     `gorm:"column:payment_number" json:"paymentNumber"`
 	PaymentAmount  float64    `gorm:"column:payment_amount" json:"paymentAmount"`
 	PaymentMethod  string     `gorm:"column:payment_method" json:"paymentMethod"`
-	PaymentTime    *time.Time `gorm:"column:payment_time" json:"paymentTime"`
+	PaymentTime    *time.Time `gorm:"column:payment_time;type:datetime;serializer:localDateTime" json:"paymentTime"`
 	PaymentChannel string     `gorm:"column:payment_channel" json:"paymentChannel"`
 	PayerName      string     `gorm:"column:payer_name" json:"payerName"`
 	PayerIDCard    string     `gorm:"column:payer_id_card" json:"payerIdCard"`
@@ -35,7 +35,7 @@ type PaymentRecord struct {
 	PaymentStatus          string         `gorm:"column:payment_status" json:"paymentStatus"`
 	Version                *int           `gorm:"column:version" json:"version"`
 	RefundAmount           float64        `gorm:"column:refund_amount" json:"refundAmount"`
-	RefundTime             *time.Time     `gorm:"column:refund_time" json:"refundTime"`
+	RefundTime             *time.Time     `gorm:"column:refund_time;type:datetime;serializer:localDateTime" json:"refundTime"`
 	CreatedAt              *time.Time     `gorm:"column:created_at" json:"createdAt"`
 	UpdatedAt              *time.Time     `gorm:"column:updated_at" json:"updatedAt"`
 	CreatedBy              string         `gorm:"column:created_by" json:"createdBy"`

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -67,14 +68,21 @@ func (h *AiChatHandler) StreamChat(c *gin.Context) {
 	username, _ := usernameValue.(string)
 	roles, _ := rolesValue.([]string)
 	req.Metadata["username"] = username
-	req.Metadata["userId"] = username
+	accountID := c.GetUint64("authUserID")
+	req.Metadata["accountId"] = accountID
+	if accountID > 0 {
+		req.Metadata["userId"] = "account:" + strconv.FormatUint(accountID, 10)
+	} else {
+		req.Metadata["userId"] = ""
+	}
 	req.Metadata["roles"] = roles
 	delete(req.Metadata, "department")
+	delete(req.Metadata, "driverId")
 	if req.SessionKey == "" {
 		req.SessionKey = fmt.Sprintf("sess-%d", time.Now().UnixNano())
 	}
 	if runtime := h.chatPipeline.Agent(); runtime != nil {
-		userKey := fmt.Sprint(req.Metadata["username"])
+		userKey := fmt.Sprint(req.Metadata["userId"])
 		if !runtime.Store.BindSession(userKey, req.SessionKey) {
 			h.writeSSE(c.Writer, "error", map[string]any{
 				"type":       "error",

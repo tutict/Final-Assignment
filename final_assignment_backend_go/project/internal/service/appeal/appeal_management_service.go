@@ -11,26 +11,69 @@ import (
 	"final_assignment_backend_go/project/internal/domain"
 	"final_assignment_backend_go/project/internal/repo"
 
+	"github.com/google/uuid"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type AppealManagementService struct {
 	repo *repo.AppealManagementRepo
 }
 
+var ErrOwnership = errors.New("appeal offense is outside the current user's scope")
+
 func NewAppealManagementService(repo *repo.AppealManagementRepo) *AppealManagementService {
 	return &AppealManagementService{repo: repo}
 }
 
 func (s *AppealManagementService) CreateAppeal(appeal *domain.AppealManagement) error {
-	return s.repo.Create(appeal)
+	err := s.DB().Transaction(func(tx *gorm.DB) error { return createAppeal(tx, appeal) })
+	if err == nil {
+		shared.EmitAppeal(s.DB(), appeal.AppealID)
+	}
+	return err
 }
 
 func (s *AppealManagementService) DB() *gorm.DB {
 	return s.repo.DB()
 }
 
+func (s *AppealManagementService) CreateForRequester(key string, item *domain.AppealManagement, username string, elevated bool, accountIDs ...uint64) (*domain.AppealManagement, error) {
+	if item == nil {
+		return nil, errors.New("appeal is required")
+	}
+	if !elevated {
+		driverID, ok := shared.RequesterDriverID(s.DB(), username, accountIDs...)
+		if !ok {
+			return nil, ErrOwnership
+		}
+		item.DriverID = &driverID
+	}
+	item.CreatedBy = username
+	item.UpdatedBy = username
+	item.CreatedAt = nil
+	item.UpdatedAt = nil
+	item.DeletedAt = gorm.DeletedAt{}
+	item.AppealID = 0
+	item.ProcessStatus = "Unprocessed"
+	item.AcceptanceStatus = "Pending"
+	item.RejectionReason = ""
+	item.ProcessResult = ""
+	item.ProcessHandler = ""
+	item.ProcessTime = nil
+	item.AcceptanceHandler = ""
+	item.AcceptanceTime = nil
+	return s.CheckAndInsertIdempotency(key, item, "create")
+}
+
 func (s *AppealManagementService) CheckAndInsertIdempotency(key string, appeal *domain.AppealManagement, operation string) (*domain.AppealManagement, error) {
+	if appeal == nil {
+		return nil, errors.New("appeal is required")
+	}
+	appeal.AppealTime = domain.AsLocalDateTime(appeal.AppealTime)
+	if strings.EqualFold(operation, "create") || appeal.AppealType != "" {
+		appeal.AppealType = normalizeAppealType(appeal.AppealType)
+	}
 	fingerprint, err := reliability.PayloadFingerprint(appeal)
 	if err != nil {
 		return nil, err
@@ -43,30 +86,7 @@ func (s *AppealManagementService) CheckAndInsertIdempotency(key string, appeal *
 	err = reliability.Run(s.DB(), key, "APPEAL_"+strings.ToUpper(operation), method, url, fingerprint, func(tx *gorm.DB) (int64, error) {
 		switch strings.ToLower(operation) {
 		case "create":
-			if appeal.AppealTime.IsZero() {
-				appeal.AppealTime = time.Now()
-			}
-			if strings.TrimSpace(appeal.AppealNumber) == "" {
-				appeal.AppealNumber = "AP" + time.Now().Format("20060102150405")
-			}
-			if strings.TrimSpace(appeal.AppealType) == "" {
-				appeal.AppealType = "Other"
-			}
-			if strings.TrimSpace(appeal.ProcessStatus) == "" {
-				appeal.ProcessStatus = "Unprocessed"
-			}
-			if strings.TrimSpace(appeal.AcceptanceStatus) == "" {
-				appeal.AcceptanceStatus = "Pending"
-			}
-			if err := validateAppealStatus("", appeal.ProcessStatus); err != nil {
-				return 0, err
-			}
-			db := tx
-			insert := db
-			if strings.TrimSpace(appeal.EvidenceURLs) == "" {
-				insert = insert.Omit("EvidenceURLs")
-			}
-			err := insert.Create(appeal).Error
+			err := createAppeal(tx, appeal)
 			return int64(appeal.AppealID), err
 		case "update":
 			var existing domain.AppealManagement
@@ -74,23 +94,24 @@ func (s *AppealManagementService) CheckAndInsertIdempotency(key string, appeal *
 			if err := db.Where("appeal_id = ?", appeal.AppealID).First(&existing).Error; err != nil {
 				return 0, err
 			}
-			if strings.TrimSpace(appeal.ProcessStatus) == "" {
-				appeal.ProcessStatus = existing.ProcessStatus
+			if appeal.UpdatedAt != nil && existing.UpdatedAt != nil && appeal.UpdatedAt.Before(*existing.UpdatedAt) {
+				return 0, reliability.ErrMutationConflict
 			}
-			if err := validateAppealStatus(existing.ProcessStatus, appeal.ProcessStatus); err != nil {
-				return 0, err
-			}
+			merged := existing
+			mergeAppeal(&merged, appeal)
+			merged.UpdatedAt = shared.TimePtr(time.Now())
 			query := db.Model(&domain.AppealManagement{}).Where("appeal_id = ? AND process_status = ?", appeal.AppealID, existing.ProcessStatus)
 			if existing.UpdatedAt != nil {
 				query = query.Where("updated_at = ?", *existing.UpdatedAt)
 			}
-			result := query.Select("*").Updates(appeal)
+			result := query.Select("*").Updates(&merged)
 			if result.Error != nil {
 				return 0, result.Error
 			}
 			if result.RowsAffected != 1 {
 				return 0, reliability.ErrMutationConflict
 			}
+			*appeal = merged
 			return int64(appeal.AppealID), nil
 		default:
 			return 0, errors.New("unsupported appeal operation")
@@ -100,7 +121,116 @@ func (s *AppealManagementService) CheckAndInsertIdempotency(key string, appeal *
 	if err != nil {
 		return nil, err
 	}
+	shared.EmitAppeal(s.DB(), appeal.AppealID)
 	return appeal, nil
+}
+
+func createAppeal(tx *gorm.DB, item *domain.AppealManagement) error {
+	if item == nil {
+		return errors.New("appeal must not be null")
+	}
+	if item.OffenseID <= 0 {
+		return errors.New("offenseId is required")
+	}
+	var offense domain.OffenseInformation
+	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&offense, "offense_id = ?", item.OffenseID).Error; err != nil {
+		return err
+	}
+	if item.DriverID != nil && (offense.DriverID == nil || *item.DriverID != *offense.DriverID) {
+		return ErrOwnership
+	}
+	item.DriverID = offense.DriverID
+	if item.AppealTime.IsZero() {
+		item.AppealTime = time.Now()
+	}
+	if item.AppealNumber == "" {
+		item.AppealNumber = "AP" + strings.ReplaceAll(uuid.NewString(), "-", "")
+	}
+	if item.AppealType == "" {
+		item.AppealType = "Other"
+	}
+	if item.AcceptanceStatus == "" {
+		item.AcceptanceStatus = "Pending"
+	}
+	if item.ProcessStatus == "" {
+		item.ProcessStatus = "Unprocessed"
+	}
+	if err := validateAppealStatus("", item.ProcessStatus); err != nil {
+		return err
+	}
+	insert := tx
+	if item.EvidenceURLs == "" {
+		insert = insert.Omit("EvidenceURLs")
+	}
+	if err := insert.Create(item).Error; err != nil {
+		return err
+	}
+	return syncOffense(tx, item)
+}
+
+func mergeAppeal(stored, patch *domain.AppealManagement) {
+	for _, pair := range []struct {
+		target *string
+		value  string
+	}{
+		{&stored.AppellantName, patch.AppellantName}, {&stored.AppellantIDCard, patch.AppellantIDCard}, {&stored.AppellantContact, patch.AppellantContact},
+		{&stored.AppellantEmail, patch.AppellantEmail}, {&stored.AppellantAddress, patch.AppellantAddress}, {&stored.AppealType, patch.AppealType},
+		{&stored.AppealReason, patch.AppealReason}, {&stored.EvidenceDescription, patch.EvidenceDescription}, {&stored.EvidenceURLs, patch.EvidenceURLs},
+		{&stored.Remarks, patch.Remarks}, {&stored.UpdatedBy, patch.UpdatedBy},
+	} {
+		if pair.value != "" {
+			*pair.target = pair.value
+		}
+	}
+}
+
+func syncOffense(tx *gorm.DB, item *domain.AppealManagement) error {
+	if item.OffenseID <= 0 {
+		return nil
+	}
+	var offense domain.OffenseInformation
+	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&offense, "offense_id = ?", item.OffenseID).Error; err != nil {
+		return err
+	}
+	next := ""
+	switch item.ProcessStatus {
+	case "Unprocessed", "Under_Review":
+		next = "Appealing"
+	case "Approved":
+		next = "Appeal_Approved"
+	case "Rejected":
+		next = "Appeal_Rejected"
+	case "Withdrawn":
+		if offense.ProcessStatus == "Appealing" {
+			next = "Unprocessed"
+		}
+	}
+	if next == "" || offense.ProcessStatus == next {
+		return nil
+	}
+	return tx.Model(&offense).Updates(map[string]any{"process_status": next, "updated_at": time.Now()}).Error
+}
+
+func (s *AppealManagementService) PageForRequester(username string, elevated bool, search string, page, size int, accountIDs ...uint64) (domain.Page[domain.AppealManagement], error) {
+	offset, limit := shared.PageBounds(page, size)
+	result := domain.Page[domain.AppealManagement]{Content: []domain.AppealManagement{}, Page: page, Size: limit}
+	query := s.DB().Model(&domain.AppealManagement{})
+	if !elevated {
+		driverID, ok := shared.RequesterDriverID(s.DB(), username, accountIDs...)
+		if !ok {
+			return result, nil
+		}
+		query = query.Where("driver_id = ?", driverID)
+	}
+	if strings.TrimSpace(search) != "" {
+		pattern := shared.Like(search)
+		query = query.Where("appeal_number LIKE ? OR appellant_name LIKE ? OR appeal_reason LIKE ? OR process_status LIKE ?", pattern, pattern, pattern, pattern)
+	}
+	if err := query.Count(&result.Total).Error; err != nil {
+		return result, err
+	}
+	err := query.Order("appeal_id DESC").Offset(offset).Limit(limit).Find(&result.Content).Error
+	return result, err
 }
 
 func (s *AppealManagementService) GetAppealByID(id uint) (*domain.AppealManagement, error) {
@@ -159,15 +289,15 @@ func (s *AppealManagementService) GetAppealsByOffenseID(offenseID uint) ([]domai
 
 func (s *AppealManagementService) GetAppealsByTimeRange(start time.Time, end time.Time) ([]domain.AppealManagement, error) {
 	var appeals []domain.AppealManagement
-	err := s.DB().Where("appeal_time BETWEEN ? AND ?", start, end).Find(&appeals).Error
+	err := s.DB().Where("appeal_time BETWEEN ? AND ?", domain.LocalDateTimeSQL(&start), domain.LocalDateTimeSQL(&end)).Find(&appeals).Error
 	return appeals, err
 }
 
-func (s *AppealManagementService) FilterForRequester(username string, elevated bool, appeals []domain.AppealManagement) []domain.AppealManagement {
+func (s *AppealManagementService) FilterForRequester(username string, elevated bool, appeals []domain.AppealManagement, accountIDs ...uint64) []domain.AppealManagement {
 	if elevated {
 		return appeals
 	}
-	driverID, ok := shared.RequesterDriverID(s.DB(), username)
+	driverID, ok := shared.RequesterDriverID(s.DB(), username, accountIDs...)
 	if !ok {
 		return []domain.AppealManagement{}
 	}
@@ -180,22 +310,22 @@ func (s *AppealManagementService) FilterForRequester(username string, elevated b
 	return out
 }
 
-func (s *AppealManagementService) CanAccess(username string, elevated bool, appeal *domain.AppealManagement) bool {
+func (s *AppealManagementService) CanAccess(username string, elevated bool, appeal *domain.AppealManagement, accountIDs ...uint64) bool {
 	if appeal == nil {
 		return false
 	}
 	if elevated {
 		return true
 	}
-	driverID, ok := shared.RequesterDriverID(s.DB(), username)
+	driverID, ok := shared.RequesterDriverID(s.DB(), username, accountIDs...)
 	return ok && appeal.DriverID != nil && *appeal.DriverID == driverID
 }
 
-func (s *AppealManagementService) ListForRequester(username string, elevated bool) ([]domain.AppealManagement, error) {
+func (s *AppealManagementService) ListForRequester(username string, elevated bool, accountIDs ...uint64) ([]domain.AppealManagement, error) {
 	if elevated {
 		return s.GetAllAppeals()
 	}
-	driverID, ok := shared.RequesterDriverID(s.DB(), username)
+	driverID, ok := shared.RequesterDriverID(s.DB(), username, accountIDs...)
 	if !ok {
 		return []domain.AppealManagement{}, nil
 	}

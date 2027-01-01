@@ -16,8 +16,8 @@ type FineInformation struct {
 	FineAmount       float64        `gorm:"column:fine_amount" json:"fineAmount"`
 	LateFee          float64        `gorm:"column:late_fee" json:"lateFee"`
 	TotalAmount      float64        `gorm:"column:total_amount" json:"totalAmount"`
-	FineDate         *time.Time     `gorm:"column:fine_date" json:"fineDate"`
-	PaymentDeadline  *time.Time     `gorm:"column:payment_deadline" json:"paymentDeadline"`
+	FineDate         *time.Time     `gorm:"column:fine_date;type:date;serializer:calendarDate" json:"fineDate"`
+	PaymentDeadline  *time.Time     `gorm:"column:payment_deadline;type:date;serializer:calendarDate" json:"paymentDeadline"`
 	IssuingAuthority string         `gorm:"column:issuing_authority" json:"issuingAuthority"`
 	Handler          string         `gorm:"column:handler" json:"handler"`
 	Approver         string         `gorm:"column:approver" json:"approver"`

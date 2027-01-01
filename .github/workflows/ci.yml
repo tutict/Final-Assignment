@@ -178,6 +178,21 @@ jobs:
   go-backend:
     name: Go (backend)
     runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: go_hardening_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -pgo_hardening_test --silent"
+          --health-interval=5s
+          --health-timeout=3s
+          --health-retries=12
+    env:
+      # Tests create and remove their own random databases on this CI-only server.
+      GO_TEST_MYSQL_DSN: root:go_hardening_test@tcp(127.0.0.1:3306)/?charset=utf8mb4&parseTime=true&loc=UTC
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -186,10 +201,24 @@ jobs:
           cache-dependency-path: final_assignment_backend_go/go.sum
       - name: Vet + build + tests
         working-directory: final_assignment_backend_go
+        shell: bash
         run: |
+          set -euo pipefail
           go vet ./...
           go build ./...
-          go test ./... -count=1
+          go test ./... -count=1 -json | tee "$RUNNER_TEMP/go-test.jsonl"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Data governance fingerprint verifier tests
+        run: node --test scripts/data-governance/verify-local-fingerprint.test.cjs
+      - name: Archive Go test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: go-test-results
+          path: ${{ runner.temp }}/go-test.jsonl
+          if-no-files-found: ignore
 
   ai-quality-gates:
     name: AI quality gates (config parity + RAGAS tooling)

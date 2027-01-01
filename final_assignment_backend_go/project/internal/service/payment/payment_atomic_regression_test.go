@@ -12,7 +12,10 @@ import (
 
 func paymentDatabaseFixture(t *testing.T) (*PaymentRecordService, *gorm.DB) {
 	t.Helper()
-	db := mysqltest.Open(t, &domain.PaymentRecord{}, &reliability.RequestHistory{})
+	db := mysqltest.Open(t, &domain.PaymentRecord{}, &domain.FineInformation{}, &reliability.RequestHistory{})
+	if err := db.Create(&domain.FineInformation{FineID: 1, FineAmount: 10, TotalAmount: 10, PaymentStatus: "Unpaid"}).Error; err != nil {
+		t.Fatal(err)
+	}
 	if err := db.Exec("CREATE UNIQUE INDEX test_payment_key ON sys_request_history(idempotency_key(191))").Error; err != nil {
 		t.Fatal(err)
 	}

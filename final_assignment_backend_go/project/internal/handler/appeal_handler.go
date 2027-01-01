@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"errors"
 	"log"
 	"net/http"
 	"strconv"
@@ -10,6 +11,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"final_assignment_backend_go/project/internal/domain"
+	appealsvc "final_assignment_backend_go/project/internal/service/appeal"
 )
 
 // AppealHandler 对应 Java 的 AppealManagementController
@@ -24,19 +26,40 @@ func NewAppealHandler(appealService AppealService) *AppealHandler {
 
 // CreateAppeal 创建新申诉（POST /api/appeals）
 func (h *AppealHandler) CreateAppeal(c *gin.Context) {
-	var appeal domain.AppealManagement
+	type appealFields domain.AppealManagement
+	var input struct {
+		appealFields
+		IDCard  string `json:"idCard"`
+		Contact string `json:"contact"`
+	}
+	elevated := HasCapability(c, CapAppealWrite)
+	if !elevated && !memberOfRole(c, "USER", "DRIVER") {
+		c.JSON(http.StatusForbidden, gin.H{"error": "access denied"})
+		return
+	}
 	idempotencyKey, ok := requireIdempotencyKey(c)
 	if !ok {
 		return
 	}
 
-	if err := c.ShouldBindJSON(&appeal); err != nil {
+	if err := c.ShouldBindJSON(&input); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request body"})
 		return
 	}
+	appeal := domain.AppealManagement(input.appealFields)
+	if appeal.AppellantIDCard == "" {
+		appeal.AppellantIDCard = input.IDCard
+	}
+	if appeal.AppellantContact == "" {
+		appeal.AppellantContact = input.Contact
+	}
 
-	created, err := h.appealService.CheckAndInsertIdempotency(idempotencyKey, &appeal, "create")
+	created, err := h.appealService.CreateForRequester(idempotencyKey, &appeal, c.GetString("username"), elevated, requesterAccountIDs(c)...)
 	if err != nil {
+		if errors.Is(err, appealsvc.ErrOwnership) {
+			c.JSON(http.StatusForbidden, gin.H{"error": "appeal offense is outside your scope"})
+			return
+		}
 		log.Printf("Error creating appeal: %v", err)
 		writeLedgerError(c, err)
 		return
@@ -47,7 +70,7 @@ func (h *AppealHandler) CreateAppeal(c *gin.Context) {
 // GetMyAppeals 当前用户自己的申诉（GET /api/appeals/my）。
 // 必须注册在 /:id 之前，否则 gin 会把 "my" 当成 appeal ID。
 func (h *AppealHandler) GetMyAppeals(c *gin.Context) {
-	appeals, err := h.appealService.ListForRequester(c.GetString("username"), Unscoped(c, ResourceAppeals))
+	appeals, err := h.appealService.ListForRequester(c.GetString("username"), Unscoped(c, ResourceAppeals), requesterAccountIDs(c)...)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
@@ -67,7 +90,7 @@ func (h *AppealHandler) GetAppealByID(c *gin.Context) {
 	}
 
 	appeal, err := h.appealService.GetAppealByID(uint(id))
-	if err != nil || !h.appealService.CanAccess(c.GetString("username"), Unscoped(c, ResourceAppeals), appeal) {
+	if err != nil || !h.appealService.CanAccess(c.GetString("username"), Unscoped(c, ResourceAppeals), appeal, requesterAccountIDs(c)...) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "appeal not found"})
 		return
 	}
@@ -76,12 +99,27 @@ func (h *AppealHandler) GetAppealByID(c *gin.Context) {
 
 // GetAllAppeals 获取所有申诉（GET /api/appeals）
 func (h *AppealHandler) GetAllAppeals(c *gin.Context) {
-	appeals, err := h.appealService.ListForRequester(c.GetString("username"), Unscoped(c, ResourceAppeals))
+	appeals, err := h.appealService.ListForRequester(c.GetString("username"), Unscoped(c, ResourceAppeals), requesterAccountIDs(c)...)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
 	c.JSON(http.StatusOK, appeals)
+}
+
+func (h *AppealHandler) GetPage(c *gin.Context) {
+	page, err1 := strconv.Atoi(c.DefaultQuery("page", "1"))
+	size, err2 := strconv.Atoi(c.DefaultQuery("size", "50"))
+	if err1 != nil || err2 != nil || page < 1 || size < 1 || size > 100 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid page or size"})
+		return
+	}
+	result, err := h.appealService.PageForRequester(c.GetString("username"), Unscoped(c, ResourceAppeals), c.Query("search"), page, size, requesterAccountIDs(c)...)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, result)
 }
 
 // UpdateAppeal 更新申诉（PUT /api/appeals/:id）
@@ -141,7 +179,7 @@ func (h *AppealHandler) GetAppealsByProcessStatus(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
-	c.JSON(http.StatusOK, h.appealService.FilterForRequester(c.GetString("username"), Unscoped(c, ResourceAppeals), appeals))
+	c.JSON(http.StatusOK, h.appealService.FilterForRequester(c.GetString("username"), Unscoped(c, ResourceAppeals), appeals, requesterAccountIDs(c)...))
 }
 
 // GetAppealsByAppellantName 按姓名查询（GET /api/appeals/name/:name）
@@ -152,7 +190,7 @@ func (h *AppealHandler) GetAppealsByAppellantName(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
-	c.JSON(http.StatusOK, h.appealService.FilterForRequester(c.GetString("username"), Unscoped(c, ResourceAppeals), appeals))
+	c.JSON(http.StatusOK, h.appealService.FilterForRequester(c.GetString("username"), Unscoped(c, ResourceAppeals), appeals, requesterAccountIDs(c)...))
 }
 
 // GetOffenseByAppealID 获取申诉关联违章信息（GET /api/appeals/:id/offense）
@@ -164,7 +202,7 @@ func (h *AppealHandler) GetOffenseByAppealID(c *gin.Context) {
 	}
 
 	appeal, aerr := h.appealService.GetAppealByID(uint(id))
-	if aerr != nil || !h.appealService.CanAccess(c.GetString("username"), Unscoped(c, ResourceAppeals), appeal) {
+	if aerr != nil || !h.appealService.CanAccess(c.GetString("username"), Unscoped(c, ResourceAppeals), appeal, requesterAccountIDs(c)...) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "appeal not found"})
 		return
 	}
@@ -184,7 +222,7 @@ func (h *AppealHandler) GetAppealsByIdCardNumber(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
-	c.JSON(http.StatusOK, h.appealService.FilterForRequester(c.GetString("username"), Unscoped(c, ResourceAppeals), appeals))
+	c.JSON(http.StatusOK, h.appealService.FilterForRequester(c.GetString("username"), Unscoped(c, ResourceAppeals), appeals, requesterAccountIDs(c)...))
 }
 
 // GetAppealsByContactNumber 按联系电话查询（GET /api/appeals/contact/:number）
@@ -195,7 +233,7 @@ func (h *AppealHandler) GetAppealsByContactNumber(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
-	c.JSON(http.StatusOK, h.appealService.FilterForRequester(c.GetString("username"), Unscoped(c, ResourceAppeals), appeals))
+	c.JSON(http.StatusOK, h.appealService.FilterForRequester(c.GetString("username"), Unscoped(c, ResourceAppeals), appeals, requesterAccountIDs(c)...))
 }
 
 // GetAppealsByOffenseID 按违章ID查询（GET /api/appeals/offense/:offenseId）
@@ -211,7 +249,7 @@ func (h *AppealHandler) GetAppealsByOffenseID(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
-	c.JSON(http.StatusOK, h.appealService.FilterForRequester(c.GetString("username"), Unscoped(c, ResourceAppeals), appeals))
+	c.JSON(http.StatusOK, h.appealService.FilterForRequester(c.GetString("username"), Unscoped(c, ResourceAppeals), appeals, requesterAccountIDs(c)...))
 }
 
 // GetAppealsByTimeRange 按时间范围查询（GET /api/appeals/time-range?start=...&end=...）
@@ -231,7 +269,7 @@ func (h *AppealHandler) GetAppealsByTimeRange(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
-	c.JSON(http.StatusOK, h.appealService.FilterForRequester(c.GetString("username"), Unscoped(c, ResourceAppeals), appeals))
+	c.JSON(http.StatusOK, h.appealService.FilterForRequester(c.GetString("username"), Unscoped(c, ResourceAppeals), appeals, requesterAccountIDs(c)...))
 }
 
 // CountAppealsByStatus 按状态统计数量（GET /api/appeals/count/status/:status）
@@ -269,7 +307,6 @@ func (h *AppealHandler) CreateReview(c *gin.Context) {
 	}
 	c.JSON(http.StatusCreated, saved)
 }
-
 
 func (h *AppealHandler) RegisterSearchRoutes(group *gin.RouterGroup) {
 	group.GET("/search/number/prefix", h.SearchAppealsByNumberPrefix)
@@ -358,13 +395,15 @@ func (h *AppealHandler) SearchAppealsByTimeRange(c *gin.Context) {
 	if len(strings.TrimSpace(endRaw)) == 10 {
 		end = end.Add(24*time.Hour - time.Second)
 	}
+	start = domain.AsLocalDateTime(start)
+	end = domain.AsLocalDateTime(end)
 	h.searchAppeals(c, func(item domain.AppealManagement) bool {
 		return !item.AppealTime.Before(start) && !item.AppealTime.After(end)
 	})
 }
 
 func (h *AppealHandler) searchAppeals(c *gin.Context, match func(domain.AppealManagement) bool) {
-	appeals, err := h.appealService.ListForRequester(c.GetString("username"), Unscoped(c, ResourceAppeals))
+	appeals, err := h.appealService.ListForRequester(c.GetString("username"), Unscoped(c, ResourceAppeals), requesterAccountIDs(c)...)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to fetch appeals"})
 		return

@@ -8,6 +8,8 @@ import (
 )
 
 type AppealService interface {
+	CreateForRequester(string, *domain.AppealManagement, string, bool, ...uint64) (*domain.AppealManagement, error)
+	PageForRequester(string, bool, string, int, int, ...uint64) (domain.Page[domain.AppealManagement], error)
 	CheckAndInsertIdempotency(string, *domain.AppealManagement, string) (*domain.AppealManagement, error)
 	CreateAppealReview(int, string, *domain.AppealReview) (*domain.AppealReview, error)
 	ListAppealReviews() ([]domain.AppealReview, error)
@@ -24,9 +26,9 @@ type AppealService interface {
 	GetAppealsByProcessStatus(string) ([]domain.AppealManagement, error)
 	GetAppealsByTimeRange(time.Time, time.Time) ([]domain.AppealManagement, error)
 	GetOffenseByAppealID(uint) (*domain.OffenseInformation, error)
-	ListForRequester(string, bool) ([]domain.AppealManagement, error)
-	FilterForRequester(string, bool, []domain.AppealManagement) []domain.AppealManagement
-	CanAccess(string, bool, *domain.AppealManagement) bool
+	ListForRequester(string, bool, ...uint64) ([]domain.AppealManagement, error)
+	FilterForRequester(string, bool, []domain.AppealManagement, ...uint64) []domain.AppealManagement
+	CanAccess(string, bool, *domain.AppealManagement, ...uint64) bool
 }
 
 type AuthService interface {
@@ -34,8 +36,8 @@ type AuthService interface {
 	Login(service.LoginRequest) (map[string]any, error)
 	Refresh(string) (map[string]any, error)
 	RegisterUser(service.RegisterRequest) (string, error)
-	Logout(username, bearerToken string) error
-	GetCurrentUserProfile(username string) (map[string]any, error)
+	Logout(username, bearerToken string, accountIDs ...uint64) error
+	GetCurrentUserProfile(username string, accountIDs ...uint64) (map[string]any, error)
 }
 
 type BackupRestoreService interface {
@@ -56,9 +58,9 @@ type DeductionInformationService interface {
 	GetDeductionsByTimeRange(time.Time, time.Time) ([]domain.DeductionInformation, error)
 	SearchByDeductionTimeRange(time.Time, time.Time, int) ([]domain.DeductionInformation, error)
 	SearchByHandler(string, int) ([]domain.DeductionInformation, error)
-	ListForRequester(string, bool) ([]domain.DeductionInformation, error)
-	FilterForRequester(string, bool, []domain.DeductionInformation) []domain.DeductionInformation
-	CanAccess(string, bool, *domain.DeductionInformation) bool
+	ListForRequester(string, bool, ...uint64) ([]domain.DeductionInformation, error)
+	FilterForRequester(string, bool, []domain.DeductionInformation, ...uint64) []domain.DeductionInformation
+	CanAccess(string, bool, *domain.DeductionInformation, ...uint64) bool
 }
 
 type DriverInformationService interface {
@@ -69,9 +71,9 @@ type DriverInformationService interface {
 	SearchByIdCardNumber(string, int, int) ([]domain.DriverInformation, error)
 	SearchByLicenseNumber(string, int, int) ([]domain.DriverInformation, error)
 	SearchByName(string, int, int) ([]domain.DriverInformation, error)
-	ListForRequester(string, bool) ([]domain.DriverInformation, error)
-	FilterForRequester(string, bool, []domain.DriverInformation) []domain.DriverInformation
-	CanAccess(string, bool, *domain.DriverInformation) bool
+	ListForRequester(string, bool, ...uint64) ([]domain.DriverInformation, error)
+	FilterForRequester(string, bool, []domain.DriverInformation, ...uint64) []domain.DriverInformation
+	CanAccess(string, bool, *domain.DriverInformation, ...uint64) bool
 }
 
 type FineInformationService interface {
@@ -84,9 +86,9 @@ type FineInformationService interface {
 	GetFinesByTimeRange(time.Time, time.Time) ([]domain.FineInformation, error)
 	GetFinesByDriverID(int) ([]domain.FineInformation, error)
 	GetFinesByOffenseID(int) ([]domain.FineInformation, error)
-	ListForRequester(string, bool) ([]domain.FineInformation, error)
-	FilterForRequester(string, bool, []domain.FineInformation) []domain.FineInformation
-	CanAccess(string, bool, *domain.FineInformation) bool
+	ListForRequester(string, bool, ...uint64) ([]domain.FineInformation, error)
+	FilterForRequester(string, bool, []domain.FineInformation, ...uint64) []domain.FineInformation
+	CanAccess(string, bool, *domain.FineInformation, ...uint64) bool
 	SearchByFineTimeRange(time.Time, time.Time, string) ([]domain.FineInformation, error)
 	SearchByPaymentStatus(string, int, int) ([]domain.FineInformation, error)
 }
@@ -112,9 +114,9 @@ type OffenseInformationService interface {
 	SearchByDriverName(string, int, int) ([]domain.OffenseInformation, error)
 	SearchByLicensePlate(string, int, int) ([]domain.OffenseInformation, error)
 	SearchByOffenseType(string, int, int) ([]domain.OffenseInformation, error)
-	ListForRequester(string, bool) ([]domain.OffenseInformation, error)
-	FilterForRequester(string, bool, []domain.OffenseInformation) []domain.OffenseInformation
-	CanAccess(string, bool, *domain.OffenseInformation) bool
+	ListForRequester(string, bool, ...uint64) ([]domain.OffenseInformation, error)
+	FilterForRequester(string, bool, []domain.OffenseInformation, ...uint64) []domain.OffenseInformation
+	CanAccess(string, bool, *domain.OffenseInformation, ...uint64) bool
 }
 
 type OperationLogService interface {
@@ -147,7 +149,7 @@ type ProgressService interface {
 	GetAllProgress() ([]domain.ProgressItem, error)
 	GetProgressByStatus(string) ([]domain.ProgressItem, error)
 	GetProgressByTimeRange(time.Time, time.Time) ([]domain.ProgressItem, error)
-	GetProgressByUsername(string) ([]domain.ProgressItem, error)
+	GetProgressByUsername(string, ...uint64) ([]domain.ProgressItem, error)
 	UpdateProgress(item *domain.ProgressItem) (*domain.ProgressItem, error)
 	UpdateProgressStatus(int, string) (*domain.ProgressItem, error)
 }
@@ -200,6 +202,8 @@ type TrafficViolationService interface {
 }
 
 type UserManagementService interface {
+	ApplyPatch(string, int, domain.UserProfilePatch, string) (*domain.UserManagement, error)
+	SearchUsers(string, string, string, int, int) ([]domain.UserManagement, error)
 	CheckAndInsertIdempotency(string, *domain.UserManagement, string) error
 	DeleteUserByID(string) error
 	DeleteUserByUsername(string) error
@@ -236,7 +240,7 @@ type VehicleService interface {
 	IsLicensePlateExists(string) bool
 	SearchVehicles(string, int, int) ([]domain.VehicleInformation, error)
 	UpdateVehicle(string, *domain.VehicleInformation) error
-	ListForRequester(string, bool) []domain.VehicleInformation
-	FilterForRequester(string, bool, []domain.VehicleInformation) []domain.VehicleInformation
-	CanAccess(string, bool, *domain.VehicleInformation) bool
+	ListForRequester(string, bool, ...uint64) []domain.VehicleInformation
+	FilterForRequester(string, bool, []domain.VehicleInformation, ...uint64) []domain.VehicleInformation
+	CanAccess(string, bool, *domain.VehicleInformation, ...uint64) bool
 }

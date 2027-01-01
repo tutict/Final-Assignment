@@ -60,7 +60,7 @@ func (s *LoginLogService) DeleteLoginLog(id string) error {
 
 func (s *LoginLogService) GetLoginLogsByTimeRange(start time.Time, end time.Time) ([]domain.LoginLog, error) {
 	var logs []domain.LoginLog
-	err := s.DB().Where("login_time BETWEEN ? AND ?", start, end).Find(&logs).Error
+	err := s.DB().Where("login_time BETWEEN ? AND ?", domain.LocalDateTimeSQL(&start), domain.LocalDateTimeSQL(&end)).Find(&logs).Error
 	return logs, err
 }
 

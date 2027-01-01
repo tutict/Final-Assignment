@@ -73,13 +73,15 @@ func (contractVehicles) SearchVehicles(string, int, int) ([]domain.VehicleInform
 	return nil, nil
 }
 func (contractVehicles) UpdateVehicle(string, *domain.VehicleInformation) error { return nil }
-func (contractVehicles) ListForRequester(string, bool) []domain.VehicleInformation {
+func (contractVehicles) ListForRequester(string, bool, ...uint64) []domain.VehicleInformation {
 	return nil
 }
-func (contractVehicles) FilterForRequester(_ string, _ bool, list []domain.VehicleInformation) []domain.VehicleInformation {
+func (contractVehicles) FilterForRequester(_ string, _ bool, list []domain.VehicleInformation, accountIDs ...uint64) []domain.VehicleInformation {
 	return list
 }
-func (contractVehicles) CanAccess(string, bool, *domain.VehicleInformation) bool { return true }
+func (contractVehicles) CanAccess(string, bool, *domain.VehicleInformation, ...uint64) bool {
+	return true
+}
 
 func TestVehicleLicenseSearchUsesFrontendContract(t *testing.T) {
 	gin.SetMode(gin.TestMode)

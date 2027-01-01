@@ -114,6 +114,39 @@ func TestRagQueryDeniesRoleScopedChunkForPlainUser(t *testing.T) {
 	}
 }
 
+func TestAccountRagIdentityCannotInheritLegacyUsernameACL(t *testing.T) {
+	backend := &recordingRagBackend{results: []ragsvc.RagRetrievalResult{
+		{ChunkID: "legacy-other-user", Metadata: map[string]any{"acl_scope": "USER", "acl_user_ids": []any{"account:1"}}},
+		{ChunkID: "trusted-own-account", Metadata: map[string]any{"acl_scope": "USER", "acl_identity_kind": "ACCOUNT_ID", "acl_user_ids": []any{"1"}}},
+		{ChunkID: "trusted-other-account", Metadata: map[string]any{"acl_scope": "USER", "acl_identity_kind": "ACCOUNT_ID", "acl_user_ids": []any{"2"}}},
+		{ChunkID: "public", Metadata: map[string]any{"acl_scope": "PUBLIC"}},
+	}}
+	config := ragsvc.DefaultRagConfig()
+	config.RetrievalEnabled = true
+	runtime := &gozerorag.Runtime{Enabled: true, Query: ragsvc.NewRagQueryService(backend, nil, config)}
+	router := gin.New()
+	router.Use(func(c *gin.Context) {
+		c.Set("username", "alice")
+		c.Set("authUserID", uint64(1))
+		c.Set("normalizedRoles", []string{"USER"})
+		c.Next()
+	})
+	router.POST("/api/rag/query", ragQueryHandler(runtime))
+	request := httptest.NewRequest(http.MethodPost, "/api/rag/query", strings.NewReader(`{"query":"private content"}`))
+	request.Header.Set("Content-Type", "application/json")
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, request)
+	if response.Code != http.StatusOK {
+		t.Fatalf("query failed: %d %s", response.Code, response.Body.String())
+	}
+	if strings.Contains(response.Body.String(), "legacy-other-user") || strings.Contains(response.Body.String(), "trusted-other-account") {
+		t.Errorf("account inherited unrelated ACL: %s", response.Body.String())
+	}
+	if !strings.Contains(response.Body.String(), "trusted-own-account") || !strings.Contains(response.Body.String(), "public") {
+		t.Errorf("trusted own/public result missing: %s", response.Body.String())
+	}
+}
+
 func TestRagQueryCapsTopKAtFifty(t *testing.T) {
 	backend := &recordingRagBackend{results: []ragsvc.RagRetrievalResult{
 		{ChunkID: "public-1", Metadata: map[string]any{"acl_scope": "PUBLIC"}},

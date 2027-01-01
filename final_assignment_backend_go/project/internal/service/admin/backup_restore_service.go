@@ -77,6 +77,6 @@ func (s *BackupRestoreService) GetBackupByFileName(name string) (*domain.BackupR
 
 func (s *BackupRestoreService) GetBackupsByTime(t time.Time) ([]domain.BackupRestore, error) {
 	var backups []domain.BackupRestore
-	err := s.DB().Where("DATE(backup_time) = DATE(?)", t).Find(&backups).Error
+	err := s.DB().Where("DATE(backup_time) = DATE(?)", t.Format("2006-01-02")).Find(&backups).Error
 	return backups, err
 }

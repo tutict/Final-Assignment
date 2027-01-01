@@ -12,14 +12,14 @@ type DeductionInformation struct {
 	OffenseID      int            `gorm:"column:offense_id" json:"offenseId"`
 	DriverID       int            `gorm:"column:driver_id" json:"driverId"`
 	DeductedPoints int            `gorm:"column:deducted_points" json:"deductedPoints"`
-	DeductionTime  time.Time      `gorm:"column:deduction_time" json:"deductionTime"`
+	DeductionTime  time.Time      `gorm:"column:deduction_time;type:datetime;serializer:localDateTime" json:"deductionTime"`
 	ScoringCycle   string         `gorm:"column:scoring_cycle" json:"scoringCycle"`
 	Handler        string         `gorm:"column:handler" json:"handler"`
 	HandlerDept    string         `gorm:"column:handler_dept" json:"handlerDept"`
 	Approver       string         `gorm:"column:approver" json:"approver"`
-	ApprovalTime   *time.Time     `gorm:"column:approval_time" json:"approvalTime"`
+	ApprovalTime   *time.Time     `gorm:"column:approval_time;type:datetime;serializer:localDateTime" json:"approvalTime"`
 	Status         string         `gorm:"column:status" json:"status"`
-	RestoreTime    *time.Time     `gorm:"column:restore_time" json:"restoreTime"`
+	RestoreTime    *time.Time     `gorm:"column:restore_time;type:datetime;serializer:localDateTime" json:"restoreTime"`
 	RestoreReason  string         `gorm:"column:restore_reason" json:"restoreReason"`
 	CreatedAt      *time.Time     `gorm:"column:created_at" json:"createdAt"`
 	UpdatedAt      *time.Time     `gorm:"column:updated_at" json:"updatedAt"`

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"final_assignment_backend_go/project/internal/domain"
+	"final_assignment_backend_go/project/internal/reliability"
 	"final_assignment_backend_go/project/internal/repo"
 
 	"gorm.io/gorm"
@@ -35,10 +36,40 @@ func (s *UserManagementService) IsUsernameExists(username string) bool {
 }
 
 func (s *UserManagementService) CheckAndInsertIdempotency(key string, user *domain.UserManagement, operation string) error {
-	return shared.WithIdempotency(s.DB(), key, "user:"+operation, user, func(tx *gorm.DB) error {
+	var raw *string
+	if strings.EqualFold(operation, "create") {
+		password := user.Password
+		raw = &password
+	} else {
+		raw = user.NewPassword
+	}
+	if raw != nil {
+		if err := shared.ValidateNewPassword(*raw); err != nil {
+			return err
+		}
+	}
+	payload := struct {
+		User     *domain.UserManagement
+		Password *string
+	}{user, raw}
+	return shared.WithIdempotency(s.DB(), key, "user:"+operation, payload, func(tx *gorm.DB) error {
 		now := time.Now()
+		if raw != nil {
+			hashed, err := shared.HashPassword(*raw)
+			if err != nil {
+				return err
+			}
+			user.Password = hashed
+		}
 		switch strings.ToLower(operation) {
 		case "create":
+			var count int64
+			if err := tx.Model(&domain.UserManagement{}).Where("username = ?", user.Username).Count(&count).Error; err != nil {
+				return err
+			}
+			if count > 0 {
+				return reliability.ErrConflict
+			}
 			if user.CreatedTime == nil {
 				user.CreatedTime = shared.TimePtr(now)
 			}
@@ -46,22 +77,19 @@ func (s *UserManagementService) CheckAndInsertIdempotency(key string, user *doma
 			if user.Status == "" {
 				user.Status = "Active"
 			}
-			if user.Password != "" && !strings.HasPrefix(user.Password, "$2") {
-				hashed, err := shared.HashPassword(user.Password)
-				if err != nil {
-					return err
-				}
-				user.Password = hashed
+			insert := tx
+			if user.Gender == "" {
+				insert = insert.Omit("Gender")
 			}
-			return tx.Create(user).Error
+			return insert.Create(user).Error
 		case "update":
 			user.ModifiedTime = shared.TimePtr(now)
-			if user.Password != "" && !strings.HasPrefix(user.Password, "$2") {
-				hashed, err := shared.HashPassword(user.Password)
-				if err != nil {
+			if raw == nil {
+				var stored domain.UserManagement
+				if err := tx.First(&stored, "user_id = ?", user.UserID).Error; err != nil {
 					return err
 				}
-				user.Password = hashed
+				user.Password = stored.Password
 			}
 			return tx.Save(user).Error
 		default:

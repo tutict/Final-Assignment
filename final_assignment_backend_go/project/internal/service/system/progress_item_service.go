@@ -41,8 +41,8 @@ func (s *ProgressItemService) GetAllProgress() ([]domain.ProgressItem, error) {
 	return s.repo.FindAll()
 }
 
-func (s *ProgressItemService) GetProgressByUsername(username string) ([]domain.ProgressItem, error) {
-	return s.repo.FindByUsername(username)
+func (s *ProgressItemService) GetProgressByUsername(username string, accountIDs ...uint64) ([]domain.ProgressItem, error) {
+	return s.repo.FindByUsername(username, accountIDs...)
 }
 
 func (s *ProgressItemService) UpdateProgress(item *domain.ProgressItem) (*domain.ProgressItem, error) {

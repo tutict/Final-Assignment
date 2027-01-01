@@ -44,7 +44,7 @@ func (c *ViolationCompatController) RegisterRoutes(router *gin.Engine) {
 }
 
 func (c *ViolationCompatController) listViolations(ctx *gin.Context) {
-	offenses, err := c.Offenses.ListForRequester(ctx.GetString("username"), Unscoped(ctx, ResourceOffenses))
+	offenses, err := c.Offenses.ListForRequester(ctx.GetString("username"), Unscoped(ctx, ResourceOffenses), requesterAccountIDs(ctx)...)
 	if err != nil {
 		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "failed to fetch violations"})
 		return
@@ -65,7 +65,7 @@ func (c *ViolationCompatController) listViolationsByStatus(ctx *gin.Context) {
 		size = 200
 	}
 
-	offenses, err := c.Offenses.ListForRequester(ctx.GetString("username"), Unscoped(ctx, ResourceOffenses))
+	offenses, err := c.Offenses.ListForRequester(ctx.GetString("username"), Unscoped(ctx, ResourceOffenses), requesterAccountIDs(ctx)...)
 	if err != nil {
 		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "failed to fetch violations"})
 		return
@@ -98,7 +98,7 @@ func (c *ViolationCompatController) violationDetails(ctx *gin.Context) {
 	}
 
 	offense, err := c.Offenses.GetOffenseByID(offenseID)
-	if err != nil || offense == nil || !c.Offenses.CanAccess(ctx.GetString("username"), Unscoped(ctx, ResourceOffenses), offense) {
+	if err != nil || offense == nil || !c.Offenses.CanAccess(ctx.GetString("username"), Unscoped(ctx, ResourceOffenses), offense, requesterAccountIDs(ctx)...) {
 		ctx.JSON(http.StatusNotFound, gin.H{"error": "offense not found"})
 		return
 	}
@@ -122,7 +122,7 @@ func (c *ViolationCompatController) violationDetails(ctx *gin.Context) {
 		payments = append(payments, records...)
 	}
 
-	deductions, err := c.Deductions.ListForRequester(ctx.GetString("username"), Unscoped(ctx, ResourceDeductions))
+	deductions, err := c.Deductions.ListForRequester(ctx.GetString("username"), Unscoped(ctx, ResourceDeductions), requesterAccountIDs(ctx)...)
 	if err != nil {
 		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "failed to fetch deductions"})
 		return

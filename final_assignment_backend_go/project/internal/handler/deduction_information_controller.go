@@ -72,7 +72,7 @@ func (c *DeductionInformationController) GetDeductionById(ctx *gin.Context) {
 	deductionId := ctx.Param("deductionId")
 
 	deduction, err := c.deductionService.GetDeductionById(deductionId)
-	if err != nil || !c.deductionService.CanAccess(ctx.GetString("username"), Unscoped(ctx, ResourceDeductions), deduction) {
+	if err != nil || !c.deductionService.CanAccess(ctx.GetString("username"), Unscoped(ctx, ResourceDeductions), deduction, requesterAccountIDs(ctx)...) {
 		ctx.JSON(http.StatusNotFound, gin.H{"error": "deduction not found"})
 		return
 	}
@@ -81,7 +81,7 @@ func (c *DeductionInformationController) GetDeductionById(ctx *gin.Context) {
 
 // GetAllDeductions 获取所有扣除记录
 func (c *DeductionInformationController) GetAllDeductions(ctx *gin.Context) {
-	deductions, err := c.deductionService.ListForRequester(ctx.GetString("username"), Unscoped(ctx, ResourceDeductions))
+	deductions, err := c.deductionService.ListForRequester(ctx.GetString("username"), Unscoped(ctx, ResourceDeductions), requesterAccountIDs(ctx)...)
 	if err != nil {
 		ctx.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
@@ -146,7 +146,7 @@ func (c *DeductionInformationController) GetDeductionsByHandler(ctx *gin.Context
 		ctx.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
-	ctx.JSON(http.StatusOK, c.deductionService.FilterForRequester(ctx.GetString("username"), Unscoped(ctx, ResourceDeductions), deductions))
+	ctx.JSON(http.StatusOK, c.deductionService.FilterForRequester(ctx.GetString("username"), Unscoped(ctx, ResourceDeductions), deductions, requesterAccountIDs(ctx)...))
 }
 
 // GetDeductionsByTimeRange 根据时间范围获取扣除记录
@@ -166,7 +166,7 @@ func (c *DeductionInformationController) GetDeductionsByTimeRange(ctx *gin.Conte
 		ctx.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
-	ctx.JSON(http.StatusOK, c.deductionService.FilterForRequester(ctx.GetString("username"), Unscoped(ctx, ResourceDeductions), deductions))
+	ctx.JSON(http.StatusOK, c.deductionService.FilterForRequester(ctx.GetString("username"), Unscoped(ctx, ResourceDeductions), deductions, requesterAccountIDs(ctx)...))
 }
 
 // SearchByHandler 按处理人搜索扣除记录
@@ -180,7 +180,7 @@ func (c *DeductionInformationController) SearchByHandler(ctx *gin.Context) {
 		ctx.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
-	ctx.JSON(http.StatusOK, c.deductionService.FilterForRequester(ctx.GetString("username"), Unscoped(ctx, ResourceDeductions), results))
+	ctx.JSON(http.StatusOK, c.deductionService.FilterForRequester(ctx.GetString("username"), Unscoped(ctx, ResourceDeductions), results, requesterAccountIDs(ctx)...))
 }
 
 // SearchByDeductionTimeRange 按时间范围搜索扣除记录
@@ -202,7 +202,7 @@ func (c *DeductionInformationController) SearchByDeductionTimeRange(ctx *gin.Con
 		ctx.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
-	ctx.JSON(http.StatusOK, c.deductionService.FilterForRequester(ctx.GetString("username"), Unscoped(ctx, ResourceDeductions), results))
+	ctx.JSON(http.StatusOK, c.deductionService.FilterForRequester(ctx.GetString("username"), Unscoped(ctx, ResourceDeductions), results, requesterAccountIDs(ctx)...))
 }
 
 func (c *DeductionInformationController) GetDeductionsByDriver(ctx *gin.Context) {
@@ -211,7 +211,7 @@ func (c *DeductionInformationController) GetDeductionsByDriver(ctx *gin.Context)
 		ctx.JSON(http.StatusBadRequest, gin.H{"error": "invalid driver id"})
 		return
 	}
-	deductions, err := c.deductionService.ListForRequester(ctx.GetString("username"), Unscoped(ctx, ResourceDeductions))
+	deductions, err := c.deductionService.ListForRequester(ctx.GetString("username"), Unscoped(ctx, ResourceDeductions), requesterAccountIDs(ctx)...)
 	if err != nil {
 		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "failed to fetch deductions"})
 		return
@@ -231,7 +231,7 @@ func (c *DeductionInformationController) GetDeductionsByOffense(ctx *gin.Context
 		ctx.JSON(http.StatusBadRequest, gin.H{"error": "invalid offense id"})
 		return
 	}
-	deductions, err := c.deductionService.ListForRequester(ctx.GetString("username"), Unscoped(ctx, ResourceDeductions))
+	deductions, err := c.deductionService.ListForRequester(ctx.GetString("username"), Unscoped(ctx, ResourceDeductions), requesterAccountIDs(ctx)...)
 	if err != nil {
 		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "failed to fetch deductions"})
 		return
@@ -247,7 +247,7 @@ func (c *DeductionInformationController) GetDeductionsByOffense(ctx *gin.Context
 
 func (c *DeductionInformationController) SearchByStatus(ctx *gin.Context) {
 	status := ctx.Query("status")
-	deductions, err := c.deductionService.ListForRequester(ctx.GetString("username"), Unscoped(ctx, ResourceDeductions))
+	deductions, err := c.deductionService.ListForRequester(ctx.GetString("username"), Unscoped(ctx, ResourceDeductions), requesterAccountIDs(ctx)...)
 	if err != nil {
 		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "failed to fetch deductions"})
 		return

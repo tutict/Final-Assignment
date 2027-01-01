@@ -19,15 +19,15 @@ type AppealManagement struct {
 	AppellantAddress    string         `gorm:"column:appellant_address" json:"appellantAddress"`
 	AppealType          string         `gorm:"column:appeal_type" json:"appealType"`
 	AppealReason        string         `gorm:"column:appeal_reason" json:"appealReason"`
-	AppealTime          time.Time      `gorm:"column:appeal_time" json:"appealTime"`
+	AppealTime          time.Time      `gorm:"column:appeal_time;type:datetime;serializer:localDateTime" json:"appealTime"`
 	EvidenceDescription string         `gorm:"column:evidence_description" json:"evidenceDescription"`
 	EvidenceURLs        string         `gorm:"column:evidence_urls" json:"evidenceUrls"`
 	AcceptanceStatus    string         `gorm:"column:acceptance_status" json:"acceptanceStatus"`
-	AcceptanceTime      *time.Time     `gorm:"column:acceptance_time" json:"acceptanceTime"`
+	AcceptanceTime      *time.Time     `gorm:"column:acceptance_time;type:datetime;serializer:localDateTime" json:"acceptanceTime"`
 	AcceptanceHandler   string         `gorm:"column:acceptance_handler" json:"acceptanceHandler"`
-	RejectionReason     string         `gorm:"column:rejection_reason" json:"rejectionReason"`
+	RejectionReason     string         `gorm:"column:rejection_reason;size:500" json:"rejectionReason"`
 	ProcessStatus       string         `gorm:"column:process_status" json:"processStatus"`
-	ProcessTime         *time.Time     `gorm:"column:process_time" json:"processTime"`
+	ProcessTime         *time.Time     `gorm:"column:process_time;type:datetime;serializer:localDateTime" json:"processTime"`
 	ProcessResult       string         `gorm:"column:process_result" json:"processResult"`
 	ProcessHandler      string         `gorm:"column:process_handler" json:"processHandler"`
 	CreatedAt           *time.Time     `gorm:"column:created_at" json:"createdAt"`

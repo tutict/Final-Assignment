@@ -11,6 +11,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"final_assignment_backend_go/project/internal/domain"
+	"final_assignment_backend_go/project/internal/repo"
 	service "final_assignment_backend_go/project/internal/service/shared"
 )
 
@@ -73,6 +74,12 @@ func (h *ProgressHandler) CreateProgress(c *gin.Context) {
 		progress.Username = c.GetString("username")
 	}
 	progress.UserID = nil
+	if !HasCapability(c, CapGovernance) || progress.Username == c.GetString("username") {
+		if id := c.GetUint64("authUserID"); id > 0 {
+			value := int64(id)
+			progress.UserID = &value
+		}
+	}
 	key := idempotencyKey(c)
 	if key != "" {
 		existing, findErr := h.svc.FindProgressByIdempotencyKey(key)
@@ -145,11 +152,7 @@ func (h *ProgressHandler) UpdateProgressStatus(c *gin.Context) {
 
 	item, err := h.svc.UpdateProgressStatus(id, newStatus)
 	if err != nil {
-		if err == service.ErrNotFound {
-			c.JSON(http.StatusNotFound, gin.H{"error": "not found"})
-			return
-		}
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(progressErrorStatus(err), gin.H{"error": err.Error()})
 		return
 	}
 
@@ -168,7 +171,7 @@ func (h *ProgressHandler) DeleteProgress(c *gin.Context) {
 		return
 	}
 	if err := h.svc.DeleteProgress(id); err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "not found"})
+		c.JSON(progressErrorStatus(err), gin.H{"error": err.Error()})
 		return
 	}
 	log.Printf("Progress item %d deleted successfully", id)
@@ -271,10 +274,16 @@ func (h *ProgressHandler) visibleProgress(c *gin.Context) ([]domain.ProgressItem
 	if requested != "" && requested != username {
 		return nil, errProgressForbidden
 	}
-	return h.svc.GetProgressByUsername(username)
+	return h.svc.GetProgressByUsername(username, requesterAccountIDs(c)...)
 }
 
 func progressErrorStatus(err error) int {
+	if errors.Is(err, repo.ErrProgressReadOnly) {
+		return http.StatusConflict
+	}
+	if errors.Is(err, service.ErrNotFound) {
+		return http.StatusNotFound
+	}
 	if errors.Is(err, errProgressForbidden) {
 		return http.StatusForbidden
 	}
@@ -325,7 +334,8 @@ func (h *ProgressHandler) UpdateProgress(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body"})
 		return
 	}
-	if _, err := h.findVisible(c, id); err != nil {
+	existing, err := h.findVisible(c, id)
+	if err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "not found"})
 		return
 	}
@@ -352,9 +362,10 @@ func (h *ProgressHandler) UpdateProgress(c *gin.Context) {
 		SubmitTime: when,
 		Details:    details,
 		Username:   payload.Username,
+		UserID:     existing.UserID,
 	})
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(progressErrorStatus(err), gin.H{"error": err.Error()})
 		return
 	}
 	c.JSON(http.StatusOK, updated)

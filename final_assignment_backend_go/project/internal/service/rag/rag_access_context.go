@@ -1,6 +1,21 @@
 package rag
 
-import "strings"
+import (
+	"strconv"
+	"strings"
+)
+
+const AccountIdentityKind = "ACCOUNT_ID"
+
+// Account ACLs require explicit provenance; old username ACLs are not converted.
+func NewAccountRagAccessContext(accountID uint64, roles []string) RagAccessContext {
+	context := NewRagAccessContext("", roles)
+	context.IdentityKind = AccountIdentityKind
+	if accountID > 0 {
+		context.UserID = strconv.FormatUint(accountID, 10)
+	}
+	return context
+}
 
 // KnownRagRoles 是检索链路可能出现的角色码全集，与 JWT 中登记的角色取值一致。
 var KnownRagRoles = []string{

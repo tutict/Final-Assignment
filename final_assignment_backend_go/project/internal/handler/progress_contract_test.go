@@ -52,7 +52,7 @@ func (s *progressStub) GetProgressByStatus(string) ([]domain.ProgressItem, error
 func (s *progressStub) GetProgressByTimeRange(time.Time, time.Time) ([]domain.ProgressItem, error) {
 	return s.items, nil
 }
-func (s *progressStub) GetProgressByUsername(username string) ([]domain.ProgressItem, error) {
+func (s *progressStub) GetProgressByUsername(username string, accountIDs ...uint64) ([]domain.ProgressItem, error) {
 	out := make([]domain.ProgressItem, 0)
 	for _, item := range s.items {
 		if item.Username == username {

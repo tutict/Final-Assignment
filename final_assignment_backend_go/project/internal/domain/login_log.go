@@ -10,8 +10,8 @@ import (
 type LoginLog struct {
 	LogID          int            `gorm:"column:log_id;primaryKey;autoIncrement" json:"logId"`
 	Username       string         `gorm:"column:username" json:"username"`
-	LoginTime      time.Time      `gorm:"column:login_time" json:"loginTime"`
-	LogoutTime     *time.Time     `gorm:"column:logout_time" json:"logoutTime"`
+	LoginTime      time.Time      `gorm:"column:login_time;type:datetime;serializer:localDateTime" json:"loginTime"`
+	LogoutTime     *time.Time     `gorm:"column:logout_time;type:datetime;serializer:localDateTime" json:"logoutTime"`
 	LoginResult    string         `gorm:"column:login_result" json:"loginResult"`
 	FailureReason  string         `gorm:"column:failure_reason" json:"failureReason"`
 	LoginIP        string         `gorm:"column:login_ip" json:"loginIp"`

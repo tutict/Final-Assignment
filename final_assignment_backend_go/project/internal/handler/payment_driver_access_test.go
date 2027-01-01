@@ -10,7 +10,7 @@ import (
 
 type paymentProfileFixture struct{}
 
-func (paymentProfileFixture) GetCurrentUserProfile(string) (map[string]any, error) {
+func (paymentProfileFixture) GetCurrentUserProfile(string, ...uint64) (map[string]any, error) {
 	return map[string]any{"driverId": int64(1)}, nil
 }
 
@@ -27,7 +27,7 @@ func TestDriverPaymentCannotAttachAnotherDriversFine(t *testing.T) {
 		r := gin.New()
 		r.Use(func(c *gin.Context) { c.Set("username", "audit-user"); c.Set("roles", []string{"USER"}); c.Next() })
 		NewPaymentRecordController(svc, paymentProfileFixture{}).WithFines(paymentFineFixture{owner: tc.owner}).RegisterRoutes(r.Group("/api"))
-		req := httptest.NewRequest("POST", "/api/payments/driver/1", strings.NewReader(`{"fineId":5,"driverId":999}`))
+		req := httptest.NewRequest("POST", "/api/payments/driver/1", strings.NewReader(`{"fineId":5,"driverId":999,"paymentAmount":0}`))
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Idempotency-Key", "synthetic")
 		res := httptest.NewRecorder()

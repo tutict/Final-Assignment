@@ -31,6 +31,18 @@ func TestNewChatPipeline(t *testing.T) {
 	}
 }
 
+func TestChatPipelineRagUsesAccountProvenance(t *testing.T) {
+	pipeline := &ChatPipeline{}
+	_, access := pipeline.buildRagRequest("private", map[string]any{"username": "account:1", "userId": "account:2", "accountId": uint64(1), "roles": []string{"USER"}})
+	if access.UserID != "1" || access.IdentityKind != "ACCOUNT_ID" {
+		t.Fatalf("RAG used ambiguous/client identity: %#v", access)
+	}
+	_, anonymous := pipeline.buildRagRequest("private", map[string]any{"username": "account:1", "userId": "account:2", "accountId": uint64(0)})
+	if anonymous.UserID != "" || anonymous.IdentityKind != "ACCOUNT_ID" {
+		t.Fatalf("anonymous inherited username ACL: %#v", anonymous)
+	}
+}
+
 func TestChatPipeline_Stream(t *testing.T) {
 	tests := []struct {
 		name            string

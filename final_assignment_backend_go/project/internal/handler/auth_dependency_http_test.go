@@ -16,7 +16,7 @@ type authDependencyStub struct {
 }
 
 func (s authDependencyStub) Refresh(string) (map[string]any, error) { return nil, s.err }
-func (s authDependencyStub) Logout(string, string) error            { return s.err }
+func (s authDependencyStub) Logout(string, string, ...uint64) error { return s.err }
 
 func TestAuthDependencyFailureReturnsServiceUnavailable(t *testing.T) {
 	gin.SetMode(gin.TestMode)

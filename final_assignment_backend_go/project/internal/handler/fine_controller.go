@@ -50,7 +50,7 @@ func (fc *FineController) CreateFine(c *gin.Context) {
 func (fc *FineController) GetFineByID(c *gin.Context) {
 	fineID := c.Param("fineId")
 	fine, err := fc.FineService.GetFineByID(fineID)
-	if err != nil || !fc.FineService.CanAccess(c.GetString("username"), Unscoped(c, ResourceFines), fine) {
+	if err != nil || !fc.FineService.CanAccess(c.GetString("username"), Unscoped(c, ResourceFines), fine, requesterAccountIDs(c)...) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "Fine not found"})
 		return
 	}
@@ -59,7 +59,7 @@ func (fc *FineController) GetFineByID(c *gin.Context) {
 
 // GetAllFines GET /api/fines
 func (fc *FineController) GetAllFines(c *gin.Context) {
-	fines, err := fc.FineService.ListForRequester(c.GetString("username"), Unscoped(c, ResourceFines))
+	fines, err := fc.FineService.ListForRequester(c.GetString("username"), Unscoped(c, ResourceFines), requesterAccountIDs(c)...)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to get fines"})
 		return
@@ -120,7 +120,7 @@ func (fc *FineController) GetFinesByPayee(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to get fines"})
 		return
 	}
-	c.JSON(http.StatusOK, fc.FineService.FilterForRequester(c.GetString("username"), Unscoped(c, ResourceFines), fines))
+	c.JSON(http.StatusOK, fc.FineService.FilterForRequester(c.GetString("username"), Unscoped(c, ResourceFines), fines, requesterAccountIDs(c)...))
 }
 
 // GetFinesByTimeRange GET /api/fines/timeRange?startTime=1970-01-01&endTime=2100-01-01
@@ -140,14 +140,14 @@ func (fc *FineController) GetFinesByTimeRange(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to get fines"})
 		return
 	}
-	c.JSON(http.StatusOK, fc.FineService.FilterForRequester(c.GetString("username"), Unscoped(c, ResourceFines), fines))
+	c.JSON(http.StatusOK, fc.FineService.FilterForRequester(c.GetString("username"), Unscoped(c, ResourceFines), fines, requesterAccountIDs(c)...))
 }
 
 // GetFineByReceiptNumber GET /api/fines/receiptNumber/:receiptNumber
 func (fc *FineController) GetFineByReceiptNumber(c *gin.Context) {
 	receiptNumber := c.Param("receiptNumber")
 	fine, err := fc.FineService.GetFineByReceiptNumber(receiptNumber)
-	if err != nil || !fc.FineService.CanAccess(c.GetString("username"), Unscoped(c, ResourceFines), fine) {
+	if err != nil || !fc.FineService.CanAccess(c.GetString("username"), Unscoped(c, ResourceFines), fine, requesterAccountIDs(c)...) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "Fine not found"})
 		return
 	}
@@ -180,7 +180,7 @@ func (fc *FineController) SearchByFineTimeRange(c *gin.Context) {
 		return
 	}
 
-	c.JSON(http.StatusOK, fc.FineService.FilterForRequester(c.GetString("username"), Unscoped(c, ResourceFines), results))
+	c.JSON(http.StatusOK, fc.FineService.FilterForRequester(c.GetString("username"), Unscoped(c, ResourceFines), results, requesterAccountIDs(c)...))
 }
 
 func (fc *FineController) GetFinesByDriverID(c *gin.Context) {
@@ -190,7 +190,7 @@ func (fc *FineController) GetFinesByDriverID(c *gin.Context) {
 		return
 	}
 	if !Unscoped(c, ResourceFines) {
-		fines, err := fc.FineService.ListForRequester(c.GetString("username"), false)
+		fines, err := fc.FineService.ListForRequester(c.GetString("username"), false, requesterAccountIDs(c)...)
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to get fines"})
 			return
@@ -217,7 +217,7 @@ func (fc *FineController) GetFinesByOffenseID(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to get fines"})
 		return
 	}
-	c.JSON(http.StatusOK, fc.FineService.FilterForRequester(c.GetString("username"), Unscoped(c, ResourceFines), fines))
+	c.JSON(http.StatusOK, fc.FineService.FilterForRequester(c.GetString("username"), Unscoped(c, ResourceFines), fines, requesterAccountIDs(c)...))
 }
 
 func (fc *FineController) SearchByPaymentStatus(c *gin.Context) {
@@ -229,7 +229,7 @@ func (fc *FineController) SearchByPaymentStatus(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to get fines"})
 		return
 	}
-	c.JSON(http.StatusOK, fc.FineService.FilterForRequester(c.GetString("username"), Unscoped(c, ResourceFines), fines))
+	c.JSON(http.StatusOK, fc.FineService.FilterForRequester(c.GetString("username"), Unscoped(c, ResourceFines), fines, requesterAccountIDs(c)...))
 }
 
 func parseFlexibleTime(value string) (time.Time, error) {

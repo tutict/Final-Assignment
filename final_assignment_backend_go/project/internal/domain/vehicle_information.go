@@ -22,12 +22,12 @@ type VehicleInformation struct {
 	OwnerIDCard           string         `gorm:"column:owner_id_card" json:"ownerIdCard"`
 	OwnerContact          string         `gorm:"column:owner_contact" json:"ownerContact"`
 	OwnerAddress          string         `gorm:"column:owner_address" json:"ownerAddress"`
-	FirstRegistrationDate *time.Time     `gorm:"column:first_registration_date" json:"firstRegistrationDate"`
-	RegistrationDate      *time.Time     `gorm:"column:registration_date" json:"registrationDate"`
+	FirstRegistrationDate *time.Time     `gorm:"column:first_registration_date;type:date;serializer:calendarDate" json:"firstRegistrationDate"`
+	RegistrationDate      *time.Time     `gorm:"column:registration_date;type:date;serializer:calendarDate" json:"registrationDate"`
 	IssuingAuthority      string         `gorm:"column:issuing_authority" json:"issuingAuthority"`
 	Status                string         `gorm:"column:status" json:"status"`
-	InspectionExpiryDate  *time.Time     `gorm:"column:inspection_expiry_date" json:"inspectionExpiryDate"`
-	InsuranceExpiryDate   *time.Time     `gorm:"column:insurance_expiry_date" json:"insuranceExpiryDate"`
+	InspectionExpiryDate  *time.Time     `gorm:"column:inspection_expiry_date;type:date;serializer:calendarDate" json:"inspectionExpiryDate"`
+	InsuranceExpiryDate   *time.Time     `gorm:"column:insurance_expiry_date;type:date;serializer:calendarDate" json:"insuranceExpiryDate"`
 	DriverID              *int64         `gorm:"column:driver_id" json:"driverId"`
 	Remarks               string         `gorm:"column:remarks" json:"remarks"`
 	DeletedAt             gorm.DeletedAt `gorm:"index" json:"-"`

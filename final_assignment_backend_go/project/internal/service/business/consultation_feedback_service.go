@@ -1,13 +1,17 @@
 package business
 
 import (
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"errors"
+	"final_assignment_backend_go/project/internal/reliability"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"github.com/go-sql-driver/mysql"
+	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
 
@@ -69,13 +73,18 @@ func IsStaffRole(authority string) bool {
 	return role == "ADMIN" || role == "SUPER_ADMIN"
 }
 
-func (s *ConsultationFeedbackService) List(username string, staff bool) ([]map[string]any, error) {
+func (s *ConsultationFeedbackService) List(username string, staff bool, accountIDs ...uint64) ([]map[string]any, error) {
 	query := `SELECT feedback_id, username, feedback_type, content, contact, status, created_at
 		FROM consultation_feedback`
 	args := []any{}
 	if !staff {
-		query += " WHERE username = ?"
-		args = append(args, username)
+		if len(accountIDs) > 0 {
+			query += " WHERE EXISTS (SELECT 1 FROM sys_request_history h WHERE h.business_type='FEEDBACK_CREATE' AND h.business_status='SUCCESS' AND h.business_id=consultation_feedback.feedback_id AND h.user_id=?)"
+			args = append(args, accountIDs[0])
+		} else {
+			query += " WHERE username = ?"
+			args = append(args, username)
+		}
 	}
 	query += " ORDER BY feedback_id DESC"
 	rows, err := s.db.Raw(query, args...).Rows()
@@ -94,20 +103,16 @@ func (s *ConsultationFeedbackService) List(username string, staff bool) ([]map[s
 	return items, rows.Err()
 }
 
-func (s *ConsultationFeedbackService) Create(username string, staff bool, body map[string]any, idempotencyKey string) (map[string]any, bool, error) {
+func (s *ConsultationFeedbackService) Create(username string, staff bool, body map[string]any, idempotencyKey string, accountIDs ...uint64) (map[string]any, bool, error) {
 	key := strings.TrimSpace(idempotencyKey)
-	if key != "" && utf8.RuneCountInString(key) > maxFeedbackKey {
-		return nil, false, &FeedbackError{Status: 400, Code: "INVALID_ARGUMENT", Message: "幂等键过长"}
+	ledgerIdentity := key
+	if key == "" && len(accountIDs) > 0 {
+		ledgerIdentity = uuid.NewString()
 	}
-	if key != "" {
-		existing, found, err := s.findByKey(key)
-		if err != nil {
-			return nil, false, err
-		}
-		if found {
-			replayed, err := replay(existing, username)
-			return replayed, false, err
-		}
+	sum := sha256.Sum256([]byte("FEEDBACK|" + ledgerIdentity))
+	ledgerKey := hex.EncodeToString(sum[:])
+	if utf8.RuneCountInString(key) > maxFeedbackKey {
+		return nil, false, &FeedbackError{Status: 400, Code: "INVALID_ARGUMENT", Message: "幂等键过长"}
 	}
 	content, err := requiredContent(firstText(body, "content", "feedback"))
 	if err != nil {
@@ -122,43 +127,92 @@ func (s *ConsultationFeedbackService) Create(username string, staff bool, body m
 	if err != nil {
 		return nil, false, err
 	}
-	created := time.Now()
-	tx := s.db.Begin()
-	if tx.Error != nil {
-		return nil, false, tx.Error
-	}
-	err = tx.Exec(`INSERT INTO consultation_feedback
-		(username, feedback_type, content, contact, status, idempotency_key, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		username, kind, content, blankToNil(contact), status, blankToNil(key), created).Error
-	if err != nil {
-		tx.Rollback()
-		if key != "" && isDuplicateKey(err) {
-			existing, found, lookupErr := s.findByKey(key)
-			if lookupErr != nil {
-				return nil, false, lookupErr
-			}
-			if found {
-				replayed, replayErr := replay(existing, username)
-				return replayed, false, replayErr
-			}
-			// 并发窗口内唯一键被占用但回查不到行：仍按幂等冲突处理，避免 5xx。
-			return nil, false, &FeedbackError{Status: 409, Code: "IDEMPOTENCY_CONFLICT", Message: "幂等键已被使用"}
+	payload := struct {
+		Username, Kind, Content, Contact, Status string
+		AccountID                                uint64
+	}{Username: username, Kind: kind, Content: content, Contact: contact, Status: status}
+	if len(accountIDs) > 0 {
+		if accountIDs[0] == 0 {
+			return nil, false, &FeedbackError{Status: 403, Code: "FORBIDDEN", Message: "Account identity is required"}
 		}
+		payload.AccountID = accountIDs[0]
+		payload.Username = ""
+	}
+	fp, err := reliability.PayloadFingerprint(payload)
+	if err != nil {
 		return nil, false, err
 	}
+	// Legacy rows without a managed ledger are compared against every original
+	// field. New requests use the immutable ledger fingerprint after edits.
+	if key != "" {
+		existing, found, err := s.findByKey(key)
+		if err != nil {
+			return nil, false, err
+		}
+		if found {
+			var history reliability.RequestHistory
+			err = s.db.Where("idempotency_key = ?", ledgerKey).First(&history).Error
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				if len(accountIDs) > 0 {
+					return nil, false, &FeedbackError{Status: 409, Code: "IDEMPOTENCY_CONFLICT", Message: "Unverified historical ownership"}
+				}
+				if asString(existing["username"]) != username || asString(existing["feedbackType"]) != kind || asString(existing["content"]) != content || asString(existing["contact"]) != contact || asString(existing["status"]) != status {
+					return nil, false, &FeedbackError{Status: 409, Code: "IDEMPOTENCY_CONFLICT", Message: "幂等键已被使用"}
+				}
+				return existing, false, nil
+			}
+			if err != nil {
+				return nil, false, err
+			}
+			if len(accountIDs) > 0 && (history.UserID == nil || *history.UserID != accountIDs[0]) {
+				return nil, false, &FeedbackError{Status: 409, Code: "IDEMPOTENCY_CONFLICT", Message: "Idempotency key belongs to another account"}
+			}
+		}
+	}
+	created := time.Now()
 	var id int64
-	if err = tx.Raw("SELECT LAST_INSERT_ID()").Scan(&id).Error; err != nil {
-		tx.Rollback()
-		return nil, false, err
+	write := func(tx *gorm.DB) (int64, error) {
+		err := tx.Exec("INSERT INTO consultation_feedback (username,feedback_type,content,contact,status,idempotency_key,created_at) VALUES (?,?,?,?,?,?,?)", username, kind, content, blankToNil(contact), status, blankToNil(key), created.Format("2006-01-02 15:04:05")).Error
+		if err != nil {
+			if isDuplicateKey(err) {
+				return 0, reliability.ErrConflict
+			}
+			return 0, err
+		}
+		if err := tx.Raw("SELECT LAST_INSERT_ID()").Scan(&id).Error; err != nil {
+			return 0, err
+		}
+		if len(accountIDs) > 0 {
+			if err := tx.Model(&reliability.RequestHistory{}).Where("idempotency_key = ?", ledgerKey).Update("user_id", accountIDs[0]).Error; err != nil {
+				return 0, err
+			}
+		}
+		return id, nil
 	}
-	if err = tx.Commit().Error; err != nil {
+	if key == "" && len(accountIDs) == 0 {
+		err = s.db.Transaction(func(tx *gorm.DB) error { _, err := write(tx); return err })
+	} else {
+		err = reliability.Run(s.db, ledgerKey, "FEEDBACK_CREATE", "POST", "/api/feedback", fp, write)
+	}
+	if errors.Is(err, reliability.ErrReplay) {
+		existing, found, lookupErr := s.findByKey(key)
+		if lookupErr != nil {
+			return nil, false, lookupErr
+		}
+		if !found {
+			return nil, false, &FeedbackError{Status: 409, Code: "IDEMPOTENCY_CONFLICT", Message: "重放记录不存在"}
+		}
+		return existing, false, nil
+	}
+	if errors.Is(err, reliability.ErrConflict) || errors.Is(err, reliability.ErrInProgress) {
+		return nil, false, &FeedbackError{Status: 409, Code: "IDEMPOTENCY_CONFLICT", Message: "幂等键已被使用"}
+	}
+	if err != nil {
 		return nil, false, err
 	}
 	return feedbackJSON(id, username, kind, content, contact, status, created), true, nil
 }
-
-func (s *ConsultationFeedbackService) Update(username string, staff bool, feedbackID int64, body map[string]any) (map[string]any, error) {
+func (s *ConsultationFeedbackService) Update(username string, staff bool, feedbackID int64, body map[string]any, accountIDs ...uint64) (map[string]any, error) {
 	current, found, err := s.findByID(feedbackID)
 	if err != nil {
 		return nil, err
@@ -166,8 +220,18 @@ func (s *ConsultationFeedbackService) Update(username string, staff bool, feedba
 	if !found {
 		return nil, &FeedbackError{Status: 404, Code: "NOT_FOUND", Message: "Feedback not found"}
 	}
-	if !staff && asString(current["username"]) != username {
-		return nil, &FeedbackError{Status: 403, Code: "FORBIDDEN", Message: "Forbidden"}
+	if !staff {
+		owned := asString(current["username"]) == username
+		if len(accountIDs) > 0 {
+			var count int64
+			if err := s.db.Model(&reliability.RequestHistory{}).Where("business_type=? AND business_status=? AND business_id=? AND user_id=?", "FEEDBACK_CREATE", "SUCCESS", feedbackID, accountIDs[0]).Count(&count).Error; err != nil {
+				return nil, err
+			}
+			owned = accountIDs[0] > 0 && count > 0
+		}
+		if !owned {
+			return nil, &FeedbackError{Status: 403, Code: "FORBIDDEN", Message: "Forbidden"}
+		}
 	}
 	content := firstText(body, "content", "feedback")
 	if content == "" {

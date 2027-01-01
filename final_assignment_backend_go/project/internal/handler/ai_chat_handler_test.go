@@ -309,6 +309,8 @@ func TestAiChatHandler_StreamChat_UsesServerIdentity(t *testing.T) {
 			"ragEnabled": true,
 			"username":   "attacker",
 			"roles":      []any{"SUPER_ADMIN"},
+			"accountId":  float64(999),
+			"userId":     "account:999",
 		},
 	})
 	req := httptest.NewRequest(http.MethodPost, "/api/ai/chat/stream", bytes.NewReader(body))
@@ -318,6 +320,7 @@ func TestAiChatHandler_StreamChat_UsesServerIdentity(t *testing.T) {
 	router := gin.New()
 	router.Use(func(c *gin.Context) {
 		c.Set("username", "driver-1")
+		c.Set("authUserID", uint64(1))
 		c.Set("normalizedRoles", []string{"FINANCE"})
 		c.Next()
 	})
@@ -327,8 +330,8 @@ func TestAiChatHandler_StreamChat_UsesServerIdentity(t *testing.T) {
 	if !capturedCalled {
 		t.Fatal("expected the retrieval layer to be called")
 	}
-	if captured.UserID != "driver-1" {
-		t.Errorf("access user id = %q, want driver-1", captured.UserID)
+	if captured.UserID != "1" || captured.IdentityKind != ragsvc.AccountIdentityKind {
+		t.Errorf("access identity = %#v, want signed account 1", captured)
 	}
 	if len(captured.Roles) != 1 || captured.Roles[0] != "FINANCE" {
 		t.Errorf("access roles = %v, want [FINANCE]", captured.Roles)

@@ -2,10 +2,11 @@ package statemachine
 
 import (
 	"errors"
-	"final_assignment_backend_go/project/internal/reliability"
+	"final_assignment_backend_go/project/internal/repo"
+	"final_assignment_backend_go/project/internal/service/appeal"
 	"final_assignment_backend_go/project/internal/service/offense"
 	paymentsvc "final_assignment_backend_go/project/internal/service/payment"
-	"fmt"
+
 	"strings"
 
 	"final_assignment_backend_go/project/internal/domain"
@@ -64,35 +65,11 @@ var offenseTransitions = []stateTransition{
 	{OffenseStateAppealRejected, "CANCEL", OffenseStateCancelled},
 }
 
-// 支付状态机（对齐 PaymentStateMachineConfig）。
-var paymentTransitions = []stateTransition{
-	{PaymentStateUnpaid, "PARTIAL_PAY", PaymentStatePartial},
-	{PaymentStatePartial, "CONTINUE_PAYMENT", PaymentStatePaid},
-	{PaymentStateUnpaid, "COMPLETE_PAYMENT", PaymentStatePaid},
-	{PaymentStateUnpaid, "MARK_OVERDUE", PaymentStateOverdue},
-	{PaymentStatePartial, "MARK_OVERDUE", PaymentStateOverdue},
-	{PaymentStateOverdue, "COMPLETE_PAYMENT", PaymentStatePaid},
-	{PaymentStateUnpaid, "WAIVE_FINE", PaymentStateWaived},
-	{PaymentStatePartial, "WAIVE_FINE", PaymentStateWaived},
-	{PaymentStateOverdue, "WAIVE_FINE", PaymentStateWaived},
-	{PaymentStatePaid, "WAIVE_FINE", PaymentStateWaived},
-}
-
-// 申诉处理状态机（对齐 AppealProcessStateMachineConfig）。
-var appealTransitions = []stateTransition{
-	{AppealStateUnprocessed, "START_REVIEW", AppealStateUnderReview},
-	{AppealStateUnderReview, "APPROVE", AppealStateApproved},
-	{AppealStateUnderReview, "REJECT", AppealStateRejected},
-	{AppealStateRejected, "REOPEN_REVIEW", AppealStateUnderReview},
-	{AppealStateUnprocessed, "WITHDRAW", AppealStateWithdrawn},
-	{AppealStateUnderReview, "WITHDRAW", AppealStateWithdrawn},
-}
-
 var (
 	// ErrWorkflowTransitionRejected 表示状态机拒绝了该事件（HTTP 409 WORKFLOW_CONFLICT）。
-	ErrWorkflowTransitionRejected = errors.New("workflow transition rejected")
+	ErrWorkflowTransitionRejected = appeal.ErrTransitionRejected
 	// ErrWorkflowRecordNotFound 表示工作流目标记录不存在（HTTP 404）。
-	ErrWorkflowRecordNotFound = errors.New("workflow record not found")
+	ErrWorkflowRecordNotFound = appeal.ErrRecordNotFound
 )
 
 // WorkflowService 提供基于状态机的业务流程控制，对齐 Spring 的
@@ -165,15 +142,10 @@ func IsKnownOffenseEvent(event string) bool {
 }
 
 // IsKnownPaymentEvent 校验事件是否属于支付状态机。
-func IsKnownPaymentEvent(event string) bool {
-	return knownEvent(paymentTransitions, event)
-}
+func IsKnownPaymentEvent(event string) bool { return paymentsvc.KnownEvent(event) }
 
 // IsKnownAppealEvent 校验事件是否属于申诉处理状态机。
-func IsKnownAppealEvent(event string) bool {
-	return knownEvent(appealTransitions, event)
-}
-
+func IsKnownAppealEvent(event string) bool { return appeal.KnownEvent(event) }
 func knownEvent(transitions []stateTransition, event string) bool {
 	event = strings.ToUpper(strings.TrimSpace(event))
 	for _, transition := range transitions {
@@ -222,79 +194,21 @@ func (s *WorkflowService) TriggerOffenseEvent(offenseID int64, event string) (*d
 
 // TriggerPaymentEvent 触发支付状态事件并按乐观锁持久化新状态。
 func (s *WorkflowService) TriggerPaymentEvent(paymentID int64, event, key string) (*domain.PaymentRecord, error) {
-	event = strings.ToUpper(strings.TrimSpace(event))
-	var payment domain.PaymentRecord
-	err := reliability.Run(s.db, key, "PAYMENT_STATUS", "POST", fmt.Sprintf("/api/workflow/payments/%d/events/%s", paymentID, event), reliability.Fingerprint(fmt.Sprintf("%d|%s", paymentID, event)), func(tx *gorm.DB) (int64, error) {
-		if err := tx.Where("payment_id = ?", paymentID).First(&payment).Error; err != nil {
-			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return 0, ErrWorkflowRecordNotFound
-			}
-			return 0, err
-		}
-		next, ok := transitionState(paymentTransitions, ResolvePaymentState(payment.PaymentStatus), event)
-		if !ok {
-			return 0, ErrWorkflowTransitionRejected
-		}
-		return paymentID, s.payments.UpdatePaymentStatusTx(tx, &payment, next)
-	})
-	if err != nil {
-		return nil, err
+	item, err := s.payments.TriggerEvent(paymentID, event, key)
+	if errors.Is(err, paymentsvc.ErrPaymentNotFound) {
+		return nil, ErrWorkflowRecordNotFound
 	}
-	return &payment, nil
+	if errors.Is(err, paymentsvc.ErrPaymentOptimisticLock) {
+		return nil, ErrWorkflowTransitionRejected
+	}
+	return item, err
 }
 
 // TriggerAppealEvent 触发申诉状态事件并持久化新状态。
 func (s *WorkflowService) TriggerAppealEvent(appealID int64, event, key, reason string) (*domain.AppealManagement, error) {
-	event = strings.ToUpper(strings.TrimSpace(event))
-	reason = strings.TrimSpace(reason)
-	var appeal domain.AppealManagement
-	fp, err := reliability.PayloadFingerprint(struct {
-		ID            int64
-		Event, Reason string
-	}{appealID, event, reason})
-	if err != nil {
-		return nil, err
-	}
-	err = reliability.Run(s.db, key, "APPEAL_STATUS", "POST", fmt.Sprintf("/api/workflow/appeals/%d/events/%s", appealID, event), fp, func(tx *gorm.DB) (int64, error) {
-		if err := tx.Where("appeal_id = ?", appealID).First(&appeal).Error; err != nil {
-			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return 0, ErrWorkflowRecordNotFound
-			}
-			return 0, err
-		}
-		next, ok := transitionState(appealTransitions, ResolveAppealState(appeal.ProcessStatus), event)
-		if !ok {
-			return 0, ErrWorkflowTransitionRejected
-		}
-		updates := appealStatusUpdates(next, reason)
-		query := tx.Model(&domain.AppealManagement{}).Where("appeal_id = ? AND process_status = ?", appealID, appeal.ProcessStatus)
-		if appeal.UpdatedAt != nil {
-			query = query.Where("updated_at = ?", *appeal.UpdatedAt)
-		}
-		result := query.Updates(updates)
-		if result.Error != nil {
-			return 0, result.Error
-		}
-		if result.RowsAffected != 1 {
-			return 0, ErrWorkflowTransitionRejected
-		}
-		appeal.ProcessStatus = next
-		if value, ok := updates["rejection_reason"].(string); ok {
-			appeal.RejectionReason = value
-		}
-		return appealID, nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	return &appeal, nil
+	return appeal.NewAppealManagementService(repo.NewAppealManagementRepo(s.db)).TriggerEvent(appealID, event, key, reason)
 }
 
 func appealStatusUpdates(next, reason string) map[string]any {
-	updates := map[string]any{"process_status": next}
-	trimmed := strings.TrimSpace(reason)
-	if next == AppealStateRejected && trimmed != "" {
-		updates["rejection_reason"] = trimmed
-	}
-	return updates
+	return appeal.StatusUpdates(next, reason)
 }

@@ -193,9 +193,10 @@ func (s *RagQueryService) rerank(query string, results []RagRetrievalResult) []R
 
 func buildRagAccessFilter(context RagAccessContext) RagAccessFilter {
 	return RagAccessFilter{
-		UserID:     context.UserID,
-		Roles:      normalizeRagList(context.Roles),
-		Department: context.Department,
+		UserID:       context.UserID,
+		IdentityKind: context.IdentityKind,
+		Roles:        normalizeRagList(context.Roles),
+		Department:   context.Department,
 	}
 }
 
@@ -208,6 +209,13 @@ func allowsRagResult(result RagRetrievalResult, context RagAccessContext) bool {
 	case "ROLE":
 		return intersectsRagValues(context.Roles, metadataValues(result.Metadata, result.ACLRoles, "roles", "aclRoles", "acl_roles"))
 	case "USER":
+		identityKind := valueToString(result.Metadata["acl_identity_kind"])
+		if identityKind == "" {
+			identityKind = valueToString(result.Metadata["aclIdentityKind"])
+		}
+		if strings.ToUpper(identityKind) != context.IdentityKind {
+			return false
+		}
 		return context.UserID != "" &&
 			containsRagValue(metadataValues(result.Metadata, result.ACLUserIDs, "userIds", "userId", "aclUserIds", "acl_user_ids"), context.UserID)
 	case "DEPARTMENT":

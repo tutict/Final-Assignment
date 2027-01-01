@@ -13,7 +13,6 @@ import (
 	crypt "final_assignment_backend_go/project/internal/auth"
 	"final_assignment_backend_go/project/internal/domain"
 	"final_assignment_backend_go/project/internal/repo"
-	"final_assignment_backend_go/project/internal/service/admin"
 	"final_assignment_backend_go/project/internal/testutil/mysqltest"
 	"fmt"
 	"gorm.io/driver/mysql"
@@ -74,8 +73,8 @@ func auditAuthFixture(t *testing.T, status string) (*AuthWsService, *RefreshToke
 		switch dest := db.Statement.Dest.(type) {
 		case *domain.RefreshToken:
 			*dest = domain.RefreshToken{ID: 1, UserID: 7, Token: enc, ExpiresAt: time.Now().Add(time.Hour)}
-		case *sysUserRow:
-			*dest = sysUserRow{UserID: 7, Username: "audit-user", Status: state.status}
+		case *repo.AuthAccount:
+			*dest = repo.AuthAccount{UserID: 7, Username: "audit-user", Status: state.status}
 		case *[]string:
 			*dest = []string{"USER"}
 		default:
@@ -111,7 +110,7 @@ func auditAuthFixture(t *testing.T, status string) (*AuthWsService, *RefreshToke
 	}
 	t.Cleanup(tokenProvider.StopRotation)
 	refresh := NewRefreshTokenService(repo.NewRefreshTokenRepo(db), crypto, 3600)
-	svc := NewAuthService(admin.NewUserManagementService(repo.NewUserManagementRepo(db)), tokenProvider)
+	svc := NewAuthService(repo.NewAuthAccountRepo(db), tokenProvider)
 	svc.SetRefreshTokenService(refresh)
 	return svc, refresh, state
 }

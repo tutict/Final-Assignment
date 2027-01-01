@@ -15,6 +15,7 @@ type Context struct {
 	SessionKey string
 	Username   string
 	UserID     string
+	AccountID  uint64
 	DriverID   *int
 	Confirmed  bool
 	DraftID    string

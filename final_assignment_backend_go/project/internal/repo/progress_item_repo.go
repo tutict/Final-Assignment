@@ -1,6 +1,7 @@
 package repo
 
 import (
+	"errors"
 	"strings"
 	"time"
 
@@ -9,6 +10,8 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
+
+var ErrProgressReadOnly = errors.New("business request ledger is read-only through progress")
 
 // ProgressItemRepo 把前端进度消息映射到共享的 sys_request_history 表，
 // 与 Monolith / Quarkus / Cloud 的 /api/progress 使用同一份数据。
@@ -24,7 +27,13 @@ func (r *ProgressItemRepo) FindAll() ([]domain.ProgressItem, error) {
 	return r.find(func(query *gorm.DB) *gorm.DB { return query })
 }
 
-func (r *ProgressItemRepo) FindByUsername(username string) ([]domain.ProgressItem, error) {
+func (r *ProgressItemRepo) FindByUsername(username string, accountIDs ...uint64) ([]domain.ProgressItem, error) {
+	if len(accountIDs) > 0 {
+		if accountIDs[0] == 0 {
+			return []domain.ProgressItem{}, nil
+		}
+		return r.find(func(query *gorm.DB) *gorm.DB { return query.Where("sys_request_history.user_id = ?", accountIDs[0]) })
+	}
 	userID, err := r.lookupUserID(username)
 	if err != nil {
 		return nil, err
@@ -104,7 +113,9 @@ func (r *ProgressItemRepo) CreateWithKey(item *domain.ProgressItem, idempotencyK
 		CreatedAt:      submit,
 		UpdatedAt:      now,
 	}
-	if strings.TrimSpace(item.Username) != "" {
+	if item.UserID != nil {
+		row.UserID = item.UserID
+	} else if strings.TrimSpace(item.Username) != "" {
 		userID, err := r.lookupUserID(item.Username)
 		if err != nil {
 			return err
@@ -127,6 +138,9 @@ func (r *ProgressItemRepo) Update(item *domain.ProgressItem) (*domain.ProgressIt
 	if err := r.db.First(&row, item.ID).Error; err != nil {
 		return nil, err
 	}
+	if row.RequestURL != "/api/progress" {
+		return nil, ErrProgressReadOnly
+	}
 	if item.Title != "" {
 		row.BusinessType = item.Title
 	}
@@ -137,7 +151,9 @@ func (r *ProgressItemRepo) Update(item *domain.ProgressItem) (*domain.ProgressIt
 		row.RequestParams = item.Details
 	}
 	// createdAt 与幂等键描述的是创建事实，更新改写它们会让创建请求的重放检测失效。
-	if strings.TrimSpace(item.Username) != "" {
+	if item.UserID != nil {
+		row.UserID = item.UserID
+	} else if strings.TrimSpace(item.Username) != "" {
 		userID, err := r.lookupUserID(item.Username)
 		if err != nil {
 			return nil, err
@@ -155,7 +171,14 @@ func (r *ProgressItemRepo) Update(item *domain.ProgressItem) (*domain.ProgressIt
 
 // Delete 只做软删除：共享台账同时承载审计与幂等事实，物理删除会销毁证据。
 func (r *ProgressItemRepo) Delete(id int) error {
-	return r.db.Delete(&domain.SysRequestHistory{}, id).Error
+	var row domain.SysRequestHistory
+	if err := r.db.First(&row, id).Error; err != nil {
+		return err
+	}
+	if row.RequestURL != "/api/progress" {
+		return ErrProgressReadOnly
+	}
+	return r.db.Delete(&row).Error
 }
 
 func (r *ProgressItemRepo) find(scope func(*gorm.DB) *gorm.DB) ([]domain.ProgressItem, error) {

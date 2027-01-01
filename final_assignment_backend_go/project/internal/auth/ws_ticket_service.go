@@ -11,6 +11,7 @@ import (
 type WsTicket struct {
 	Ticket    string    `json:"ticket"`
 	Username  string    `json:"username"`
+	AccountID uint64    `json:"-"`
 	Roles     []string  `json:"roles"`
 	ExpiresAt time.Time `json:"expiresAt"`
 	CreatedAt time.Time `json:"createdAt"`
@@ -40,13 +41,16 @@ func NewWsTicketService(ttl time.Duration) *WsTicketService {
 }
 
 // Issue creates and stores a new ticket
-func (wts *WsTicketService) Issue(username string, roles []string) (*WsTicket, error) {
+func (wts *WsTicketService) Issue(username string, roles []string, accountIDs ...uint64) (*WsTicket, error) {
 	ticket := &WsTicket{
 		Ticket:    uuid.New().String(),
 		Username:  username,
 		Roles:     roles,
 		ExpiresAt: time.Now().Add(wts.ttl),
 		CreatedAt: time.Now(),
+	}
+	if len(accountIDs) > 0 {
+		ticket.AccountID = accountIDs[0]
 	}
 
 	wts.tickets.Store(ticket.Ticket, ticket)

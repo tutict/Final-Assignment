@@ -11,7 +11,9 @@ import (
 	"final_assignment_backend_go/project/internal/domain"
 	"final_assignment_backend_go/project/internal/repo"
 
+	"github.com/google/uuid"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 var (
@@ -37,6 +39,13 @@ func (s *PaymentRecordService) DB() *gorm.DB { return s.repo.DB() }
 
 // CheckAndInsertIdempotency 幂等检查 + 落库，沿用 Go 后端统一的幂等账本。
 func (s *PaymentRecordService) CheckAndInsertIdempotency(key string, payment *domain.PaymentRecord, operation string) error {
+	var previousFineID int64
+	if payment == nil {
+		return errors.New("payment record must not be null")
+	}
+	if err := validatePayment(payment); err != nil {
+		return err
+	}
 	fingerprint, err := reliability.PayloadFingerprint(payment)
 	if err != nil {
 		return err
@@ -51,7 +60,7 @@ func (s *PaymentRecordService) CheckAndInsertIdempotency(key string, payment *do
 		if strings.EqualFold(operation, "create") {
 			err = createPayment(tx, payment)
 		} else {
-			err = updatePayment(tx, payment)
+			err = updatePayment(tx, payment, &previousFineID)
 		}
 		return payment.PaymentID, err
 	})
@@ -61,12 +70,22 @@ func (s *PaymentRecordService) CheckAndInsertIdempotency(key string, payment *do
 	if err == nil && strings.EqualFold(operation, "create") {
 		publishAfterCommit(strings.TrimSpace(key), payment)
 	}
+	if err == nil {
+		shared.EmitPayment(s.DB(), payment.PaymentID)
+		if previousFineID > 0 && previousFineID != payment.FineID {
+			shared.EmitFineSettlement(s.DB(), previousFineID)
+		}
+	}
 	return err
 }
 
 // CreatePayment 创建支付记录，缺省补齐支付状态与时间戳。
 func (s *PaymentRecordService) CreatePayment(payment *domain.PaymentRecord) error {
-	return createPayment(s.DB(), payment)
+	err := s.DB().Transaction(func(tx *gorm.DB) error { return createPayment(tx, payment) })
+	if err == nil {
+		shared.EmitPayment(s.DB(), payment.PaymentID)
+	}
+	return err
 }
 
 func createPayment(db *gorm.DB, payment *domain.PaymentRecord) error {
@@ -82,7 +101,27 @@ func createPayment(db *gorm.DB, payment *domain.PaymentRecord) error {
 	if strings.TrimSpace(payment.PayerName) == "" {
 		return errors.New("payerName must not be blank")
 	}
+	if err := validatePayment(payment); err != nil {
+		return err
+	}
+	fines, err := lockFines(db, payment.FineID)
+	if err != nil {
+		return err
+	}
+	fine := fines[payment.FineID]
+	if fine.DriverID != nil {
+		driverID := int64(*fine.DriverID)
+		if payment.DriverID != nil && *payment.DriverID != driverID {
+			return errors.New("driver does not own fine")
+		}
+		payment.DriverID = &driverID
+	} else {
+		payment.DriverID = nil
+	}
 	now := time.Now()
+	if strings.TrimSpace(payment.PaymentNumber) == "" {
+		payment.PaymentNumber = "PM" + uuid.NewString()
+	}
 	if payment.PaymentTime == nil {
 		payment.PaymentTime = &now
 	}
@@ -100,22 +139,68 @@ func createPayment(db *gorm.DB, payment *domain.PaymentRecord) error {
 	if len(omitted) > 0 {
 		query = query.Omit(omitted...)
 	}
-	return query.Create(payment).Error
+	if err := query.Create(payment).Error; err != nil {
+		return err
+	}
+	return reconcileFine(db, payment.FineID)
 }
 
 // UpdatePayment 按主键乐观锁更新（对齐 MyBatis-Plus @Version 行为）。
 func (s *PaymentRecordService) UpdatePayment(payment *domain.PaymentRecord) error {
-	return updatePayment(s.DB(), payment)
+	var previousFineID int64
+	err := s.DB().Transaction(func(tx *gorm.DB) error { return updatePayment(tx, payment, &previousFineID) })
+	if err == nil {
+		shared.EmitPayment(s.DB(), payment.PaymentID)
+		if previousFineID > 0 && previousFineID != payment.FineID {
+			shared.EmitFineSettlement(s.DB(), previousFineID)
+		}
+	}
+	return err
 }
 
-func updatePayment(db *gorm.DB, payment *domain.PaymentRecord) error {
+func updatePayment(db *gorm.DB, payment *domain.PaymentRecord, previousFineID *int64) error {
 	if payment == nil || payment.PaymentID <= 0 {
 		return errors.New("payment ID must be greater than zero")
+	}
+	previous, err := findPayment(db, payment.PaymentID)
+	if err != nil {
+		return err
+	}
+	*previousFineID = previous.FineID
+	if payment.FineID == 0 {
+		payment.FineID = previous.FineID
+	}
+	if payment.PaymentMethod == "" {
+		payment.PaymentMethod = previous.PaymentMethod
+	}
+	if payment.PayerName == "" {
+		payment.PayerName = previous.PayerName
+	}
+	if payment.PaymentStatus == "" {
+		payment.PaymentStatus = previous.PaymentStatus
+	}
+	if err := validatePayment(payment); err != nil {
+		return err
+	}
+	fines, err := lockFines(db, previous.FineID, payment.FineID)
+	if err != nil {
+		return err
+	}
+	fine := fines[payment.FineID]
+	payment.DriverID = nil
+	if fine.DriverID != nil {
+		id := int64(*fine.DriverID)
+		payment.DriverID = &id
+	}
+	if payment.Version == nil {
+		payment.Version = previous.Version
 	}
 	query := reliability.Ledger(db).Model(&domain.PaymentRecord{}).
 		Where("payment_id = ?", payment.PaymentID)
 	if payment.Version != nil {
 		query = query.Where("version = ?", *payment.Version)
+	} else {
+		query = query.Where("version IS NULL")
 	}
 	updates := map[string]any{
 		"fine_id":         payment.FineID,
@@ -123,7 +208,7 @@ func updatePayment(db *gorm.DB, payment *domain.PaymentRecord) error {
 		"payment_number":  payment.PaymentNumber,
 		"payment_amount":  payment.PaymentAmount,
 		"payment_method":  payment.PaymentMethod,
-		"payment_time":    payment.PaymentTime,
+		"payment_time":    domain.LocalDateTimeSQL(payment.PaymentTime),
 		"payment_channel": payment.PaymentChannel,
 		"payer_name":      payment.PayerName,
 		"payer_id_card":   payment.PayerIDCard,
@@ -134,13 +219,12 @@ func updatePayment(db *gorm.DB, payment *domain.PaymentRecord) error {
 		"receipt_url":     payment.ReceiptURL,
 		"payment_status":  payment.PaymentStatus,
 		"refund_amount":   payment.RefundAmount,
-		"refund_time":     payment.RefundTime,
+		"refund_time":     domain.LocalDateTimeSQL(payment.RefundTime),
 		"updated_at":      time.Now(),
 		"remarks":         payment.Remarks,
 	}
-	if payment.Version != nil {
-		updates["version"] = gorm.Expr("version + 1")
-	}
+	version := recordedVersion(payment.Version) + 1
+	updates["version"] = version
 	if strings.TrimSpace(payment.TransactionID) != "" {
 		updates["transaction_id"] = payment.TransactionID
 	}
@@ -152,12 +236,15 @@ func updatePayment(db *gorm.DB, payment *domain.PaymentRecord) error {
 		if _, err := findPayment(db, payment.PaymentID); err != nil {
 			return ErrPaymentNotFound
 		}
-		if payment.Version == nil {
-			return nil
-		}
 		return ErrPaymentOptimisticLock
 	}
-	return nil
+	payment.Version = &version
+	if previous.FineID != payment.FineID {
+		if err := reconcileFine(db, previous.FineID); err != nil {
+			return err
+		}
+	}
+	return reconcileFine(db, payment.FineID)
 }
 
 // UpdatePaymentStatus 按状态机目标状态更新支付状态，带乐观锁守卫。
@@ -177,21 +264,67 @@ func (s *PaymentRecordService) UpdatePaymentStatus(paymentID int64, status strin
 	if err != nil {
 		return nil, err
 	}
+	shared.EmitPayment(s.DB(), payment.PaymentID)
 	return payment, nil
 }
 
 // UpdatePaymentStatusFields 仅执行状态字段的乐观锁更新（工作流复用）。
 func (s *PaymentRecordService) UpdatePaymentStatusFields(paymentID int64, status string) error {
-	db := reliability.Ledger(s.DB())
-	payment, err := findPayment(db, paymentID)
-	if err != nil {
-		return err
+	err := s.DB().Transaction(func(tx *gorm.DB) error {
+		payment, err := findPayment(tx, paymentID)
+		if err != nil {
+			return err
+		}
+		return s.UpdatePaymentStatusTx(tx, payment, status)
+	})
+	if err == nil {
+		shared.EmitPayment(s.DB(), paymentID)
 	}
-	return s.UpdatePaymentStatusTx(db, payment, status)
+	return err
 }
 
 func (s *PaymentRecordService) UpdatePaymentStatusTx(db *gorm.DB, payment *domain.PaymentRecord, status string) error {
-	if status != "" && payment.PaymentStatus == status {
+	fines, err := lockFines(db, payment.FineID)
+	if err != nil {
+		return err
+	}
+	return s.updatePaymentStatusWithFines(db, payment, status, fines)
+}
+
+func (s *PaymentRecordService) updatePaymentStatusWithFines(db *gorm.DB, payment *domain.PaymentRecord, status string, fines map[int64]domain.FineInformation) error {
+	if status == "Waived" || status == "Overdue" {
+		query := db.Clauses(clause.Locking{Strength: "UPDATE"}).Where("payment_id = ? AND fine_id = ?", payment.PaymentID, payment.FineID)
+		if payment.Version == nil {
+			query = query.Where("version IS NULL")
+		} else {
+			query = query.Where("version = ?", *payment.Version)
+		}
+		var current domain.PaymentRecord
+		if err := query.Take(&current).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return ErrPaymentOptimisticLock
+			}
+			return err
+		}
+		fine := fines[payment.FineID]
+		if fine.PaymentStatus == status || fine.PaymentStatus == "Waived" || status == "Overdue" && fine.PaymentStatus == "Paid" {
+			return ErrPaymentOptimisticLock
+		}
+		updates := map[string]any{"payment_status": status, "updated_at": time.Now()}
+		if status == "Waived" {
+			updates["unpaid_amount"] = 0
+		}
+		return db.Model(&fine).Updates(updates).Error
+	}
+	next, err := normalizeAttempt(status)
+	if err != nil {
+		return err
+	}
+	currentStatus, err := normalizeAttempt(payment.PaymentStatus)
+	if err != nil {
+		return err
+	}
+	if currentStatus == next {
 		return ErrPaymentOptimisticLock
 	}
 	current := recordedVersion(payment.Version)
@@ -202,7 +335,7 @@ func (s *PaymentRecordService) UpdatePaymentStatusTx(db *gorm.DB, payment *domai
 	} else {
 		query = query.Where("version = ?", current)
 	}
-	result := query.Updates(map[string]any{"payment_status": status, "version": current + 1, "updated_at": now})
+	result := query.Updates(map[string]any{"payment_status": next, "version": current + 1, "updated_at": now})
 	if result.Error != nil {
 		return result.Error
 	}
@@ -211,9 +344,9 @@ func (s *PaymentRecordService) UpdatePaymentStatusTx(db *gorm.DB, payment *domai
 	}
 	version := current + 1
 	payment.Version = &version
-	payment.PaymentStatus = status
+	payment.PaymentStatus = next
 	payment.UpdatedAt = &now
-	return nil
+	return reconcileFine(db, payment.FineID)
 }
 
 func recordedVersion(version *int) int {
@@ -225,14 +358,33 @@ func recordedVersion(version *int) int {
 
 // DeletePayment 删除支付记录（软删除）。
 func (s *PaymentRecordService) DeletePayment(paymentID int64) error {
-	result := s.DB().Where("payment_id = ?", paymentID).Delete(&domain.PaymentRecord{})
-	if result.Error != nil {
-		return result.Error
+	err := s.DB().Transaction(func(tx *gorm.DB) error {
+		previous, err := findPayment(tx, paymentID)
+		if err != nil {
+			return err
+		}
+		if _, err := lockFines(tx, previous.FineID); err != nil {
+			return err
+		}
+		query := tx.Where("payment_id = ? AND fine_id = ?", paymentID, previous.FineID)
+		if previous.Version == nil {
+			query = query.Where("version IS NULL")
+		} else {
+			query = query.Where("version = ?", *previous.Version)
+		}
+		result := query.Delete(&domain.PaymentRecord{})
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected == 0 {
+			return ErrPaymentOptimisticLock
+		}
+		return reconcileFine(tx, previous.FineID)
+	})
+	if err == nil {
+		shared.EmitPayment(s.DB(), paymentID)
 	}
-	if result.RowsAffected == 0 {
-		return ErrPaymentNotFound
-	}
-	return nil
+	return err
 }
 
 func findPayment(db *gorm.DB, paymentID int64) (*domain.PaymentRecord, error) {
@@ -325,7 +477,7 @@ func (s *PaymentRecordService) SearchByPaymentTimeRange(startTime string, endTim
 	if err != nil {
 		return nil, err
 	}
-	return s.paymentPage(s.DB().Where("payment_time BETWEEN ? AND ?", start, end), page, size)
+	return s.paymentPage(s.DB().Where("payment_time BETWEEN ? AND ?", domain.LocalDateTimeSQL(&start), domain.LocalDateTimeSQL(&end)), page, size)
 }
 
 func (s *PaymentRecordService) paymentPage(query *gorm.DB, page int, size int) ([]domain.PaymentRecord, error) {
