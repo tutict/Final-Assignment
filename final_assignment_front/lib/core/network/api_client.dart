@@ -3,9 +3,6 @@ import 'package:final_assignment_front/core/utils/app_logger.dart';
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:final_assignment_front/config/routes/app_routes.dart';
-import 'package:final_assignment_front/shared/utils/error_handler.dart';
-import 'package:final_assignment_front/shared/utils/navigation_helper.dart';
 import 'package:flutter/foundation.dart';
 import 'package:get/get.dart';
 import 'package:http/http.dart' as http;
@@ -21,6 +18,7 @@ import '../config/app_config.dart';
 import 'app_exception.dart';
 import 'client_factory.dart' as client_factory;
 import 'interceptor.dart';
+import 'realtime_connection_failure.dart';
 
 export '../../utils/services/query_param.dart';
 
@@ -54,6 +52,10 @@ class ApiClient {
   int _wsRevision = 0;
   Timer? _reconnectTimer;
   int _reconnectAttempts = 0;
+  bool _reconnectFailureReported = false;
+  bool _refreshOnReconnect = false;
+  final _realtimeFailureController =
+      StreamController<RealtimeConnectionFailure>.broadcast();
   final Map<String, Completer<Map<String, dynamic>>> _pendingRequests = {};
   final StreamController<String> _wsMessageController =
       StreamController<String>.broadcast();
@@ -71,6 +73,8 @@ class ApiClient {
   static const Duration _initialReconnectDelay = Duration(seconds: 1);
 
   Stream<String> get wsMessageStream => _wsMessageController.stream;
+  Stream<RealtimeConnectionFailure> get realtimeFailures =>
+      _realtimeFailureController.stream;
   bool get isWebSocketConnected =>
       !_manualWsClose && _wsChannel != null && _wsSubscription != null;
 
@@ -461,17 +465,9 @@ class ApiClient {
     _manualWsClose = false;
 
     if (Get.isRegistered<AuthService>()) {
-      final isValid = await Get.find<AuthService>().ensureValidSession(
-        redirectIfInvalid: false,
-      );
+      await Get.find<AuthService>().requireValidSession();
       if (revision != _wsRevision) {
         throw AppException.http(409, 'WebSocket session changed');
-      }
-      if (!isValid) {
-        AppLogger.error(
-          'WebSocket connect: session invalid, redirecting to login',
-        );
-        throw AppException.http(401, 'WebSocket session invalid');
       }
     }
 
@@ -522,6 +518,7 @@ class ApiClient {
       throw AppException.http(409, 'WebSocket session changed');
     }
     _reconnectAttempts = 0;
+    _reconnectFailureReported = false;
     _isReconnecting = false;
 
     if (kDebugMode) {
@@ -665,7 +662,7 @@ class ApiClient {
     }
 
     if (_isAuthError(error)) {
-      _retryConnectAfterRefresh();
+      _scheduleReconnect(refreshAuthentication: true);
       return;
     }
 
@@ -683,33 +680,56 @@ class ApiClient {
 
   Future<void> _retryConnectAfterRefresh() async {
     final revision = _wsRevision;
-    if (!Get.isRegistered<AuthService>()) {
-      NavigationHelper.offAllNamed(Routes.login);
+    final auth = Get.isRegistered<AuthService>() ? Get.find<AuthService>() : null;
+    final sessionRevision = auth?.sessionRevision;
+    final status = await auth?.refreshSession() ?? SessionRefreshStatus.rejected;
+    if (revision != _wsRevision || _manualWsClose ||
+        auth?.sessionRevision != sessionRevision) {
       return;
     }
-    final refreshed = await Get.find<AuthService>().refreshJwtToken();
-    if (revision != _wsRevision || _manualWsClose) return;
-    if (refreshed) {
-      await connectWebSocket(
-        _lastWsPath ?? '/eventbus/websocket',
-        _lastWsQueryParams,
-      );
+    if (status == SessionRefreshStatus.success) {
+      final connecting = connectWebSocket(
+          _lastWsPath ?? '/eventbus/websocket', _lastWsQueryParams);
+      final connectingRevision = _wsRevision;
+      try {
+        await connecting;
+        if (connectingRevision == _wsRevision && !_manualWsClose) {
+          onReconnected?.call();
+        }
+      } catch (error) {
+        if (connectingRevision == _wsRevision && !_manualWsClose) {
+          _scheduleReconnect();
+        }
+      }
       return;
     }
-    NavigationHelper.offAllNamed(Routes.login);
+    if (status == SessionRefreshStatus.transientFailure) {
+      _scheduleReconnect();
+      return;
+    }
+    closeWebSocket();
+    _realtimeFailureController.add(RealtimeConnectionFailure(
+      kind: RealtimeFailureKind.sessionRejected,
+      error: const AppException(type: AppErrorType.unauthorized,
+          message: '登录已失效，请重新登录', statusCode: 401),
+      sessionRevision: sessionRevision,
+    ));
   }
 
-  void _scheduleReconnect() {
+  void _scheduleReconnect({bool refreshAuthentication = false}) {
     if (_manualWsClose) return;
+    _refreshOnReconnect = _refreshOnReconnect || refreshAuthentication;
     if (_isReconnecting || _reconnectAttempts >= _maxReconnectAttempts) {
-      if (_reconnectAttempts >= _maxReconnectAttempts) {
+      if (_reconnectAttempts >= _maxReconnectAttempts && !_reconnectFailureReported) {
+        _reconnectFailureReported = true;
         AppLogger.error('WebSocket max reconnect attempts reached');
-        ErrorHandler.showError(
-          const AppException(
-            type: AppErrorType.network,
-            message: '实时连接已断开，请刷新页面',
-          ),
-        );
+        _realtimeFailureController.add(RealtimeConnectionFailure(
+          kind: RealtimeFailureKind.retryExhausted,
+          error: const AppException(type: AppErrorType.network,
+              message: '实时连接已断开，请刷新页面'),
+          sessionRevision: Get.isRegistered<AuthService>()
+              ? Get.find<AuthService>().sessionRevision : null,
+        ));
       }
       return;
     }
@@ -724,6 +744,12 @@ class ApiClient {
     _reconnectTimer = Timer(delay, () async {
       if (revision != _wsRevision || _manualWsClose) return;
       _isReconnecting = false;
+      _reconnectAttempts++;
+      if (_refreshOnReconnect) {
+        _refreshOnReconnect = false;
+        await _retryConnectAfterRefresh();
+        return;
+      }
       final connecting = connectWebSocket(
         _lastWsPath ?? '/eventbus/websocket',
         _lastWsQueryParams,
@@ -736,7 +762,6 @@ class ApiClient {
         onReconnected?.call();
       } catch (error) {
         if (connectingRevision != _wsRevision || _manualWsClose) return;
-        _reconnectAttempts++;
         _scheduleReconnect();
       }
     });
@@ -806,6 +831,11 @@ class ApiClient {
   void closeWebSocket({bool manual = true}) {
     _wsRevision++;
     _manualWsClose = manual;
+    if (manual) {
+      _refreshOnReconnect = false;
+      _reconnectAttempts = 0;
+      _reconnectFailureReported = false;
+    }
     _reconnectTimer?.cancel();
     _reconnectTimer = null;
     _isReconnecting = false;

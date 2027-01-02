@@ -27,10 +27,15 @@ class _ChangeThemes extends State<ChangeThemes> {
   };
 
   /// 切换主题时触发的方法。
-  void _toggleTheme(String themeKey) {
+  Future<void> _toggleTheme(String themeKey) async {
+    final theme = themes[themeKey]!;
+    final controller = Get.find<ThemeController>();
+    await controller.setMode(theme.brightness == Brightness.dark
+        ? ThemeMode.dark : ThemeMode.light);
+    if (!mounted) return;
     setState(() {
       selectedTheme = themeKey;
-      Get.find<ThemeController>().updateTheme(themes[themeKey]!);
+      controller.updateTheme(theme);
     });
   }
 

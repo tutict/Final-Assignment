@@ -1,4 +1,5 @@
 import 'package:final_assignment_front/core/theme/theme_controller.dart';
+import 'package:final_assignment_front/app/application_event_coordinator.dart';
 import 'package:final_assignment_front/core/theme/app_theme_bridge.dart';
 import 'package:final_assignment_front/core/utils/app_logger.dart';
 import 'package:final_assignment_front/core/auth/auth_service.dart';
@@ -115,7 +116,11 @@ class AppBindings extends Bindings {
       AppLifecycleObserver(logWriter: apiInterceptor.logWriter)..start(),
       permanent: true,
     );
-    Get.put<BusinessEventListener>(BusinessEventListener(), permanent: true);
+    final businessEvents = Get.put<BusinessEventListener>(
+        BusinessEventListener(apiClient: apiClient), permanent: true);
+    Get.put<ApplicationEventCoordinator>(ApplicationEventCoordinator(
+        apiClient: apiClient, businessEvents: businessEvents, authService: authService,
+        profiles: Get.find<UserProfileService>()), permanent: true);
     Get.put<ChatController>(ChatController(), permanent: true);
     Get.lazyPut<OffenseRealtimeService>(
       () => OffenseRealtimeService(),

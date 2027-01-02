@@ -54,12 +54,18 @@ class ManagerDashboardController extends GetxController {
   Widget? Function(String routeName)? pageResolver;
   Worker? _profileWorker;
   Worker? _sessionWorker;
+  Worker? _themeWorker;
   int _identityRevision = 0;
 
   @override
   void onInit() {
     super.onInit();
     _initializeCaseCardData();
+    final themes = Get.find<ThemeController>();
+    _themeWorker = ever(themes.themeMode, (_) {
+      currentTheme.value = themes.isDark ? 'Dark' : 'Light';
+      _applyTheme();
+    });
     if (Get.isRegistered<UserProfileService>()) {
       final profiles = Get.find<UserProfileService>();
       _sessionWorker = ever(profiles.sessionRevision, (_) => _resetAccountState());
@@ -77,30 +83,18 @@ class ManagerDashboardController extends GetxController {
   }
 
   Future<void> _loadTheme() async {
+    final themes = Get.find<ThemeController>();
+    await themes.load();
     final prefs = await SharedPreferences.getInstance();
+    if (isClosed) return;
     final storedStyle = prefs.getString('selectedStyle');
     if (storedStyle != null &&
         const {'Basic', 'Traffic', 'Ionic', 'Material'}.contains(storedStyle)) {
       selectedStyle.value = storedStyle;
     }
-    final themeKey = 'dashboardTheme_${selectedStyle.value}';
-    final storedTheme = prefs.getString(themeKey);
-    final sharedDarkMode = prefs.getBool('isDarkMode');
-    if (sharedDarkMode != null) {
-      currentTheme.value = sharedDarkMode ? 'Dark' : 'Light';
-    } else if (storedTheme != null) {
-      currentTheme.value = storedTheme;
-    } else {
-      final systemBrightness =
-          WidgetsBinding.instance.platformDispatcher.platformBrightness;
-      currentTheme.value =
-          systemBrightness == Brightness.dark ? 'Dark' : 'Light';
-    }
+    currentTheme.value = themes.isDark ? 'Dark' : 'Light';
     _applyTheme();
-    await prefs.setBool('isDarkMode', currentTheme.value == 'Dark');
-    await prefs.setString(themeKey, currentTheme.value);
   }
-
   void loadAdminData() {
     offensesFuture.value = _fetchAllOffenses();
   }
@@ -190,25 +184,18 @@ class ManagerDashboardController extends GetxController {
       isSidebarCollapsed.value = !isSidebarCollapsed.value;
 
   void toggleBodyTheme() {
-    final newMode = currentTheme.value == 'Light' ? 'Dark' : 'Light';
-    currentTheme.value = newMode;
-    _applyTheme();
-    SharedPreferences.getInstance().then((prefs) {
-      prefs.setBool('isDarkMode', newMode == 'Dark');
-      prefs.setString('dashboardTheme_${selectedStyle.value}', newMode);
-    });
+    unawaited(Get.find<ThemeController>().toggle());
   }
 
   Future<void> setDashboardTheme(String style, String mode) async {
     selectedStyle.value = style;
-    currentTheme.value = mode;
+    await Get.find<ThemeController>().setMode(
+        mode == 'Dark' ? ThemeMode.dark : ThemeMode.light);
+    currentTheme.value = Get.find<ThemeController>().isDark ? 'Dark' : 'Light';
     _applyTheme();
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool('isDarkMode', mode == 'Dark');
     await prefs.setString('selectedStyle', style);
-    await prefs.setString('dashboardTheme_$style', mode);
   }
-
   void toggleChat() => isChatExpanded.value = !isChatExpanded.value;
 
   void _applyTheme() {
@@ -265,15 +252,6 @@ class ManagerDashboardController extends GetxController {
     );
 
     Get.find<ThemeController>().updateTheme(currentBodyTheme.value);
-    _persistThemeSelection();
-  }
-
-  void _persistThemeSelection() {
-    SharedPreferences.getInstance().then((prefs) {
-      prefs.setBool('isDarkMode', currentTheme.value == 'Dark');
-      prefs.setString(
-          'dashboardTheme_${selectedStyle.value}', currentTheme.value);
-    });
   }
 
   void triggerPersonalPageRefresh() {
@@ -452,6 +430,7 @@ class ManagerDashboardController extends GetxController {
     _identityRevision++;
     _profileWorker?.dispose();
     _sessionWorker?.dispose();
+    _themeWorker?.dispose();
     ShellSession.rememberManager(activeNavRoute.value);
     super.onClose();
   }

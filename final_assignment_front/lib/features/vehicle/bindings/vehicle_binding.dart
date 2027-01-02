@@ -1,5 +1,5 @@
 import 'package:final_assignment_front/features/api/vehicle_information_controller_api.dart';
-import 'package:final_assignment_front/features/dashboard/controllers/vehicle_controller.dart';
+import 'package:final_assignment_front/features/vehicle/controllers/vehicle_controller.dart';
 import 'package:final_assignment_front/features/vehicle/repositories/vehicle_repository.dart';
 import 'package:get/get.dart';
 

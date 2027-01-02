@@ -1,5 +1,5 @@
 import 'package:final_assignment_front/features/api/offense_controller_api.dart';
-import 'package:final_assignment_front/features/dashboard/controllers/offense_controller.dart';
+import 'package:final_assignment_front/features/offense/controllers/offense_controller.dart';
 import 'package:final_assignment_front/features/offense/repositories/offense_repository.dart';
 import 'package:get/get.dart';
 

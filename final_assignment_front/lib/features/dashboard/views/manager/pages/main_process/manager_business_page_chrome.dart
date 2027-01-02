@@ -12,6 +12,7 @@ class ManagerBusinessPageChrome extends StatelessWidget {
     required this.visibleCount,
     required this.searchBar,
     required this.child,
+    this.totalKnown = true,
     this.isLoading = false,
     this.errorMessage = '',
     this.emptyMessage = '',
@@ -25,6 +26,7 @@ class ManagerBusinessPageChrome extends StatelessWidget {
   final String title;
   final String subtitle;
   final int totalCount;
+  final bool totalKnown;
   final int visibleCount;
   final Widget searchBar;
   final Widget child;
@@ -60,6 +62,7 @@ class ManagerBusinessPageChrome extends StatelessWidget {
                   title: title,
                   subtitle: subtitle,
                   totalCount: totalCount,
+                  totalKnown: totalKnown,
                   visibleCount: visibleCount,
                 ),
                 const SizedBox(height: 12),
@@ -104,13 +107,16 @@ class ManagerBusinessPageChrome extends StatelessWidget {
       ],
     );
 
-    if (onRefresh == null || isLoading || _hasError) {
+    if (onRefresh == null) {
       return body;
     }
 
+    // Keep the search subtree mounted as loading/error state changes; only
+    // suppress refresh gestures while the existing operation is unavailable.
     return RefreshIndicator(
       onRefresh: onRefresh!,
       notificationPredicate: (notification) =>
+          !isLoading && !_hasError &&
           notification.metrics.axis == Axis.vertical,
       color: scheme.primary,
       backgroundColor: scheme.surfaceContainer,
@@ -126,12 +132,14 @@ class _ManagerBusinessHeader extends StatelessWidget {
     required this.subtitle,
     required this.totalCount,
     required this.visibleCount,
+    required this.totalKnown,
   });
 
   final IconData icon;
   final String title;
   final String subtitle;
   final int totalCount;
+  final bool totalKnown;
   final int visibleCount;
 
   @override
@@ -199,7 +207,7 @@ class _ManagerBusinessHeader extends StatelessWidget {
             spacing: 8,
             runSpacing: 8,
             children: [
-              _ManagerBusinessPill(label: '全部', value: totalCount.toString()),
+              _ManagerBusinessPill(label: '全部', value: totalKnown ? totalCount.toString() : '待确认'),
               _ManagerBusinessPill(
                 label: '当前显示',
                 value: visibleCount.toString(),

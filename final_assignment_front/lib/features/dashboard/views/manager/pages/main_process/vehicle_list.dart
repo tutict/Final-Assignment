@@ -1,24 +1,20 @@
 // ignore_for_file: use_build_context_synchronously
 import 'package:final_assignment_front/features/dashboard/views/manager/pages/main_process/manager_record_table.dart';
 import 'package:final_assignment_front/core/auth/role_utils.dart';
-import 'package:final_assignment_front/core/utils/app_logger.dart';
+import 'package:final_assignment_front/core/auth/user_profile_service.dart';
 
-import 'package:final_assignment_front/features/api/driver_information_controller_api.dart';
-import 'package:final_assignment_front/features/api/vehicle_information_controller_api.dart';
 import 'package:final_assignment_front/features/dashboard/controllers/manager_dashboard_controller.dart';
-import 'package:final_assignment_front/features/dashboard/controllers/vehicle_controller.dart';
+import 'package:final_assignment_front/features/vehicle/controllers/vehicle_controller.dart';
 import 'package:final_assignment_front/features/dashboard/views/manager/pages/main_process/manager_business_page_chrome.dart';
 import 'package:final_assignment_front/features/dashboard/views/shared/widgets/dashboard_chrome.dart';
 import 'package:final_assignment_front/features/dashboard/views/shared/widgets/dashboard_page_template.dart';
 import 'package:final_assignment_front/features/dashboard/views/shared/widgets/page_auth_mixin.dart';
 import 'package:final_assignment_front/core/network/app_exception.dart';
-import 'package:final_assignment_front/features/model/driver_information.dart';
 import 'package:final_assignment_front/features/model/vehicle_information.dart';
 import 'package:final_assignment_front/shared/dialogs/app_dialog.dart';
 import 'package:final_assignment_front/utils/widgets/index.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:get/get.dart';
-import 'package:final_assignment_front/features/api/auth_controller_api.dart';
 
 // Utility methods for validation
 bool isValidLicensePlate(String value) {
@@ -53,32 +49,18 @@ class VehicleList extends StatefulWidget {
 }
 
 class _VehicleListState extends State<VehicleList> with PageAuthMixin {
-  final ManagerDashboardController controller =
-      Get.find<ManagerDashboardController>();
+  final ManagerDashboardController controller = Get.find<ManagerDashboardController>();
   final VehicleController vehicleController = Get.find<VehicleController>();
-  final VehicleInformationControllerApi vehicleApi =
-      VehicleInformationControllerApi();
-  final DriverInformationControllerApi driverApi =
-      DriverInformationControllerApi();
-  final TextEditingController _searchController = TextEditingController();
-  final List<VehicleInformation> _vehicleList = [];
-  List<VehicleInformation> _filteredVehicleList = [];
-  String _searchType = 'licensePlate';
-  int _currentPage = 1;
-  bool _hasMore = true;
-  bool _isLoading = false;
-  String _errorMessage = '';
+  late final TextEditingController _searchController;
   bool _isAdmin = false;
-  DateTime? _startDate;
-  DateTime? _endDate;
+  bool _initializing = true;
+  String? _authError;
 
   @override
   void initState() {
     super.initState();
+    _searchController = TextEditingController(text: vehicleController.query.value);
     _initialize();
-    _searchController.addListener(() {
-      _applyFilters(_searchController.text);
-    });
   }
 
   @override
@@ -88,222 +70,73 @@ class _VehicleListState extends State<VehicleList> with PageAuthMixin {
   }
 
   Future<void> _initialize() async {
-    setState(() => _isLoading = true);
+    if (!mounted) return;
+    setState(() {
+      _initializing = true;
+      _authError = null;
+    });
     try {
       final roles = await requireManagerRoles();
-      if (roles == null) return; // session expired, redirected to login
+      if (!mounted || roles == null) return;
       _isAdmin = roles.isNotEmpty;
       if (!_isAdmin) {
-        setState(() => _errorMessage = '权限不足：仅管理员可访问此页面');
+        _authError = '权限不足：仅管理员可访问此页面';
         return;
       }
-      await vehicleApi.initializeWithJwt(); // 确保初始化 JWT
-      await _fetchVehicles(reset: true);
-    } catch (e) {
-      setState(() {
-        _errorMessage = '页面初始化失败，请稍后重试。';
-      });
+      await vehicleController.loadVehicles(reset: true);
+    } catch (error) {
+      _authError = authErrorMessage(error);
     } finally {
-      setState(() => _isLoading = false);
-    }
-  }
-
-  Future<void> _fetchVehicles({bool reset = false, String? query}) async {
-    if (reset) {
-      _currentPage = 1;
-      _hasMore = true;
-      _vehicleList.clear();
-      _filteredVehicleList.clear();
-    }
-    if (!_hasMore) return;
-
-    setState(() {
-      _isLoading = true;
-      _errorMessage = '';
-    });
-
-    try {
-      if (await ensureFreshJwt() == null) return;
-      List<VehicleInformation> vehicles =
-          await vehicleApi.listVehicles(); // 无分页参数
-
-      setState(() {
-        _vehicleList.addAll(vehicles);
-        _hasMore = false; // 后端返回全量数据，无需分页
-        _applyFilters(query ?? _searchController.text);
-        if (_filteredVehicleList.isEmpty) {
-          _errorMessage = query?.isNotEmpty ??
-                  false || (_startDate != null && _endDate != null)
-              ? '未找到符合条件的车辆'
-              : '当前没有车辆记录';
-        }
-        _currentPage++;
-      });
-    } catch (e) {
-      setState(() {
-        if (e.toString().contains('403')) {
-          _errorMessage = '您没有权限查看车辆信息';
-        } else if (e.toString().contains('404')) {
-          _vehicleList.clear();
-          _filteredVehicleList.clear();
-          _errorMessage = '未找到车辆记录';
-          _hasMore = false;
-        } else {
-          _errorMessage = '车辆记录没有加载成功，请重试。';
-        }
-      });
-    } finally {
-      setState(() => _isLoading = false);
+      if (mounted) setState(() => _initializing = false);
     }
   }
 
   Future<List<String>> _fetchAutocompleteSuggestions(String prefix) async {
     try {
       if (await ensureFreshJwt() == null) return [];
-      if (_searchType == 'licensePlate') {
-        final suggestions = await vehicleApi.searchVehiclesByLicenseGlobal(
-          prefix: prefix,
-        );
-        return suggestions
-            .where((s) => s.toLowerCase().contains(prefix.toLowerCase()))
-            .toList();
-      } else {
-        final suggestions = await vehicleApi.autocompleteVehicleTypesGlobal(
-          prefix: prefix,
-        );
-        return suggestions
-            .where((s) => s.toLowerCase().contains(prefix.toLowerCase()))
-            .toList();
-      }
-    } catch (e) {
-      setState(() => _errorMessage = '获取建议失败: $e');
+      return await vehicleController.autocompleteSuggestions(prefix);
+    } catch (error) {
+      vehicleController.errorMessage.value = authErrorMessage(error);
       return [];
     }
   }
 
-  void _applyFilters(String query) {
-    final searchQuery = query.trim().toLowerCase();
-    setState(() {
-      _filteredVehicleList.clear();
-      _filteredVehicleList = _vehicleList.where((vehicle) {
-        final licensePlate = (vehicle.licensePlate ?? '').toLowerCase();
-        final vehicleType = (vehicle.vehicleType ?? '').toLowerCase();
-        final registrationDate = vehicle.firstRegistrationDate;
-
-        bool matchesQuery = true;
-        if (searchQuery.isNotEmpty) {
-          if (_searchType == 'licensePlate') {
-            matchesQuery = licensePlate.contains(searchQuery);
-          } else if (_searchType == 'vehicleType') {
-            matchesQuery = vehicleType.contains(searchQuery);
-          }
-        }
-
-        bool matchesDateRange = true;
-        if (_startDate != null &&
-            _endDate != null &&
-            registrationDate != null) {
-          matchesDateRange = registrationDate.isAfter(_startDate!) &&
-              registrationDate.isBefore(_endDate!.add(const Duration(days: 1)));
-        } else if (_startDate != null &&
-            _endDate != null &&
-            registrationDate == null) {
-          matchesDateRange = false;
-        }
-
-        return matchesQuery && matchesDateRange;
-      }).toList();
-
-      if (_filteredVehicleList.isEmpty && _vehicleList.isNotEmpty) {
-        _errorMessage = '未找到符合条件的车辆';
-      } else {
-        _errorMessage = _filteredVehicleList.isEmpty && _vehicleList.isEmpty
-            ? '当前没有车辆记录'
-            : '';
-      }
-    });
-  }
-
-  // ignore: unused_element
-  Future<void> _searchVehicles() async {
-    final query = _searchController.text.trim();
-    _applyFilters(query);
-  }
-
   Future<void> _refreshVehicleList({String? query}) async {
-    setState(() {
-      _vehicleList.clear();
-      _filteredVehicleList.clear();
-      _currentPage = 1;
-      _hasMore = true;
-      _isLoading = true;
-      if (query == null) {
-        _searchController.clear();
-        _startDate = null;
-        _endDate = null;
-        _searchType = 'licensePlate';
-      }
-    });
-    await _fetchVehicles(reset: true, query: query);
+    if (!_isAdmin) return;
+    if (query == null) {
+      vehicleController.clearFilters();
+      _searchController.clear();
+    } else {
+      vehicleController.applyFilters(query);
+    }
+    await vehicleController.loadVehicles(reset: true);
   }
-
 
   void _goToDetailPage(VehicleInformation vehicle) {
-    Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (context) => VehicleDetailPage(vehicle: vehicle),
-      ),
-    );
+    Navigator.push(context, MaterialPageRoute(
+        builder: (context) => VehicleDetailPage(vehicle: vehicle)));
   }
 
   void _createVehicle() {
-    Navigator.push(
-      context,
-      MaterialPageRoute(builder: (context) => const AddVehiclePage()),
-    ).then((value) {
-      if (value == true) {
-        _refreshVehicleList();
-      }
-    });
+    Navigator.push(context, MaterialPageRoute(builder: (context) => const AddVehiclePage()));
   }
 
   void _editVehicle(VehicleInformation vehicle) {
-    Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (context) => EditVehiclePage(vehicle: vehicle),
-      ),
-    ).then((value) {
-      if (value == true) {
-        _refreshVehicleList();
-      }
-    });
+    Navigator.push(context, MaterialPageRoute(
+        builder: (context) => EditVehiclePage(vehicle: vehicle)));
   }
 
   Future<void> _deleteVehicle(int vehicleId) async {
-    final confirm = await AppDialog.showConfirmDelete(
-      context,
-      itemName: '该车辆信息',
-      extraWarning: '此操作不可撤销。',
-    );
-
-    if (confirm == true) {
-      setState(() => _isLoading = true);
-      try {
-        if (await ensureFreshJwt() == null) return;
-        final deleted = await vehicleController.deleteVehicle(vehicleId);
-        if (!deleted) {
-          throw Exception(vehicleController.errorMessage.value);
-        }
-        await _refreshVehicleList();
-      } catch (e) {
-        setState(() {
-          _errorMessage = '没有删除成功，请重试。';
-        });
-      } finally {
-        setState(() => _isLoading = false);
+    final confirm = await AppDialog.showConfirmDelete(context,
+        itemName: '该车辆信息', extraWarning: '此操作不可撤销。');
+    if (confirm != true || !mounted) return;
+    try {
+      if (await ensureFreshJwt() == null) return;
+      if (!await vehicleController.deleteVehicle(vehicleId)) {
+        _showSnackBar(vehicleController.errorMessage.value, isError: true);
       }
+    } catch (error) {
+      _showSnackBar(authErrorMessage(error), isError: true);
     }
   }
 
@@ -312,145 +145,85 @@ class _VehicleListState extends State<VehicleList> with PageAuthMixin {
       controller: _searchController,
       fillColor: themeData.colorScheme.surfaceContainerLowest,
       searchTypes: const [
-        SearchFilterOption(
-          value: 'licensePlate',
-          label: '按车牌号',
-          hintText: '搜索车牌号',
-        ),
-        SearchFilterOption(
-          value: 'vehicleType',
-          label: '按车辆类型',
-          hintText: '搜索车辆类型',
-        ),
+        SearchFilterOption(value: 'licensePlate', label: '按车牌号', hintText: '搜索车牌号'),
+        SearchFilterOption(value: 'vehicleType', label: '按车辆类型', hintText: '搜索车辆类型'),
       ],
-      selectedSearchType: _searchType,
+      selectedSearchType: vehicleController.searchType.value,
       onTypeChanged: (value) {
-        setState(() {
-          _searchType = value;
-          _searchController.clear();
-          _startDate = null;
-          _endDate = null;
-          _applyFilters('');
-        });
+        vehicleController.setSearchType(value);
+        _searchController.clear();
       },
       suggestions: _fetchAutocompleteSuggestions,
       showDateRange: true,
-      startDate: _startDate,
-      endDate: _endDate,
+      startDate: vehicleController.startDate.value,
+      endDate: vehicleController.endDate.value,
       firstDate: DateTime(1900),
-      dateRangeTextBuilder: (start, end) =>
-          '首次注册日期: ${formatDate(start)} 至 ${formatDate(end)}',
+      dateRangeTextBuilder: (start, end) => '首次注册日期: ${formatDate(start)} 至 ${formatDate(end)}',
       dateRangePlaceholder: '选择首次注册日期范围',
       dateRangeTooltip: '按首次注册日期范围搜索',
       dateRangeHelpText: '选择首次注册日期范围',
-      onDateRangeChanged: (range) {
-        setState(() {
-          _startDate = range?.start;
-          _endDate = range?.end;
-        });
-        _applyFilters(_searchController.text);
-      },
-      onSearch: _applyFilters,
+      onDateRangeChanged: (range) => vehicleController.setDateRange(range?.start, range?.end),
+      onSearch: vehicleController.applyFilters,
       onClear: () {
         _searchController.clear();
-        _applyFilters('');
+        vehicleController.applyFilters('');
       },
     );
   }
 
   @override
-  Widget build(BuildContext context) {
-    return Obx(() {
-      final themeData = controller.currentBodyTheme.value;
-      return DashboardPageTemplate(
-        theme: themeData,
-        title: '车辆管理',
-        pageType: DashboardPageType.manager,
-        bodyIsScrollable: true,
-        padding: EdgeInsets.zero,
-        actions: [
-          if (_isAdmin) ...[
-            DashboardPageBarAction(
-              icon: Icons.add,
-              onPressed: _createVehicle,
-              tooltip: '添加车辆',
-            ),
-            DashboardPageBarAction(
-              icon: Icons.refresh,
-              onPressed: () => _refreshVehicleList(),
-              tooltip: '刷新列表',
-            ),
-          ],
+  Widget build(BuildContext context) => Obx(() {
+    final themeData = controller.currentBodyTheme.value;
+    return DashboardPageTemplate(
+      theme: themeData, title: '车辆管理', pageType: DashboardPageType.manager,
+      bodyIsScrollable: true, padding: EdgeInsets.zero,
+      actions: [
+        if (_isAdmin) ...[
+          DashboardPageBarAction(icon: Icons.add, onPressed: _createVehicle, tooltip: '添加车辆'),
+          DashboardPageBarAction(icon: Icons.refresh, onPressed: () => _refreshVehicleList(), tooltip: '刷新列表'),
         ],
-        body: ManagerBusinessPageChrome(
-          icon: Icons.directions_car_filled_outlined,
-          title: '车辆管理',
-          subtitle: '查询车辆档案，维护车牌、类型和登记信息。',
-          totalCount: _vehicleList.length,
-          visibleCount: _filteredVehicleList.length,
-          searchBar: _buildSearchField(themeData),
-          onRefresh: () => _refreshVehicleList(),
-          isLoading: _isLoading && _currentPage == 1,
-          errorMessage: _filteredVehicleList.isEmpty ? _errorMessage : '',
-          emptyMessage: _filteredVehicleList.isEmpty && _errorMessage.isEmpty
-              ? '暂无车辆记录'
-              : '',
-          emptyIcon: Icons.directions_car_outlined,
-          onRetry: () => _refreshVehicleList(),
-          onLogin: () => Navigator.pushReplacementNamed(context, '/login'),
-          child: ManagerRecordTable(
-            rows: [
-              for (final vehicle in _filteredVehicleList)
-                ManagerTableRow(
-                  cells: [
-                    ManagerTableCell(
-                      label: '车牌',
-                      value: vehicle.licensePlate ?? '未知车牌',
-                    ),
-                    ManagerTableCell(
-                      label: '类型',
-                      value: vehicle.vehicleType ?? '未知类型',
-                    ),
-                    ManagerTableCell(
-                      label: '车主',
-                      value: vehicle.ownerName ?? '未知车主',
-                    ),
-                    ManagerTableCell(
-                      label: '状态',
-                      value: vehicle.currentStatus ?? '无',
-                    ),
-                  ],
-                  actions: [
-                    ManagerRecordAction(
-                      label: '详情',
-                      onPressed: () => _goToDetailPage(vehicle),
-                    ),
-                    if (_isAdmin)
-                      ManagerRecordAction(
-                        label: '编辑',
-                        onPressed: () => _editVehicle(vehicle),
-                      ),
-                    if (_isAdmin)
-                      ManagerRecordAction(
-                        label: '删除',
-                        danger: true,
-                        onPressed: () {
-                          final vehicleId = vehicle.vehicleId;
-                          if (vehicleId == null) {
-                            _showSnackBar('无法删除：缺少车辆编号', isError: true);
-                            return;
-                          }
-                          _deleteVehicle(vehicleId);
-                        },
-                      ),
-                  ],
-                ),
-            ],
-          ),
+      ],
+      body: ManagerBusinessPageChrome(
+        icon: Icons.directions_car_filled_outlined, title: '车辆管理',
+        subtitle: '查询车辆档案，维护车牌、类型和登记信息。',
+        totalCount: vehicleController.vehicles.length,
+        totalKnown: vehicleController.hasCompleteSnapshot,
+        visibleCount: vehicleController.filteredVehicles.length,
+        searchBar: _buildSearchField(themeData),
+        onRefresh: () => _refreshVehicleList(),
+        isLoading: _initializing || vehicleController.isLoading.value,
+        errorMessage: _authError ?? vehicleController.errorMessage.value,
+        emptyMessage: vehicleController.filteredVehicles.isEmpty && vehicleController.errorMessage.value.isEmpty
+            ? '当前没有车辆记录' : '',
+        onRetry: () => _authError != null ? _initialize() : _refreshVehicleList(),
+        child: ManagerRecordTable(
+          rows: [
+            for (final vehicle in vehicleController.filteredVehicles)
+              ManagerTableRow(
+                cells: [
+                  ManagerTableCell(label: '车牌', value: vehicle.licensePlate ?? '未知车牌'),
+                  ManagerTableCell(label: '类型', value: vehicle.vehicleType ?? '未知类型'),
+                  ManagerTableCell(label: '车主', value: vehicle.ownerName ?? '未知车主'),
+                  ManagerTableCell(label: '状态', value: vehicle.currentStatus ?? '无'),
+                ],
+                actions: [
+                  ManagerRecordAction(label: '详情', onPressed: () => _goToDetailPage(vehicle)),
+                  if (_isAdmin) ManagerRecordAction(label: '编辑', onPressed: () => _editVehicle(vehicle)),
+                  if (_isAdmin) ManagerRecordAction(label: '删除', danger: true, onPressed: () {
+                    final vehicleId = vehicle.vehicleId;
+                    if (vehicleId == null) {
+                      _showSnackBar('无法删除：缺少车辆编号', isError: true);
+                      return;
+                    }
+                    _deleteVehicle(vehicleId);
+                  }),
+                ],
+              ),
+          ],
         ),
-      );
-    });
-  }
+      ),
+    );
+  });
 
   void _showSnackBar(String message, {bool isError = false}) {
     if (!mounted) return;
@@ -469,10 +242,6 @@ class AddVehiclePage extends StatefulWidget {
 
 class _AddVehiclePageState extends State<AddVehiclePage> with PageAuthMixin {
   final VehicleController vehicleController = Get.find<VehicleController>();
-  final VehicleInformationControllerApi vehicleApi =
-      VehicleInformationControllerApi();
-  final DriverInformationControllerApi driverApi =
-      DriverInformationControllerApi();
   final _formKey = GlobalKey<FormState>();
   final _licensePlateController = TextEditingController();
   final _vehicleTypeController = TextEditingController();
@@ -501,8 +270,6 @@ class _AddVehiclePageState extends State<AddVehiclePage> with PageAuthMixin {
       if (claims == null) return;
       final username = claims['sub']?.toString() ?? '';
       if (username.isEmpty) throw Exception('JWT 中未找到用户名');
-      await vehicleApi.initializeWithJwt();
-      await driverApi.initializeWithJwt();
       setState(() {
         _contactNumberController.text = '';
       });
@@ -826,10 +593,6 @@ class EditVehiclePage extends StatefulWidget {
 
 class _EditVehiclePageState extends State<EditVehiclePage> with PageAuthMixin {
   final VehicleController vehicleController = Get.find<VehicleController>();
-  final VehicleInformationControllerApi vehicleApi =
-      VehicleInformationControllerApi();
-  final DriverInformationControllerApi driverApi =
-      DriverInformationControllerApi();
   final _formKey = GlobalKey<FormState>();
   final _licensePlateController = TextEditingController();
   final _vehicleTypeController = TextEditingController();
@@ -855,8 +618,6 @@ class _EditVehiclePageState extends State<EditVehiclePage> with PageAuthMixin {
     setState(() => _isLoading = true);
     try {
       if (await ensureFreshJwt() == null) return;
-      await vehicleApi.initializeWithJwt();
-      await driverApi.initializeWithJwt();
       _initializeFields();
     } catch (e) {
       _showSnackBar('页面没有准备好，请稍后重试。', isError: true);
@@ -1182,12 +943,9 @@ class VehicleDetailPage extends StatefulWidget {
 class _VehicleDetailPageState extends State<VehicleDetailPage>
     with PageAuthMixin {
   final VehicleController vehicleController = Get.find<VehicleController>();
-  final VehicleInformationControllerApi vehicleApi =
-      VehicleInformationControllerApi();
   bool _isLoading = false;
   bool _isEditable = false;
   String _errorMessage = '';
-  String? _currentDriverName;
   final ManagerDashboardController controller =
       Get.find<ManagerDashboardController>();
 
@@ -1197,53 +955,23 @@ class _VehicleDetailPageState extends State<VehicleDetailPage>
     _initialize();
   }
 
+  VehicleInformation get _vehicle => vehicleController.vehicles.firstWhere(
+      (vehicle) => vehicle.vehicleId == widget.vehicle.vehicleId,
+      orElse: () => widget.vehicle);
+
   Future<void> _initialize() async {
     setState(() => _isLoading = true);
     try {
-      final claims = await ensureFreshJwt();
-      if (claims == null) return; // session expired, redirected to login
-      final username = claims['sub']?.toString() ?? '';
-      if (username.isEmpty) throw Exception('JWT 中未找到用户名');
-      await vehicleApi.initializeWithJwt();
-      final profile = await AuthControllerApi().getCurrentProfile();
-      final rawDriverId = profile?['driverId'];
-      final driverId = rawDriverId is int
-          ? rawDriverId
-          : int.tryParse('${rawDriverId ?? ''}');
-      final driverInfo =
-          driverId != null ? await _fetchDriverInformation(driverId) : null;
-      _currentDriverName = driverInfo?.name ?? username;
-      await _checkUserRole();
-    } catch (e) {
-      setState(() => _errorMessage = '页面没有准备好，请稍后重试。');
+      if (await ensureFreshJwt() == null) return;
+      final profile = await Get.find<UserProfileService>().getProfile();
+      final name = profile.driverName ?? profile.displayName ?? profile.username;
+      if (!mounted) return;
+      setState(() => _isEditable = RoleUtils.canManageBusiness(profile.roles) ||
+          name == _vehicle.ownerName);
+    } catch (error) {
+      if (mounted) setState(() => _errorMessage = authErrorMessage(error));
     } finally {
-      setState(() => _isLoading = false);
-    }
-  }
-
-  Future<DriverInformation?> _fetchDriverInformation(int driverId) async {
-    try {
-      if (await ensureFreshJwt() == null) return null;
-      final driverApi = DriverInformationControllerApi();
-      await driverApi.initializeWithJwt();
-      return await driverApi.getDriver(driverId: driverId);
-    } catch (e) {
-      setState(() => _errorMessage = '获取司机信息失败: $e');
-      return null;
-    }
-  }
-
-  Future<void> _checkUserRole() async {
-    try {
-      final roles = await requireManagerRoles();
-      if (roles == null) return; // session expired, redirected to login
-      AppLogger.debug('User roles: $roles');
-      setState(
-          () => _isEditable = RoleUtils.canManageBusiness(roles) ||
-              (_currentDriverName == widget.vehicle.ownerName));
-    } catch (e) {
-      AppLogger.error('Error checking role: $e');
-      setState(() => _errorMessage = '加载权限失败: $e');
+      if (mounted) setState(() => _isLoading = false);
     }
   }
 
@@ -1336,7 +1064,7 @@ class _VehicleDetailPageState extends State<VehicleDetailPage>
                         context,
                         MaterialPageRoute(
                             builder: (context) =>
-                                EditVehiclePage(vehicle: widget.vehicle)))
+                                EditVehiclePage(vehicle: _vehicle)))
                     .then((value) {
                   if (value == true && mounted) {
                     Navigator.pop(context, true);
@@ -1349,7 +1077,7 @@ class _VehicleDetailPageState extends State<VehicleDetailPage>
               icon: Icons.delete,
               color: themeData.colorScheme.error,
               onPressed: () {
-                final vehicleId = widget.vehicle.vehicleId;
+                final vehicleId = _vehicle.vehicleId;
                 if (vehicleId == null) {
                   _showSnackBar('车辆ID为空，无法删除', isError: true);
                   return;
@@ -1371,26 +1099,26 @@ class _VehicleDetailPageState extends State<VehicleDetailPage>
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           _buildDetailRow('车辆类型',
-                              widget.vehicle.vehicleType ?? '未知类型', themeData),
+                              _vehicle.vehicleType ?? '未知类型', themeData),
                           _buildDetailRow('车牌号',
-                              widget.vehicle.licensePlate ?? '未知车牌', themeData),
+                              _vehicle.licensePlate ?? '未知车牌', themeData),
                           _buildDetailRow('车主姓名',
-                              widget.vehicle.ownerName ?? '未知车主', themeData),
+                              _vehicle.ownerName ?? '未知车主', themeData),
                           _buildDetailRow('车辆状态',
-                              widget.vehicle.currentStatus ?? '无', themeData),
+                              _vehicle.currentStatus ?? '无', themeData),
                           _buildDetailRow('身份证号码',
-                              widget.vehicle.idCardNumber ?? '无', themeData),
+                              _vehicle.idCardNumber ?? '无', themeData),
                           _buildDetailRow('联系电话',
-                              widget.vehicle.contactNumber ?? '无', themeData),
+                              _vehicle.contactNumber ?? '无', themeData),
                           _buildDetailRow('发动机号',
-                              widget.vehicle.engineNumber ?? '无', themeData),
+                              _vehicle.engineNumber ?? '无', themeData),
                           _buildDetailRow('车架号',
-                              widget.vehicle.frameNumber ?? '无', themeData),
+                              _vehicle.frameNumber ?? '无', themeData),
                           _buildDetailRow('车身颜色',
-                              widget.vehicle.vehicleColor ?? '无', themeData),
+                              _vehicle.vehicleColor ?? '无', themeData),
                           _buildDetailRow(
                               '首次录入车牌号的日期',
-                              formatDate(widget.vehicle.firstRegistrationDate),
+                              formatDate(_vehicle.firstRegistrationDate),
                               themeData),
                         ],
                       ),

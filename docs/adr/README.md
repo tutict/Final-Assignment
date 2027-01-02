@@ -11,4 +11,4 @@
 | ADR-007 | [独立历史数据治理](ADR-007-independent-data-governance.md) | Accepted for preparation | 2027-01-01 | Specified remote target, provenance classification and recoverable data governance |
 | ADR-008 | [Quarkus业务用例与双前端协议边界](ADR-008-quarkus-business-frontend-boundaries.md) | Accepted | 2027-01-01 | Quarkus business commands and Flutter/React alignment |
 | ADR-009 | [Cloud业务权威与双前端协议边界](ADR-009-cloud-business-frontend-boundaries.md) | Accepted | 2027-01-01 | Cloud service ownership, commands and Flutter/React alignment |
-| ADR-010 | [Flutter身份、分页与业务页面边界](ADR-010-flutter-application-boundaries.md) | Accepted for FA-01/FA-02 | 2027-01-01 | Flutter identity/pagination implemented; FA-03/FA-04 remain proposed |
+| ADR-010 | [Flutter身份、分页与业务页面边界](ADR-010-flutter-application-boundaries.md) | Accepted for FA-01–FA-04 | 2027-01-02 | Flutter identity/pagination, vehicle state, application events and theme projection |

@@ -5,7 +5,6 @@ import 'package:final_assignment_front/core/auth/user_profile_service.dart';
 
 import 'package:final_assignment_front/core/network/api_client.dart';
 import 'package:final_assignment_front/core/utils/app_logger.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:get/get.dart';
 
 class AppealStatusChange {
@@ -54,6 +53,13 @@ class PaymentStatusChange {
   }
 }
 
+class AsyncOperationFailure {
+  const AsyncOperationFailure({required this.message, required this.profileRevision});
+
+  final String message;
+  final int profileRevision;
+}
+
 class BusinessEventListener extends GetxService {
   BusinessEventListener({ApiClient? apiClient})
       : _apiClient = apiClient ?? ApiClient.defaultClient {
@@ -89,6 +95,7 @@ class BusinessEventListener extends GetxService {
   final paymentStatusChanges =
       StreamController<PaymentStatusChange>.broadcast();
   final reconnectSignal = StreamController<void>.broadcast();
+  final operationFailures = StreamController<AsyncOperationFailure>.broadcast();
 
   Future<void> startListening() {
     if (_started) {
@@ -147,12 +154,11 @@ class BusinessEventListener extends GetxService {
           paymentStatusChanges.add(PaymentStatusChange.fromJson(data));
           break;
         case 'ASYNC_OPERATION_FAILED':
-          Get.snackbar(
-            '操作提示',
-            data['message']?.toString() ?? '操作处理失败，请刷新页面确认',
-            backgroundColor: Colors.orange.shade100,
-            duration: const Duration(seconds: 5),
-          );
+          operationFailures.add(AsyncOperationFailure(
+            message: data['message']?.toString() ?? '操作处理失败，请刷新页面确认',
+            profileRevision: Get.isRegistered<UserProfileService>()
+                ? Get.find<UserProfileService>().sessionRevision.value : 0,
+          ));
           break;
         default:
           AppLogger.debug('Ignored business WebSocket event: $data');
@@ -185,6 +191,7 @@ class BusinessEventListener extends GetxService {
     appealStatusChanges.close();
     paymentStatusChanges.close();
     reconnectSignal.close();
+    operationFailures.close();
     super.onClose();
   }
 }
