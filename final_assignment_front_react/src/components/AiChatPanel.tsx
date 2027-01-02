@@ -1,4 +1,5 @@
-import { useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { FiArrowDown } from 'react-icons/fi';
 import { useNavigate } from 'react-router-dom';
 import clsx from 'clsx';
 import { useAuth } from '../auth/AuthContext';
@@ -100,11 +101,31 @@ function AiChatPanelView({ compact = false, onNavigate, chat }: AiChatPanelViewP
   const role = (auth?.userRole || 'USER').toUpperCase();
   const emptyState = buildEmptyState(role);
   const predefined = role === 'USER' ? USER_PREDEFINED : MANAGER_PREDEFINED;
-  const messagesEndRef = useRef<HTMLDivElement>(null);
+  const messagesRef = useRef<HTMLDivElement>(null);
+  const [following, setFollowing] = useState(true);
+  const scrollToLatest = useCallback(() => {
+    const node = messagesRef.current;
+    // Scroll only this region; token updates must not move the surrounding page.
+    node?.scrollTo({ top: node.scrollHeight, behavior: 'instant' });
+  }, []);
 
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages, searchResults]);
+    if (messages.length === 0) setFollowing(true);
+    if (following || messages.length === 0) {
+      scrollToLatest();
+    }
+  }, [messages, searchResults, following, scrollToLatest]);
+
+  const resumeFollowing = () => {
+    // Cancel pending native scrolling before its next event can overwrite this choice.
+    scrollToLatest();
+    setFollowing(true);
+  };
+
+  const send = (text?: string) => {
+    resumeFollowing();
+    sendMessage(text);
+  };
 
   const handleExecuteAction = (
     action: { type?: string; label?: string; target?: string; value?: string },
@@ -140,7 +161,24 @@ function AiChatPanelView({ compact = false, onNavigate, chat }: AiChatPanelViewP
         </div>
       ) : null}
 
-      <div className="chat-messages">
+      <div
+        ref={messagesRef}
+        className="chat-messages"
+        role="region"
+        aria-label="聊天消息"
+        tabIndex={0}
+        onKeyDown={(event) => {
+          if (event.target !== event.currentTarget || !['Home', 'End'].includes(event.key)) return;
+          // Keep explicit boundary jumps immediate so they cannot race a later click.
+          event.preventDefault();
+          const node = event.currentTarget;
+          node.scrollTo({ top: event.key === 'Home' ? 0 : node.scrollHeight, behavior: 'instant' });
+        }}
+        onScroll={(event) => {
+          const node = event.currentTarget;
+          setFollowing(node.scrollHeight - node.scrollTop - node.clientHeight <= 48);
+        }}
+      >
         {isEmpty ? (
           <div className="chat-empty-state">
             <h3 className="chat-empty-title">{emptyState.title}</h3>
@@ -158,13 +196,18 @@ function AiChatPanelView({ compact = false, onNavigate, chat }: AiChatPanelViewP
               message={msg}
               index={index}
               onExecuteAction={handleExecuteAction}
-              onConfirmDraft={(draftId) => sendMessage(`确认办理 ${draftId}`)}
+              onConfirmDraft={(draftId) => send(`确认办理 ${draftId}`)}
               confirming={streaming}
             />
           ))
         )}
-        <div ref={messagesEndRef} />
       </div>
+
+      {!following && messages.length > 0 ? (
+        <button type="button" className="ghost chat-latest" onClick={resumeFollowing}>
+          <FiArrowDown aria-hidden="true" />返回最新消息
+        </button>
+      ) : null}
 
       {!streaming ? (
         <div className="chat-predefined">
@@ -175,7 +218,7 @@ function AiChatPanelView({ compact = false, onNavigate, chat }: AiChatPanelViewP
               className="chip"
               onClick={() => {
                 setInput(question.text);
-                sendMessage(question.text);
+                send(question.text);
               }}
             >
               {question.label}
@@ -204,7 +247,7 @@ function AiChatPanelView({ compact = false, onNavigate, chat }: AiChatPanelViewP
             onKeyDown={(event) => {
               if (event.key === 'Enter' && !event.shiftKey) {
                 event.preventDefault();
-                sendMessage();
+                send();
               }
             }}
           />
@@ -213,7 +256,7 @@ function AiChatPanelView({ compact = false, onNavigate, chat }: AiChatPanelViewP
               停止
             </button>
           ) : (
-            <button type="button" className="primary" onClick={() => sendMessage()} disabled={!input.trim()}>
+            <button type="button" className="primary" onClick={() => send()} disabled={!input.trim()}>
               发送
             </button>
           )}

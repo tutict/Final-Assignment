@@ -2,6 +2,45 @@
   box-sizing: border-box;
 }
 
+html {
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+}
+
+:where(html, .sidebar, .app-content, .table-card, .modal-body, .help-drawer,
+  .detail-drawer, .chat-messages, .chat-search-strip-list) {
+  scrollbar-width: thin;
+}
+
+:where(.sidebar, .app-content, .modal-body, .help-drawer, .detail-drawer, .chat-messages) {
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
+}
+
+/* Native scrolling remains available on browsers without standard scrollbar sizing. */
+@supports not (scrollbar-width: thin) {
+  ::-webkit-scrollbar { width: 10px; height: 10px; }
+  ::-webkit-scrollbar-track { background: var(--scrollbar-track); }
+  ::-webkit-scrollbar-thumb {
+    border: 3px solid transparent;
+    border-radius: 10px;
+    background: var(--scrollbar-thumb);
+    background-clip: padding-box;
+  }
+  ::-webkit-scrollbar-thumb:hover { background-color: var(--text-muted); }
+  ::-webkit-scrollbar-corner { background: var(--scrollbar-track); }
+}
+
+@media (pointer: coarse), (forced-colors: active) {
+  :where(html, .sidebar, .app-content, .table-card, .modal-body, .help-drawer,
+    .detail-drawer, .chat-messages, .chat-search-strip-list) {
+    scrollbar-width: auto;
+  }
+}
+
+@media (forced-colors: active) {
+  html { scrollbar-color: auto; }
+}
+
 body {
   margin: 0;
   font-family: 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei UI', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Source Han Sans SC', 'WenQuanYi Micro Hei', 'SimHei', 'SimSun', sans-serif;
@@ -91,6 +130,8 @@ textarea {
 }
 
 .sidebar-link {
+  /* Keep visually hidden labels inside the navigation's scroll boundary. */
+  position: relative;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -224,6 +265,7 @@ textarea {
 .app-content {
   flex: 1;
   min-width: 0;
+  min-height: 0;
   overflow: auto;
   padding: 32px;
 }
@@ -246,6 +288,30 @@ textarea {
   display: flex;
   flex-direction: column;
   gap: 16px;
+}
+
+/* List controls stay visible while the table uses the remaining page height. */
+.app-content > .page:has(> .page-body > .table-card) {
+  height: 100%;
+}
+
+.app-content > .page:has(> .page-body > .table-card) > .page-header {
+  flex: none;
+}
+
+.app-content > .page > .page-body:has(> .table-card) {
+  flex: 1;
+  min-height: 0;
+}
+
+.app-content > .page > .page-body:has(> .table-card) > :not(.table-card) {
+  flex: none;
+}
+
+.app-content > .page > .page-body > .table-card {
+  flex: 1;
+  min-height: 12rem;
+  max-height: none;
 }
 
 .page-header h1 {
@@ -306,7 +372,8 @@ textarea {
   max-width: 100%;
   min-width: 0;
   max-height: 65dvh;
-  scrollbar-color: var(--border-strong) var(--panel);
+  scrollbar-gutter: stable;
+  overscroll-behavior-x: contain;
 }
 
 .table-card:focus-visible {
@@ -340,6 +407,34 @@ textarea {
 .table-empty {
   text-align: center;
   color: var(--text-muted);
+}
+
+.pagination {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 0.875rem;
+}
+
+.pagination button {
+  flex: none;
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--panel);
+  color: var(--text);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.pagination button:hover:not(:disabled) { background: var(--panel-muted); }
+.pagination button:disabled {
+  border-color: var(--border);
+  color: var(--text-muted);
+  cursor: default;
 }
 
 .table-actions {
@@ -419,7 +514,7 @@ body:has(dialog[open]) {
   max-height: calc(100dvh - 32px);
   display: flex;
   flex-direction: column;
-  overflow: auto;
+  overflow: hidden;
   box-shadow: 0 20px 40px var(--shadow);
 }
 
@@ -1245,10 +1340,24 @@ button.chip:hover {
 
 .chat-messages {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: 12px;
+}
+
+.chat-messages:focus-visible { outline-offset: -2px; }
+
+.chat-panel > :not(.chat-messages) { flex: none; }
+
+.chat-latest {
+  align-self: center;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  font-size: 0.875rem;
 }
 
 .chat-empty {
@@ -1423,9 +1532,15 @@ button.chip:hover {
 
 .chat-input input {
   flex: 1;
+  min-width: 0;
   padding: 10px 12px;
   border-radius: 10px;
   border: 1px solid var(--border);
+}
+
+.chat-input button {
+  flex: none;
+  white-space: nowrap;
 }
 
 .toggle {

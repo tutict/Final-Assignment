@@ -173,6 +173,8 @@
   --warning: var(--warning-fg);
   --success: var(--success-fg);
   --accent-strong: var(--accent);
+  --scrollbar-thumb: var(--border-strong);
+  --scrollbar-track: transparent;
 }
 
 [data-theme='dark'] {
