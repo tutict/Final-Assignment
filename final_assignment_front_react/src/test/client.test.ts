@@ -6,7 +6,7 @@ import {
   setAuthToken,
   setRefreshHook,
 } from '../api/client';
-import { setTokens } from '../auth/tokens';
+import { captureSession, setTokens, updateSessionTokens } from '../auth/tokens';
 
 const originalAdapter = api.defaults.adapter;
 
@@ -71,7 +71,7 @@ describe('auth response interceptor', () => {
 
   it('retries with the refreshed token and uses it for later requests', async () => {
     setRefreshHook(async () => {
-      setTokens('new-access', 'new-refresh');
+      updateSessionTokens(captureSession().id, 'new-access', 'new-refresh');
       return 'success';
     });
     api.defaults.adapter = scriptedAdapter((config, attempt) => {

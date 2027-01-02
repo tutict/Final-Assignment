@@ -21,6 +21,13 @@ export const STATUS = {
 
 export type StatusCode = (typeof STATUS)[keyof typeof STATUS];
 
+const SETTLED_FINE_STATUSES = new Set(['PAID', 'WAIVED', 'SUCCESS', '已缴', '已缴费', '已支付', '已减免']);
+
+/** Unknown states remain unconfirmed, matching the existing dashboard contract. */
+export function isFineSettled(status: unknown): boolean {
+  return SETTLED_FINE_STATUSES.has(String(status ?? '').trim().toUpperCase());
+}
+
 export const STATUS_LABELS: Readonly<Record<string, string>> = Object.freeze({
   [STATUS.PENDING]: '待受理',
   [STATUS.ACCEPTED]: '已受理',

@@ -1,8 +1,8 @@
 import { useMemo } from 'react';
 import CrudPage from '../shared/CrudPage';
 import { entityConfigs } from '../../config/entities';
-import { listEntities } from '../../api/entities';
-import { getCurrentProfile, type UserProfile } from '../../api/profile';
+import { listAllPages } from '../../api/entities';
+import { getCurrentProfile } from '../../api/profile';
 import { useAuth } from '../../auth/AuthContext';
 import { useAgentPrefill, hasPlatePrefill } from '../../hooks/useAgentPrefill';
 import type { EntityConfig } from '../../config/entityTypes';
@@ -46,7 +46,7 @@ export default function VehicleManagementPage() {
       label: '我的车辆',
       subtitle: '查看和管理您名下的车辆',
       list: async () => {
-        const profile = await getCurrentProfile().catch((): UserProfile => ({}));
+        const profile = await getCurrentProfile();
         const driverId = Number(profile.driverId) || undefined;
         const tokens = [
           auth?.userName,
@@ -63,20 +63,16 @@ export default function VehicleManagementPage() {
 
         let data: Record<string, unknown>[] = [];
         if (driverId) {
-          try {
-            data = await listEntities<Record<string, unknown>[]>(
-              `${entityConfigs.vehicles.basePath}/drivers/${driverId}/records`
-            );
-          } catch {
-            data = [];
-          }
+          data = await listAllPages<Record<string, unknown>>(
+            `${entityConfigs.vehicles.basePath}/drivers/${driverId}/records`
+          );
         }
         if (!data.length && !driverId) {
           const elevated = (auth?.roles || []).some((role) =>
             ['ADMIN', 'SUPER_ADMIN', 'TRAFFIC_POLICE'].includes(role.replace(/^ROLE_/, ''))
           );
           if (elevated) {
-            const all = await listEntities<Record<string, unknown>[]>(
+            const all = await listAllPages<Record<string, unknown>>(
               entityConfigs.vehicles.basePath
             );
             data = all.filter((item) => matchesCurrentUser(item, tokens, driverId));

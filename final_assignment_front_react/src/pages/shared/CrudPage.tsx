@@ -99,7 +99,9 @@ export default function CrudPage({ config }: CrudPageProps) {
   > & { refetch?: () => void };
   const { data, isLoading, error, refetch = () => {} } = queryResult;
   const queryClient = useQueryClient();
-  const invalidateEntity = () => queryClient.invalidateQueries({ queryKey: [config.key] });
+  const invalidateEntity = () => config.queryResult
+    ? config.queryResult.refetch()
+    : queryClient.invalidateQueries({ queryKey: [config.key] });
 
   const createMutation = useMutation({
     mutationFn: (payload: unknown) => createEntity(config.basePath, payload),

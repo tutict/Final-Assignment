@@ -2,7 +2,7 @@ import { useMemo } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import CrudPage from '../shared/CrudPage';
 import { entityConfigs } from '../../config/entities';
-import { listEntities } from '../../api/entities';
+import { listAllPages } from '../../api/entities';
 import { getCurrentProfile } from '../../api/profile';
 import { API_PATHS } from '../../constants/apiPaths';
 import { useAgentPrefill, hasBusinessPrefill } from '../../hooks/useAgentPrefill';
@@ -27,7 +27,7 @@ export default function FineInformationPage() {
       list: async () => {
         const profile = await getCurrentProfile();
         if (!profile.driverId) return [];
-        const data = await listEntities<Record<string, unknown>[]>(
+        const data = await listAllPages<Record<string, unknown>>(
           API_PATHS.FINES_BY_DRIVER(profile.driverId),
           { page: 1, size: 100 }
         );

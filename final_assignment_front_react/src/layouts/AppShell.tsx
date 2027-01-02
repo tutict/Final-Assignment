@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
+import { useAuth } from '../auth/AuthContext';
 import { Outlet, useLocation } from 'react-router-dom';
 import Sidebar from '../components/Sidebar';
 import Header from '../components/Header';
@@ -17,6 +18,7 @@ function useViewportWidth() {
 }
 
 export default function AppShell() {
+  const { auth } = useAuth();
   const location = useLocation();
   const width = useViewportWidth();
   const mobile = width < 700;
@@ -37,7 +39,7 @@ export default function AppShell() {
   }, [location.pathname]);
 
   return (
-    <>
+    <Fragment key={auth?.sessionId ?? 'signed-out'}>
       <a className="skip-link" href="#main-content">
         跳到内容
       </a>
@@ -61,6 +63,6 @@ export default function AppShell() {
       <Modal isOpen={mobile && navOpen} title="主导航" onClose={() => setNavOpen(false)} className="navigation-modal" closeOnBackdrop>
         <Sidebar collapsed={false} mobile onNavigate={() => setNavOpen(false)} />
       </Modal>
-    </>
+    </Fragment>
   );
 }

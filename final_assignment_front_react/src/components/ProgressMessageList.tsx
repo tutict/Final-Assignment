@@ -14,7 +14,7 @@ import { summarizeProgressDetails, type ProgressItem } from '../api/progress';
 import { getErrorMessage } from '../utils/errorMessages';
 import { formatDateTime } from '../utils/format';
 import ErrorStateView from './ErrorStateView';
-import { rememberProgressItem } from '../utils/progressDetailCache';
+import { progressRouteState, rememberProgressItem } from '../utils/progressDetailCache';
 
 interface ProgressMessageListProps {
   title: string;
@@ -70,7 +70,7 @@ export default function ProgressMessageList({
       return;
     }
     if (item.id != null) {
-      navigate(`/progressDetailPage/${item.id}`, { state: { progressItem: item } });
+      navigate(`/progressDetailPage/${item.id}`, { state: progressRouteState(item) });
     }
   };
 

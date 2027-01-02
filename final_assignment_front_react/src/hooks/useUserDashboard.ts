@@ -6,6 +6,7 @@ import { useQuery, keepPreviousData } from '@tanstack/react-query';
 import { useMemo } from 'react';
 import { listAllPages } from '../api/entities';
 import { API_PATHS } from '../constants/apiPaths';
+import { isFineSettled } from '../utils/statusLabels';
 
 export interface UserOffenseRecord {
   offenseId?: number;
@@ -49,18 +50,6 @@ function isSettledOffense(status?: string): boolean {
 }
 
 
-function isUnpaidFine(item: UserFineRecord): boolean {
-  const raw = String(item.paymentStatus || '');
-  const status = raw.toUpperCase();
-  if (!status && Number(item.unpaidAmount ?? item.fineAmount ?? 0) > 0) return true;
-  return !(
-    status.includes('PAID') ||
-    status.includes('WAIVED') ||
-    status.includes('SUCCESS') ||
-    raw.includes('已缴') ||
-    raw.includes('已支付')
-  );
-}
 
 export function useUserOffenses(driverId?: string | number) {
   return useQuery<UserOffenseRecord[]>({
@@ -108,7 +97,7 @@ export function useUserDashboardMetrics(driverId?: string | number): {
     return {
       totalOffenses: offenses.length,
       pendingOffenses: pending,
-      unpaidFines: fines.filter(isUnpaidFine).length,
+      unpaidFines: fines.filter(item => !isFineSettled(item.paymentStatus)).length,
       activeAppeals: 0,
       vehicleCount: 0,
     };

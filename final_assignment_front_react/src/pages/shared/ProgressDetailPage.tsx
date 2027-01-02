@@ -1,9 +1,9 @@
 /**
  * 进度详情页，对齐 Flutter ProgressDetailPage。
  * 摘要面板 + 办理时间线 + 关联业务 + 详情内容，管理员可更新状态/删除。
- * 优先取路由 state.progressItem（来自列表页传入），否则按 id 拉取后端 GET /api/progress/{id}。
+ * 优先取当前会话缓存，其次取可信路由快照；管理员可按 id 拉取后端详情。
  */
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import PageLayout from '../../components/PageLayout';
@@ -15,7 +15,7 @@ import {
 } from '../../hooks/useProgress';
 import { useAuth } from '../../auth/AuthContext';
 import { messagePathForRole } from '../../config/navigation';
-import { readRememberedProgressItem, rememberProgressItem } from '../../utils/progressDetailCache';
+import { isCurrentProgressItem, isRememberedProgressDeleted, readRememberedProgressItem } from '../../utils/progressDetailCache';
 import { formatDateTime } from '../../utils/format';
 import { getErrorMessage } from '../../utils/errorMessages';
 
@@ -28,6 +28,7 @@ const TIMELINE_STAGES = [
 
 interface RouteState {
   progressItem?: ProgressItem;
+  progressSessionId?: string | null;
 }
 
 export default function ProgressDetailPage() {
@@ -44,13 +45,11 @@ export default function ProgressDetailPage() {
   const progress = useProgress({ canManage });
   const [toast, setToast] = useState<{ message: string; isError?: boolean } | null>(null);
 
-  const passedItem = (location.state as RouteState | null)?.progressItem;
+  const routeState = location.state as RouteState | null;
+  const passedItem = isCurrentProgressItem(routeState?.progressItem, routeState?.progressSessionId, id)
+    ? routeState?.progressItem : undefined;
   const remembered = readRememberedProgressItem(id);
-  const localItem = passedItem || remembered;
-
-  useEffect(() => {
-    if (passedItem) rememberProgressItem(passedItem);
-  }, [passedItem]);
+  const localItem = remembered || passedItem;
 
   const query = useQuery({
     queryKey: ['progress', 'detail', id],
@@ -58,7 +57,7 @@ export default function ProgressDetailPage() {
     enabled: Boolean(id) && !localItem && canReadById,
   });
 
-  const item: ProgressItem | undefined = localItem || query.data;
+  const item: ProgressItem | undefined = isRememberedProgressDeleted(id) ? undefined : localItem || query.data;
   const isLoading = !localItem && canReadById && query.isLoading;
   const isError = !localItem && canReadById && query.isError;
   const error = query.error;
@@ -74,6 +73,7 @@ export default function ProgressDetailPage() {
     try {
       if (progress.updateStatus) {
         await progress.updateStatus(item.id, status);
+        navigate(location.pathname, { replace: true });
       }
       await queryClient.invalidateQueries({ queryKey: ['progress'] });
       flash(`进度状态已更新为${progressStatusLabel(status)}`);

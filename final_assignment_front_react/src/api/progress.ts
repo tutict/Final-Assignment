@@ -5,6 +5,7 @@
  */
 import { api, generateIdempotencyKey } from './client';
 import { API_PATHS } from '../constants/apiPaths';
+import { forgetProgressItem, rememberProgressItem } from '../utils/progressDetailCache';
 
 /** 进度记录归一化字段（对齐 Flutter ProgressItem.fromJson 的字段映射）。 */
 export interface ProgressItem {
@@ -115,11 +116,14 @@ export async function updateProgressStatus(id: number, newStatus: string): Promi
   const body = { ...(existing.data || {}), businessStatus: newStatus, status: newStatus };
   // PUT 以路径中的记录 ID 为幂等标识，更新重复执行收敛到同一状态，无需再伪造幂等键。
   const response = await api.put<BackendProgress>(`${API_PATHS.PROGRESS}/${id}`, body);
-  return normalizeProgress(response.data as Record<string, unknown>);
+  const updated = normalizeProgress(response.data as Record<string, unknown>);
+  rememberProgressItem(updated);
+  return updated;
 }
 
 export async function deleteProgress(id: number): Promise<void> {
   await api.delete(`${API_PATHS.PROGRESS}/${id}`);
+  forgetProgressItem(id);
 }
 
 export async function searchProgressByTimeRange(startTime: string, endTime: string): Promise<ProgressItem[]> {

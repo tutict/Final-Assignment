@@ -1,4 +1,5 @@
 import axios, { type AxiosInstance, type InternalAxiosRequestConfig } from 'axios';
+import { captureSession, clearTokens, isCurrentSession } from '../auth/tokens';
 
 export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8080';
 
@@ -24,16 +25,12 @@ export function setAuthCallbacks({ onLogout, onNavigate }: AuthCallbacks = {}): 
 }
 
 export function clearStoredAuth(): void {
-  localStorage.removeItem('authToken');
-  localStorage.removeItem('refreshToken');
-  localStorage.removeItem('userRole');
-  localStorage.removeItem('userName');
-  localStorage.removeItem('userEmail');
-  localStorage.removeItem('driverName');
-  localStorage.removeItem('userId');
-  localStorage.removeItem('driverId');
-  localStorage.removeItem('token');
-  localStorage.removeItem('user');
+  clearTokens();
+}
+
+type SessionRequest = InternalAxiosRequestConfig & { _retry?: boolean; _sessionId?: string | null };
+function sessionChangedError(): Error {
+  return Object.assign(new Error('账号已切换，请重新操作'), { code: 'SESSION_CHANGED' });
 }
 
 export function setAuthToken(token: string | null): void {
@@ -45,6 +42,9 @@ export function setAuthToken(token: string | null): void {
 }
 
 api.interceptors.request.use((config) => {
+  const request = config as SessionRequest;
+  if (!Object.prototype.hasOwnProperty.call(request, '_sessionId')) request._sessionId = captureSession().id;
+  if (!isCurrentSession(request._sessionId ?? null)) throw sessionChangedError();
   // localStorage 是令牌唯一真源：刷新令牌后必须覆盖 axios 默认头里的旧值。
   const stored = localStorage.getItem('authToken');
   if (stored) {
@@ -64,23 +64,28 @@ export function setRefreshHook(
   refreshHook = hook;
 }
 
-const SKIP_REFRESH = '/api/auth/refresh';
+const PUBLIC_AUTH_PATHS = new Set(['/api/auth/login', '/api/auth/register', '/api/auth/refresh', '/api/auth/logout']);
 
 api.interceptors.response.use(
-  (response) => response,
+  (response) => {
+    if (!isCurrentSession((response.config as SessionRequest)._sessionId ?? null)) throw sessionChangedError();
+    return response;
+  },
   async (error) => {
     const status = error?.response?.status;
-    const original = error?.config as
-      | (InternalAxiosRequestConfig & { _retry?: boolean })
-      | undefined;
+    const original = error?.config as SessionRequest | undefined;
+    if (!original) return Promise.reject(error);
+    if (!isCurrentSession(original._sessionId ?? null)) return Promise.reject(sessionChangedError());
+    const path = (original.url || '').split('?')[0];
+    // Credential endpoint failures are classified by their owning auth operation.
+    if (PUBLIC_AUTH_PATHS.has(path)) return Promise.reject(error);
 
     // 401 时尝试一次刷新续期（对齐 Flutter AuthService），刷新端点自身的 401 不重试
     if (
       status === 401 &&
       original &&
       !original._retry &&
-      refreshHook &&
-      !(original.url || '').includes(SKIP_REFRESH)
+      refreshHook
     ) {
       original._retry = true;
       let outcome: 'success' | 'rejected' | 'transientFailure';
@@ -89,6 +94,7 @@ api.interceptors.response.use(
       } catch {
         outcome = 'transientFailure';
       }
+      if (!isCurrentSession(original._sessionId ?? null)) return Promise.reject(error);
       if (outcome === 'success') {
         const stored = localStorage.getItem('authToken');
         if (stored) {

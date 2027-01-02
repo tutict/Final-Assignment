@@ -4,7 +4,6 @@ import { isOpenProgress, listProgress } from '../api/progress';
 import { Link, useLocation } from 'react-router-dom';
 import clsx from 'clsx';
 import { useAuth } from '../auth/AuthContext';
-import { clearStoredAuth } from '../api/client';
 import { ROLES, resolveRoleLabel } from '../constants/roles';
 import { messagePathForRole, profilePathForRole, settingsPathForRole, titleForPath } from '../config/navigation';
 import { useAgentWindow } from '../layouts/AgentWindowContext';
@@ -83,7 +82,7 @@ export default function Header({ onOpenNav, showMenu, navExpanded = false }: Hea
             <button
               type="button"
               onClick={() => {
-                void logout().finally(() => clearStoredAuth());
+                void logout();
               }}
             >
               退出登录

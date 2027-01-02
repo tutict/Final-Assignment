@@ -10,14 +10,15 @@ import { refreshAccessToken, type RefreshPayload } from '../api/auth';
 import { unwrapPayload } from '../api/entities';
 import {
   clearTokens,
+  captureSession,
   getAccessToken,
-  getRefreshToken,
-  setTokens,
+  isCurrentSession,
+  updateSessionTokens,
 } from './tokens';
 
 export type RefreshOutcome = 'success' | 'rejected' | 'transientFailure';
 
-let inflight: Promise<RefreshOutcome> | null = null;
+let inflight: { sessionId: string | null; promise: Promise<RefreshOutcome> } | null = null;
 
 type TokenRefreshedListener = (accessToken: string) => void;
 const tokenRefreshedListeners = new Set<TokenRefreshedListener>();
@@ -41,41 +42,46 @@ function notifyAccessTokenRefreshed(accessToken: string): void {
 }
 
 export async function refreshSession(): Promise<RefreshOutcome> {
-  if (inflight) return inflight;
+  const session = captureSession();
+  if (inflight?.sessionId === session.id) return inflight.promise;
 
-  const refreshToken = getRefreshToken();
+  const refreshToken = session.refreshToken;
   if (!refreshToken) {
-    clearTokens();
+    clearTokens(session.id);
     return 'rejected';
   }
 
-  inflight = (async () => {
+  const operation = { sessionId: session.id, promise: Promise.resolve<RefreshOutcome>('transientFailure') };
+  operation.promise = (async () => {
     try {
       // 后端把令牌放在 ApiResponse 的 data 里，裸对象只作兼容。
       const payload = unwrapPayload<RefreshPayload>(await refreshAccessToken(refreshToken));
+      if (!isCurrentSession(session.id)) return 'transientFailure';
       const nextAccess = payload?.accessToken || payload?.jwtToken || payload?.token;
       const nextRefresh = payload?.refreshToken || refreshToken;
       if (!nextAccess) {
-        clearTokens();
+        clearTokens(session.id);
         return 'rejected';
       }
-      setTokens(String(nextAccess), String(nextRefresh));
+      if (!updateSessionTokens(session.id, String(nextAccess), String(nextRefresh))) return 'transientFailure';
       notifyAccessTokenRefreshed(String(nextAccess));
       return 'success';
     } catch (error) {
+      if (!isCurrentSession(session.id)) return 'transientFailure';
       const status = (error as { response?: { status?: number } })?.response?.status;
       if (status === 400 || status === 401 || status === 403) {
-        clearTokens();
+        clearTokens(session.id);
         return 'rejected';
       }
       // 网络/5xx 等暂态错误：保留 refresh token 以便后续重试
       return 'transientFailure';
     } finally {
-      inflight = null;
+      if (inflight === operation) inflight = null;
     }
   })();
 
-  return inflight;
+  inflight = operation;
+  return operation.promise;
 }
 
 /** 当前是否有可用（未过期）的访问令牌。 */

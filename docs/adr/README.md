@@ -12,3 +12,4 @@
 | ADR-008 | [Quarkus业务用例与双前端协议边界](ADR-008-quarkus-business-frontend-boundaries.md) | Accepted | 2027-01-01 | Quarkus business commands and Flutter/React alignment |
 | ADR-009 | [Cloud业务权威与双前端协议边界](ADR-009-cloud-business-frontend-boundaries.md) | Accepted | 2027-01-01 | Cloud service ownership, commands and Flutter/React alignment |
 | ADR-010 | [Flutter身份、分页与业务页面边界](ADR-010-flutter-application-boundaries.md) | Accepted for FA-01–FA-04 | 2027-01-02 | Flutter identity/pagination, vehicle state, application events and theme projection |
+| ADR-011 | [React会话、分页与业务状态边界](ADR-011-react-application-boundaries.md) | Accepted for RA-01–RA-06 | 2027-01-02 | React session/cache lifecycle, pagination completeness and business query/command ownership |

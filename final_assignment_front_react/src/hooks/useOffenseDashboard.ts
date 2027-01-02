@@ -6,6 +6,7 @@ import { useQuery, keepPreviousData } from '@tanstack/react-query';
 import { useMemo } from 'react';
 import dayjs from 'dayjs';
 import { listAllPages } from '../api/entities';
+import { isFineSettled } from '../utils/statusLabels';
 import { API_PATHS } from '../constants/apiPaths';
 
 export interface OffenseRecord {
@@ -166,14 +167,6 @@ export function buildOffenseMetrics(data: OffenseRecord[]): OffenseDashboardMetr
     todayAdded,
     windowStart: windowStartIso,
   };
-}
-
-function isFineSettled(status?: string): boolean {
-  const raw = (status || "").trim();
-  const upper = raw.toUpperCase();
-  if (!upper) return false;
-  if (upper.includes("UNPAID") || upper.includes("PARTIAL") || upper.includes("OVERDUE")) return false;
-  return upper.includes("PAID") || upper.includes("WAIVED") || upper.includes("SUCCESS") || raw.includes("已缴") || raw.includes("已支付");
 }
 
 function buildFinePaymentStatus(fines: Array<{ paymentStatus?: string }>): PaymentSlice[] {

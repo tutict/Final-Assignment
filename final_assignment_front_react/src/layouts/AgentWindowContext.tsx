@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from 'react';
 import { useAiChatStream } from '../hooks/useAiChatStream';
+import { useAuth } from '../auth/AuthContext';
 
 type ChatSession = ReturnType<typeof useAiChatStream>;
 
@@ -14,6 +15,11 @@ interface AgentWindowContextValue {
 const AgentWindowContext = createContext<AgentWindowContextValue | null>(null);
 
 export function AgentWindowProvider({ children }: { children: ReactNode }) {
+  const { auth } = useAuth();
+  return <SessionAgentWindowProvider key={auth?.sessionId ?? 'anonymous'}>{children}</SessionAgentWindowProvider>;
+}
+
+function SessionAgentWindowProvider({ children }: { children: ReactNode }) {
   const [open, setOpen] = useState(false);
   const chat = useAiChatStream();
   const toggle = useCallback(() => setOpen((value) => !value), []);

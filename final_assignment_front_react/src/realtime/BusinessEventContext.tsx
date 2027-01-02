@@ -19,6 +19,7 @@ import {
 } from 'react';
 import { useAuth } from '../auth/AuthContext';
 import { API_BASE_URL } from '../api/client';
+import { captureSession, isCurrentSession } from '../auth/tokens';
 
 export interface AppealStatusChange {
   appealId: number;
@@ -140,13 +141,12 @@ function closeSocketQuietly(socket: WebSocket) {
 export function BusinessEventProvider({ children }: { children: ReactNode }) {
   const { auth } = useAuth();
   const token = auth?.token ?? null;
+  const sessionId = token ? captureSession().id : null;
+  const tokenRef = useRef(token);
+  tokenRef.current = token;
   const [connected, setConnected] = useState(false);
   const listenersRef = useRef<Set<Listener>>(new Set());
   const socketRef = useRef<WebSocket | null>(null);
-  const reconnectAttemptRef = useRef(0);
-  const reconnectTimerRef = useRef<number | null>(null);
-  const connectRef = useRef<() => void>(() => {});
-  const connectGenerationRef = useRef(0);
 
   const notify = useCallback((event: BusinessEvent) => {
     listenersRef.current.forEach((listener) => {
@@ -158,115 +158,84 @@ export function BusinessEventProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
-  const clearReconnect = useCallback(() => {
-    if (reconnectTimerRef.current !== null) {
-      window.clearTimeout(reconnectTimerRef.current);
-      reconnectTimerRef.current = null;
-    }
-  }, []);
-
-  const scheduleReconnect = useCallback(() => {
-    if (!token || reconnectAttemptRef.current >= RECONNECT_DELAYS.length || reconnectTimerRef.current !== null) return;
-    const delay = RECONNECT_DELAYS[Math.min(reconnectAttemptRef.current, RECONNECT_DELAYS.length - 1)];
-    reconnectTimerRef.current = window.setTimeout(() => {
-      reconnectTimerRef.current = null;
-      reconnectAttemptRef.current += 1;
-      connectRef.current();
-    }, delay);
-  }, [token]);
-
-  const connect = useCallback(async () => {
-    if (!token) return;
-    if (socketRef.current && socketRef.current.readyState <= WebSocket.OPEN) return;
-    const generation = connectGenerationRef.current + 1;
-    connectGenerationRef.current = generation;
-
-    let ticket = '';
-    try {
-      const response = await fetch(`${API_ROOT}/api/ws-ticket`, {
-        method: 'POST',
-        headers: { Authorization: 'Bearer ' + token },
-      });
-      if (response.status === 401) {
-        // 访问令牌可能刚过期：退避重连，等刷新完成后 token 变化会重建连接。
-        scheduleReconnect();
-        return;
-      }
-      if (!response.ok) {
-        scheduleReconnect();
-        return;
-      }
-      const body = await response.json();
-      ticket = body?.data?.ticket || body?.ticket || '';
-    } catch {
-      scheduleReconnect();
-      return;
-    }
-    if (!ticket) {
-      scheduleReconnect();
-      return;
-    }
-
-    let socket: WebSocket;
-    try {
-      socket = new WebSocket(WS_BASE + '/eventbus/websocket?ws_ticket=' + encodeURIComponent(ticket));
-    } catch {
-      scheduleReconnect();
-      return;
-    }
-    if (generation !== connectGenerationRef.current) {
-      closeSocketQuietly(socket);
-      return;
-    }
-    socketRef.current = socket;
-    socket.onopen = () => {
-      reconnectAttemptRef.current = 0;
-      setConnected(true);
-    };
-    socket.onmessage = (event: MessageEvent) => {
-      const parsed = parseEvent(typeof event.data === 'string' ? event.data : '');
-      if (parsed) notify(parsed);
-    };
-    socket.onerror = () => {
-      setConnected(false);
-    };
-    socket.onclose = () => {
-      setConnected(false);
-      socketRef.current = null;
-      scheduleReconnect();
-    };
-  }, [token, notify, scheduleReconnect]);
-
   useEffect(() => {
-    connectRef.current = () => {
-      void connect();
-    };
-  }, [connect]);
+    let cancelled = false;
+    let attempts = 0;
+    let timer: number | null = null;
+    let ticketRequest: AbortController | null = null;
+    let ownedSocket: WebSocket | null = null;
+    const isCurrent = () => !cancelled && sessionId !== null &&
+      isCurrentSession(sessionId) && Boolean(tokenRef.current && captureSession().accessToken);
 
-  useEffect(() => {
-    if (!token) {
-      clearReconnect();
-      reconnectAttemptRef.current = 0;
-      const socket = socketRef.current;
-      if (socket) {
-        closeSocketQuietly(socket);
-        socketRef.current = null;
+    const scheduleReconnect = () => {
+      if (!isCurrent() || timer !== null || attempts >= RECONNECT_DELAYS.length) return;
+      timer = window.setTimeout(() => {
+        timer = null;
+        if (!isCurrent()) return;
+        attempts += 1;
+        void connect();
+      }, RECONNECT_DELAYS[attempts]);
+    };
+
+    const connect = async () => {
+      if (!isCurrent() || ticketRequest || (ownedSocket && ownedSocket.readyState <= WebSocket.OPEN)) return;
+      const request = new AbortController();
+      ticketRequest = request;
+      try {
+        const response = await fetch(`${API_ROOT}/api/ws-ticket`, {
+          method: 'POST',
+          headers: { Authorization: 'Bearer ' + captureSession().accessToken },
+          signal: request.signal,
+        });
+        if (!isCurrent()) return;
+        if (!response.ok) { scheduleReconnect(); return; }
+        const body = await response.json();
+        if (!isCurrent()) return;
+        const ticket = body?.data?.ticket || body?.ticket;
+        if (!ticket) { scheduleReconnect(); return; }
+        const socket = new WebSocket(WS_BASE + '/eventbus/websocket?ws_ticket=' + encodeURIComponent(ticket));
+        ownedSocket = socket;
+        socketRef.current = socket;
+        const ownsConnection = () => isCurrent() && socketRef.current === socket;
+        socket.onopen = () => {
+          if (!ownsConnection()) return;
+          attempts = 0;
+          setConnected(true);
+        };
+        socket.onmessage = event => {
+          if (!ownsConnection()) return;
+          const parsed = parseEvent(typeof event.data === 'string' ? event.data : '');
+          if (parsed) notify(parsed);
+        };
+        socket.onerror = () => { if (ownsConnection()) setConnected(false); };
+        socket.onclose = () => {
+          if (!ownsConnection()) return;
+          ownedSocket = null;
+          socketRef.current = null;
+          setConnected(false);
+          scheduleReconnect();
+        };
+      } catch {
+        if (isCurrent()) scheduleReconnect();
+      } finally {
+        if (ticketRequest === request) ticketRequest = null;
       }
-      setConnected(false);
-      return;
-    }
-    reconnectAttemptRef.current = 0;
-    void connect();
+    };
+
+    setConnected(false);
+    if (sessionId) void connect();
     return () => {
-      clearReconnect();
-      const socket = socketRef.current;
-      if (socket) {
-        closeSocketQuietly(socket);
-        socketRef.current = null;
+      cancelled = true;
+      ticketRequest?.abort();
+      if (timer !== null) window.clearTimeout(timer);
+      if (ownedSocket) {
+        closeSocketQuietly(ownedSocket);
+        if (socketRef.current === ownedSocket) socketRef.current = null;
       }
       setConnected(false);
     };
-  }, [token, connect, clearReconnect]);
+  // Refresh rotates credentials within the same retry lifecycle.
+  }, [sessionId, notify]);
 
   const subscribe = useCallback((listener: Listener) => {
     listenersRef.current.add(listener);

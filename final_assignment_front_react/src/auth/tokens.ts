@@ -8,6 +8,66 @@
 
 const ACCESS_KEY = 'authToken';
 const REFRESH_KEY = 'refreshToken';
+const SESSION_KEY = 'authSessionId';
+const AUTH_KEYS = [ACCESS_KEY, REFRESH_KEY, 'userRole', 'userName', 'userEmail',
+  'driverName', 'userId', 'driverId', 'token', 'user'];
+
+export interface AuthSession {
+  id: string | null;
+  accessToken: string | null;
+  refreshToken: string | null;
+}
+
+const sessionListeners = new Set<(session: AuthSession) => void>();
+
+function newSessionId(): string {
+  return globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+}
+
+/** A local lifecycle identity; server authorization remains authoritative. */
+export function captureSession(): AuthSession {
+  const accessToken = getAccessToken();
+  const refreshToken = getRefreshToken();
+  let id = localStorage.getItem(SESSION_KEY);
+  // Existing stored credentials acquire an identity once during migration.
+  if (!id && (accessToken || refreshToken)) {
+    id = newSessionId();
+    localStorage.setItem(SESSION_KEY, id);
+  }
+  return { id, accessToken, refreshToken };
+}
+
+export function isCurrentSession(id: string | null): boolean {
+  return captureSession().id === id;
+}
+
+function notifySessionChanged(): void {
+  const session = captureSession();
+  sessionListeners.forEach(listener => listener(session));
+}
+
+export function onSessionChanged(listener: (session: AuthSession) => void): () => void {
+  sessionListeners.add(listener);
+  return () => { sessionListeners.delete(listener); };
+}
+
+/** Starting a login invalidates prior async work, even before tokens arrive. */
+export function beginSession(): AuthSession {
+  AUTH_KEYS.forEach(key => localStorage.removeItem(key));
+  localStorage.setItem(SESSION_KEY, newSessionId());
+  notifySessionChanged();
+  return captureSession();
+}
+
+/** Refresh and pending login publication preserve their owning identity. */
+export function updateSessionTokens(id: string | null, accessToken: string | null, refreshToken?: string | null): boolean {
+  if (id === null || !isCurrentSession(id)) return false;
+  if (accessToken) localStorage.setItem(ACCESS_KEY, accessToken);
+  else localStorage.removeItem(ACCESS_KEY);
+  if (refreshToken) localStorage.setItem(REFRESH_KEY, refreshToken);
+  else if (refreshToken === null) localStorage.removeItem(REFRESH_KEY);
+  return true;
+}
 
 export function getAccessToken(): string | null {
   return localStorage.getItem(ACCESS_KEY);
@@ -18,21 +78,16 @@ export function getRefreshToken(): string | null {
 }
 
 export function setTokens(accessToken: string | null, refreshToken?: string | null): void {
-  if (accessToken) {
-    localStorage.setItem(ACCESS_KEY, accessToken);
-  } else {
-    localStorage.removeItem(ACCESS_KEY);
-  }
-  if (refreshToken) {
-    localStorage.setItem(REFRESH_KEY, refreshToken);
-  } else if (refreshToken === null) {
-    localStorage.removeItem(REFRESH_KEY);
-  }
+  const retainedRefresh = refreshToken === undefined ? getRefreshToken() : refreshToken;
+  const session = beginSession();
+  updateSessionTokens(session.id, accessToken, retainedRefresh);
 }
 
-export function clearTokens(): void {
-  localStorage.removeItem(ACCESS_KEY);
-  localStorage.removeItem(REFRESH_KEY);
+export function clearTokens(expectedId?: string | null): void {
+  if (expectedId !== undefined && !isCurrentSession(expectedId)) return;
+  AUTH_KEYS.forEach(key => localStorage.removeItem(key));
+  localStorage.removeItem(SESSION_KEY);
+  notifySessionChanged();
 }
 
 /** 解析 JWT payload（不校验签名），用于读取过期时间与角色。 */

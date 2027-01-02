@@ -4,6 +4,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react';
@@ -13,7 +14,6 @@ import { useQueryClient } from '@tanstack/react-query';
 import { login as loginApi, register as registerApi, logoutRefresh } from '../api/auth';
 import { getCurrentProfile } from '../api/profile';
 import {
-  clearStoredAuth,
   setAuthCallbacks,
   setAuthToken,
   setRefreshHook,
@@ -22,12 +22,17 @@ import { ROLES, primaryRoleForRoles } from '../constants/roles';
 import { getLoginErrorMessage } from '../utils/loginErrors';
 import {
   clearTokens,
+  beginSession,
+  captureSession,
   getRefreshToken,
-  setTokens,
+  isCurrentSession,
+  onSessionChanged,
+  updateSessionTokens,
 } from './tokens';
 import { onAccessTokenRefreshed, refreshSession } from './refreshSession';
 
 export interface AuthState {
+  sessionId?: string | null;
   token: string;
   roles: string[];
   userRole: string;
@@ -82,10 +87,12 @@ function readableName(value: unknown): string {
 }
 
 function loadStoredAuth(): AuthState | null {
-  const token = localStorage.getItem('authToken');
+  const session = captureSession();
+  const token = session.accessToken;
   if (!token) return null;
   const roles = extractRoles(token).map((role) => role.replace(/^ROLE_/, ''));
   return {
+    sessionId: session.id,
     token,
     roles,
     userRole: primaryRoleForRoles(roles),
@@ -121,12 +128,31 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
   const [auth, setAuth] = useState<AuthState | null>(() => loadStoredAuth());
   const [loading, setLoading] = useState(false);
+  const sessionIdRef = useRef(captureSession().id);
+
+  useEffect(() => onSessionChanged(session => {
+    sessionIdRef.current = session.id;
+    setAuth(null);
+    setLoading(false);
+    queryClient.clear();
+  }), [queryClient]);
+
+  useEffect(() => {
+    const storageChanged = (event: StorageEvent) => {
+      if (event.key !== null && !['authSessionId', 'authToken', 'refreshToken'].includes(event.key)) return;
+      const session = captureSession();
+      if (session.id !== sessionIdRef.current) queryClient.clear();
+      sessionIdRef.current = session.id;
+      setAuth(loadStoredAuth());
+    };
+    window.addEventListener('storage', storageChanged);
+    return () => window.removeEventListener('storage', storageChanged);
+  }, [queryClient]);
 
   useEffect(() => {
     setAuthCallbacks({
       onLogout: () => {
         setAuth(null);
-        queryClient.clear();
       },
       onNavigate: (path) => navigate(path, { replace: true }),
     });
@@ -199,19 +225,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [auth?.token]);
 
   const login = useCallback(async (username: string, password: string) => {
+    const session = beginSession();
     setLoading(true);
     try {
       const result = await loginApi({ username, password });
+      if (!isCurrentSession(session.id)) return { ok: false, message: '登录操作已被新的会话替代' };
       const token = result?.jwtToken || result?.accessToken;
       if (!token) {
         throw new Error(result?.message || result?.error || '登录失败');
       }
-      const roles = extractRoles(token);
-      const normalizedRoles = roles.map((role) => role.replace(/^ROLE_/, ''));
-      const userRole = primaryRoleForRoles(normalizedRoles);
       const user = result?.user;
       const refreshToken = result?.refreshToken;
-      setTokens(token, typeof refreshToken === 'string' ? refreshToken : null);
+      updateSessionTokens(session.id, token, typeof refreshToken === 'string' ? refreshToken : null);
       setAuthToken(token);
 
       let profile: Awaited<ReturnType<typeof getCurrentProfile>> | null = null;
@@ -220,6 +245,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       } catch {
         profile = null;
       }
+
+      const currentSession = captureSession();
+      if (currentSession.id !== session.id || !currentSession.accessToken) return { ok: false, message: '登录操作已被新的会话替代' };
+      const currentToken = currentSession.accessToken;
+      const normalizedRoles = extractRoles(currentToken).map(role => role.replace(/^ROLE_/, ''));
+      const userRole = primaryRoleForRoles(normalizedRoles);
 
       const accountName = result?.username || profile?.username || username;
       const resolvedName =
@@ -245,7 +276,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       });
 
       setAuth({
-        token,
+        sessionId: session.id,
+        token: currentToken,
         roles: normalizedRoles,
         userRole,
         userName: resolvedName,
@@ -256,9 +288,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       });
       return { ok: true };
     } catch (error) {
+      if (isCurrentSession(session.id)) clearTokens(session.id);
       return { ok: false, message: getLoginErrorMessage(error) };
     } finally {
-      setLoading(false);
+      // A late completion must not clear a newer login's loading state.
+      if (isCurrentSession(session.id)) setLoading(false);
     }
   }, []);
 
@@ -293,13 +327,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const logout = useCallback(async () => {
     const refreshToken = getRefreshToken();
     // 先清本地会话，服务端吊销是尽力而为，不能阻塞登出。
-    clearStoredAuth();
     clearTokens();
     setAuthToken(null);
-    setAuth(null);
-    queryClient.clear();
     void logoutRefresh(refreshToken);
-  }, [queryClient]);
+  }, []);
 
   const value = useMemo<AuthContextValue>(
     () => ({
